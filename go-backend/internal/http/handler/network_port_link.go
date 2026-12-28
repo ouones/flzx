@@ -23,10 +23,34 @@ type portLinkSnapshotIndex struct {
 	snapshot                network.Snapshot
 	entries                 map[string]network.Entry
 	entryForwardName        map[string]string
+	entryForwardUser        map[string]int64
 	segmentsByID            map[string]network.Segment
 	segmentsByForwardTarget map[targetKey][]network.Segment
 	adjacency               map[string][]string
 }
+
+type portLinkConflictKind int
+
+const (
+	portLinkConflictSelf portLinkConflictKind = iota + 1
+	portLinkConflictEntryMissing
+	portLinkConflictUpstreamMissing
+	portLinkConflictAutoLink
+	portLinkConflictCycle
+)
+
+type portLinkValidateError struct {
+	kind portLinkConflictKind
+	msg  string
+}
+
+func (e *portLinkValidateError) Error() string { return e.msg }
+
+func newPortLinkValidateError(kind portLinkConflictKind, msg string) error {
+	return &portLinkValidateError{kind: kind, msg: msg}
+}
+
+const portLinkHiddenConflictMessage = "无法标记这两个端口"
 
 type targetKey struct {
 	forwardID int64
@@ -53,6 +77,7 @@ func buildPortLinkSnapshotIndex(snapshot network.Snapshot) *portLinkSnapshotInde
 		snapshot:                snapshot,
 		entries:                 make(map[string]network.Entry),
 		entryForwardName:        make(map[string]string),
+		entryForwardUser:        make(map[string]int64),
 		segmentsByID:            make(map[string]network.Segment),
 		segmentsByForwardTarget: make(map[targetKey][]network.Segment),
 		adjacency:               make(map[string][]string),
@@ -60,6 +85,7 @@ func buildPortLinkSnapshotIndex(snapshot network.Snapshot) *portLinkSnapshotInde
 	for _, seg := range snapshot.Segments {
 		index.entries[seg.Entry.ID] = seg.Entry
 		index.entryForwardName[seg.Entry.ID] = seg.ForwardName
+		index.entryForwardUser[seg.Entry.ID] = seg.UserID
 		index.segmentsByID[seg.ID] = seg
 		key := targetKey{forwardID: seg.ForwardID, index: seg.Target.Index}
 		index.segmentsByForwardTarget[key] = append(index.segmentsByForwardTarget[key], seg)
@@ -110,25 +136,25 @@ func parsePortLinkEntryID(raw string) (forwardID, nodeID int64, port int, ok boo
 
 func validatePortLinkRelation(index *portLinkSnapshotIndex, upstreamID int64, targetIndex int, downstreamID int64, entryID string) error {
 	if upstreamID == downstreamID {
-		return errors.New("不能标记规则自身的入口")
+		return newPortLinkValidateError(portLinkConflictSelf, "不能标记规则自身的入口")
 	}
 	entry, ok := index.entries[entryID]
 	if !ok || entry.ForwardID != downstreamID {
-		return errors.New("下游入口端口不存在")
+		return newPortLinkValidateError(portLinkConflictEntryMissing, "下游入口端口不存在")
 	}
 	segments := index.segmentsByForwardTarget[targetKey{forwardID: upstreamID, index: targetIndex}]
 	if len(segments) == 0 {
-		return errors.New("上游规则没有可用入口")
+		return newPortLinkValidateError(portLinkConflictUpstreamMissing, "上游规则没有可用入口")
 	}
 	sources := make(map[string]struct{}, len(segments))
 	for _, seg := range segments {
 		if seg.LinkState == network.LinkLinked {
-			return errors.New("该目标已有自动衔接，不能覆盖")
+			return newPortLinkValidateError(portLinkConflictAutoLink, "该目标已有自动衔接，不能覆盖")
 		}
 		sources[seg.Entry.ID] = struct{}{}
 	}
 	if _, self := sources[entryID]; self {
-		return errors.New("不能标记规则自身的入口")
+		return newPortLinkValidateError(portLinkConflictSelf, "不能标记规则自身的入口")
 	}
 	// Reject any marker that would close a directed cycle in the current
 	// automatic + manual path graph.
@@ -138,7 +164,7 @@ func validatePortLinkRelation(index *portLinkSnapshotIndex, upstreamID int64, ta
 		current := queue[0]
 		queue = queue[1:]
 		if _, isSource := sources[current]; isSource {
-			return errors.New("标记会形成循环")
+			return newPortLinkValidateError(portLinkConflictCycle, "标记会形成循环")
 		}
 		for _, next := range index.adjacency[current] {
 			if !visited[next] {
@@ -148,6 +174,82 @@ func validatePortLinkRelation(index *portLinkSnapshotIndex, upstreamID int64, ta
 		}
 	}
 	return nil
+}
+
+func (index *portLinkSnapshotIndex) entryOwnedByActor(entryID string, actorID int64) bool {
+	owner, ok := index.entryForwardUser[entryID]
+	return ok && owner == actorID
+}
+
+func (index *portLinkSnapshotIndex) hasVisibleAutoLink(upstreamID int64, targetIndex int, actorID int64) bool {
+	for _, seg := range index.segmentsByForwardTarget[targetKey{forwardID: upstreamID, index: targetIndex}] {
+		if seg.LinkState != network.LinkLinked || seg.UserID != actorID {
+			continue
+		}
+		for _, link := range index.snapshot.Links {
+			if link.Source == "auto" && link.UpstreamSegmentID == seg.ID && index.entryOwnedByActor(link.EntryID, actorID) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (index *portLinkSnapshotIndex) visibleAdjacency(actorID int64) map[string][]string {
+	adjacency := make(map[string][]string)
+	for _, link := range index.snapshot.Links {
+		upstream, ok := index.segmentsByID[link.UpstreamSegmentID]
+		if !ok || upstream.UserID != actorID || !index.entryOwnedByActor(link.EntryID, actorID) {
+			continue
+		}
+		adjacency[upstream.Entry.ID] = appendUniqueString(adjacency[upstream.Entry.ID], link.EntryID)
+	}
+	return adjacency
+}
+
+func (index *portLinkSnapshotIndex) hasVisibleCycle(upstreamID int64, targetIndex int, entryID string, actorID int64) bool {
+	sources := make(map[string]struct{})
+	for _, seg := range index.segmentsByForwardTarget[targetKey{forwardID: upstreamID, index: targetIndex}] {
+		sources[seg.Entry.ID] = struct{}{}
+	}
+	adjacency := index.visibleAdjacency(actorID)
+	visited := map[string]bool{entryID: true}
+	queue := []string{entryID}
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		if _, isSource := sources[current]; isSource {
+			return true
+		}
+		for _, next := range adjacency[current] {
+			if !visited[next] {
+				visited[next] = true
+				queue = append(queue, next)
+			}
+		}
+	}
+	return false
+}
+
+func portLinkConflictMessage(index *portLinkSnapshotIndex, upstreamID int64, targetIndex int, entryID string, actorID int64, roleID int, err error) string {
+	if roleID == 0 {
+		return err.Error()
+	}
+	var conflict *portLinkValidateError
+	if !errors.As(err, &conflict) {
+		return err.Error()
+	}
+	switch conflict.kind {
+	case portLinkConflictAutoLink:
+		if !index.hasVisibleAutoLink(upstreamID, targetIndex, actorID) {
+			return portLinkHiddenConflictMessage
+		}
+	case portLinkConflictCycle:
+		if !index.hasVisibleCycle(upstreamID, targetIndex, entryID, actorID) {
+			return portLinkHiddenConflictMessage
+		}
+	}
+	return err.Error()
 }
 
 func (h *Handler) writePortLinkError(w http.ResponseWriter, status int, msg string) {
@@ -227,6 +329,24 @@ func portLinkForwardAccess(r *repo.Repository, actorID int64, roleID int, forwar
 		return forward, false, nil
 	}
 	return forward, true, nil
+}
+
+func portLinkMarkerVisibleToActor(r *repo.Repository, actorID int64, roleID int, link *model.ForwardPortLink) (bool, error) {
+	if roleID == 0 {
+		return true, nil
+	}
+	_, upstreamOK, err := portLinkForwardAccess(r, actorID, roleID, link.UpstreamForwardID)
+	if err != nil {
+		return false, err
+	}
+	if !upstreamOK {
+		return false, nil
+	}
+	_, downstreamOK, err := portLinkForwardAccess(r, actorID, roleID, link.DownstreamForwardID)
+	if err != nil {
+		return false, err
+	}
+	return downstreamOK, nil
 }
 
 func samePortLinkTargetIdentity(expected string, spec network.TargetSpec) bool {
@@ -350,6 +470,7 @@ func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) 
 	reqEntryID := strings.TrimSpace(req.DownstreamEntryID)
 	expectedTarget := strings.TrimSpace(req.UpstreamTarget)
 	expectedEntryAddress := strings.TrimSpace(req.DownstreamEntryAddress)
+	hasExpectedIdentity := expectedTarget != "" || expectedEntryAddress != ""
 
 	type createResult struct {
 		link         *model.ForwardPortLink
@@ -392,11 +513,17 @@ func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) 
 				}
 				specs := network.ParseTargetSpecs(upstream.RemoteAddr)
 				if targetIndex < 0 || targetIndex >= len(specs) || specs[targetIndex].Port <= 0 {
+					if hasExpectedIdentity {
+						return newPortLinkRequestError("当前目标端口已变化，请重新选择目标")
+					}
 					return newPortLinkRequestError("当前目标端口不存在")
 				}
 				spec := specs[targetIndex]
 				host := network.NormalizeTargetHost(spec.Host)
 				if host == "" {
+					if hasExpectedIdentity {
+						return newPortLinkRequestError("当前目标端口已变化，请重新选择目标")
+					}
 					return newPortLinkRequestError("当前目标端口不存在")
 				}
 				if expectedTarget != "" && !samePortLinkTargetIdentity(expectedTarget, spec) {
@@ -414,6 +541,9 @@ func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) 
 					}
 				}
 				if !entryExists {
+					if hasExpectedIdentity {
+						return newPortLinkRequestError("下游入口端口已变化，请重新选择入口")
+					}
 					return newPortLinkRequestError("下游入口端口不存在")
 				}
 				node, err := tx.GetNodeRecord(downstreamNodeID)
@@ -421,6 +551,9 @@ func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) 
 					return err
 				}
 				if node == nil {
+					if hasExpectedIdentity {
+						return newPortLinkRequestError("下游入口端口已变化，请重新选择入口")
+					}
 					return newPortLinkRequestError("下游入口端口不存在")
 				}
 				existing, err := tx.FindForwardPortLinkByTarget(upstream.ID, targetIndex)
@@ -428,6 +561,13 @@ func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) 
 					return err
 				}
 				if existing != nil {
+					visible, err := portLinkMarkerVisibleToActor(tx, actorID, roleID, existing)
+					if err != nil {
+						return err
+					}
+					if !visible {
+						return newPortLinkRequestError(portLinkHiddenConflictMessage)
+					}
 					return newPortLinkRequestError("该目标已标记端口互联，每个目标只能指向一个下游入口")
 				}
 				snapshot, err := h.buildNetworkSnapshotContextWithRepo(r.Context(), tx, 0, 0, h.currentNetworkPending(), prefetched)
@@ -442,7 +582,7 @@ func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) 
 					}
 				}
 				if err := validatePortLinkRelation(index, upstream.ID, targetIndex, downstream.ID, reqEntryID); err != nil {
-					return newPortLinkRequestError(err.Error())
+					return newPortLinkRequestError(portLinkConflictMessage(index, upstream.ID, targetIndex, reqEntryID, actorID, roleID, err))
 				}
 				link := &model.ForwardPortLink{
 					UpstreamForwardID:   upstream.ID,

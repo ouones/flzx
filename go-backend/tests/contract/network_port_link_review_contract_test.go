@@ -95,17 +95,20 @@ func TestNetworkPortLinkHiddenGraphDoesNotLeakOrAllowCycles(t *testing.T) {
 			t.Fatalf("hidden marker leaked into Alice snapshot: %v", aliceSnap["links"])
 		}
 
-		// Create still rejects the hidden conflict, but without revealing hidden endpoints.
-		code, created := f.createLink(t, f.aliceToken, map[string]any{
+		// Create still rejects the hidden conflict with an unclassified neutral message.
+		out := requestContractEnvelope(t, f.router, f.aliceToken, "/api/v1/network/port-link/create", map[string]any{
 			"upstreamForwardId": f.aliceDown, "upstreamTargetIndex": 0,
 			"downstreamEntryId": entryID(f.aliceUp, f.aliceUpNode, 10001),
 		})
-		if code == 0 {
-			t.Fatalf("create must reject hidden target conflict, got %v", created)
+		if out.Code == 0 || out.Msg != "无法标记这两个端口" {
+			t.Fatalf("hidden marker conflict must use neutral message, got %+v", out)
 		}
-		raw, _ := json.Marshal(created)
-		if strings.Contains(string(raw), hiddenEntry) || strings.Contains(string(raw), fmt.Sprintf("hidden %d", 10004)) {
-			t.Fatalf("conflict response leaked hidden marker details: %s", raw)
+		adminOut := requestContractEnvelope(t, f.router, f.adminToken, "/api/v1/network/port-link/create", map[string]any{
+			"upstreamForwardId": f.aliceDown, "upstreamTargetIndex": 0,
+			"downstreamEntryId": entryID(f.aliceUp, f.aliceUpNode, 10001),
+		})
+		if adminOut.Code == 0 || adminOut.Msg == "无法标记这两个端口" {
+			t.Fatalf("admin should retain observable marker conflict detail, got %+v", adminOut)
 		}
 	})
 
@@ -125,16 +128,19 @@ func TestNetworkPortLinkHiddenGraphDoesNotLeakOrAllowCycles(t *testing.T) {
 		}); code != 0 {
 			t.Fatalf("alice candidates: code=%d data=%v", code, data)
 		}
-		code, created := f.createLink(t, f.aliceToken, map[string]any{
+		out := requestContractEnvelope(t, f.router, f.aliceToken, "/api/v1/network/port-link/create", map[string]any{
 			"upstreamForwardId": f.aliceUp, "upstreamTargetIndex": 0,
 			"downstreamEntryId": entryID(f.aliceDown, f.aliceDnNode, 30001),
 		})
-		if code == 0 {
-			t.Fatalf("hidden cycle-forming marker must be rejected, got %v", created)
+		if out.Code == 0 || out.Msg != "无法标记这两个端口" {
+			t.Fatalf("hidden cycle conflict must use neutral message, got %+v", out)
 		}
-		raw, _ := json.Marshal(created)
-		if strings.Contains(string(raw), hiddenEntry) || strings.Contains(string(raw), "hidden 10004") {
-			t.Fatalf("cycle rejection leaked hidden endpoints: %s", raw)
+		adminOut := requestContractEnvelope(t, f.router, f.adminToken, "/api/v1/network/port-link/create", map[string]any{
+			"upstreamForwardId": f.aliceUp, "upstreamTargetIndex": 0,
+			"downstreamEntryId": entryID(f.aliceDown, f.aliceDnNode, 30001),
+		})
+		if adminOut.Code == 0 || adminOut.Msg == "无法标记这两个端口" {
+			t.Fatalf("admin should retain observable cycle conflict detail, got %+v", adminOut)
 		}
 	})
 
@@ -142,18 +148,57 @@ func TestNetworkPortLinkHiddenGraphDoesNotLeakOrAllowCycles(t *testing.T) {
 		f := setupPortLinkFixture(t)
 		// Alice's upstream target automatically matches a hidden admin forward entry.
 		seedHiddenMatchingEntry(t, f, "198.51.100.160", 20001)
-		code, created := f.createLink(t, f.aliceToken, map[string]any{
+		out := requestContractEnvelope(t, f.router, f.aliceToken, "/api/v1/network/port-link/create", map[string]any{
 			"upstreamForwardId": f.aliceUp, "upstreamTargetIndex": 0,
 			"downstreamEntryId": entryID(f.aliceDown, f.aliceDnNode, 30001),
 		})
-		if code == 0 {
-			t.Fatalf("existing hidden automatic link must block manual override, got %v", created)
+		if out.Code == 0 || out.Msg != "无法标记这两个端口" {
+			t.Fatalf("hidden automatic link conflict must use neutral message, got %+v", out)
 		}
-		raw, _ := json.Marshal(created)
-		if strings.Contains(string(raw), "hidden-matcher") {
-			t.Fatalf("automatic-link rejection leaked hidden endpoint: %s", raw)
+		adminOut := requestContractEnvelope(t, f.router, f.adminToken, "/api/v1/network/port-link/create", map[string]any{
+			"upstreamForwardId": f.aliceUp, "upstreamTargetIndex": 0,
+			"downstreamEntryId": entryID(f.aliceDown, f.aliceDnNode, 30001),
+		})
+		if adminOut.Code == 0 || adminOut.Msg == "无法标记这两个端口" {
+			t.Fatalf("admin should retain observable automatic-link detail, got %+v", adminOut)
 		}
 	})
+}
+
+func TestNetworkPortLinkVisibleConflictsKeepDetailForOrdinaryUser(t *testing.T) {
+	f := setupPortLinkFixture(t)
+	entry := entryID(f.aliceDown, f.aliceDnNode, 30001)
+	if code, data := f.createLink(t, f.aliceToken, map[string]any{
+		"upstreamForwardId": f.aliceUp, "upstreamTargetIndex": 0,
+		"downstreamEntryId": entry,
+	}); code != 0 {
+		t.Fatalf("seed visible marker: code=%d data=%v", code, data)
+	}
+	duplicate := requestContractEnvelope(t, f.router, f.aliceToken, "/api/v1/network/port-link/create", map[string]any{
+		"upstreamForwardId": f.aliceUp, "upstreamTargetIndex": 0,
+		"downstreamEntryId": entry,
+	})
+	if duplicate.Code == 0 || duplicate.Msg == "无法标记这两个端口" {
+		t.Fatalf("ordinary user should retain visible marker conflict detail, got %+v", duplicate)
+	}
+	cycle := requestContractEnvelope(t, f.router, f.aliceToken, "/api/v1/network/port-link/create", map[string]any{
+		"upstreamForwardId": f.aliceDown, "upstreamTargetIndex": 0,
+		"downstreamEntryId": entryID(f.aliceUp, f.aliceUpNode, 10001),
+	})
+	if cycle.Code == 0 || cycle.Msg == "无法标记这两个端口" {
+		t.Fatalf("ordinary user should retain visible cycle detail, got %+v", cycle)
+	}
+	visibleAutoFixture := setupPortLinkFixture(t)
+	if err := visibleAutoFixture.repo.UpdateForward(visibleAutoFixture.aliceDown, "alice 150 -> 50", visibleAutoFixture.downTunnel, "192.0.2.120:10001", "round", time.Now().UnixMilli(), 0, 0, 0); err != nil {
+		t.Fatalf("make visible automatic link: %v", err)
+	}
+	visibleAuto := requestContractEnvelope(t, visibleAutoFixture.router, visibleAutoFixture.aliceToken, "/api/v1/network/port-link/create", map[string]any{
+		"upstreamForwardId": visibleAutoFixture.aliceDown, "upstreamTargetIndex": 0,
+		"downstreamEntryId": entryID(visibleAutoFixture.aliceUp, visibleAutoFixture.aliceUpNode, 10001),
+	})
+	if visibleAuto.Code == 0 || visibleAuto.Msg == "无法标记这两个端口" {
+		t.Fatalf("ordinary user should retain visible automatic-link detail, got %+v", visibleAuto)
+	}
 }
 
 func TestNetworkPortLinkDeleteDoesNotRevealUnauthorizedMarkers(t *testing.T) {
@@ -244,5 +289,70 @@ func TestNetworkPortLinkCreateRejectsStaleTargetAndEntryIdentity(t *testing.T) {
 	}
 	if err := f.repo.DB().Raw(`SELECT count(*) FROM forward_port_link`).Scan(&linkCount).Error; err != nil || linkCount != 0 {
 		t.Fatalf("stale entry created marker: count=%d err=%v", linkCount, err)
+	}
+}
+
+func TestNetworkPortLinkCreateDeletedTargetAndMissingEntryPromptReselect(t *testing.T) {
+	f := setupPortLinkFixture(t)
+	code, candidateData := f.candidates(t, f.aliceToken, map[string]any{
+		"upstreamForwardId": f.aliceUp, "upstreamTargetIndex": 0,
+	})
+	if code != 0 {
+		t.Fatalf("alice candidates: code=%d data=%v", code, candidateData)
+	}
+	candidate := candidateData["candidates"].([]interface{})[0].(map[string]interface{})
+	entryAddr := net.JoinHostPort(candidate["ip"].(string), fmt.Sprintf("%v", candidate["port"]))
+	entry := entryID(f.aliceDown, f.aliceDnNode, 30001)
+	now := time.Now().UnixMilli()
+
+	// Make target index 1 exist, then remove it while the modal holds that target.
+	if err := f.repo.UpdateForward(f.aliceUp, "alice 120 -> 160", f.upTunnel, "198.51.100.160:20001,198.51.100.170:20002", "round", now, 0, 0, 0); err != nil {
+		t.Fatalf("add second target: %v", err)
+	}
+	if err := f.repo.UpdateForward(f.aliceUp, "alice 120 -> 160", f.upTunnel, "198.51.100.160:20001", "round", now, 0, 0, 0); err != nil {
+		t.Fatalf("remove second target: %v", err)
+	}
+	deletedTarget := requestContractEnvelope(t, f.router, f.aliceToken, "/api/v1/network/port-link/create", map[string]any{
+		"upstreamForwardId": f.aliceUp, "upstreamTargetIndex": 1,
+		"downstreamEntryId": entry,
+		"upstreamTarget":    "198.51.100.170:20002", "downstreamEntryAddress": entryAddr,
+	})
+	if deletedTarget.Code == 0 || !strings.Contains(deletedTarget.Msg, "重新选择") {
+		t.Fatalf("deleted target must prompt reselect: %+v", deletedTarget)
+	}
+	legacyDeletedTarget := requestContractEnvelope(t, f.router, f.aliceToken, "/api/v1/network/port-link/create", map[string]any{
+		"upstreamForwardId": f.aliceUp, "upstreamTargetIndex": 1,
+		"downstreamEntryId": entry,
+	})
+	if legacyDeletedTarget.Code == 0 || legacyDeletedTarget.Msg != "当前目标端口不存在" {
+		t.Fatalf("legacy deleted target error changed: %+v", legacyDeletedTarget)
+	}
+
+	// Change the selected downstream entry port so the old entryId disappears.
+	if err := f.repo.ReplaceForwardPorts(f.aliceDown, []struct {
+		NodeID int64
+		Port   int
+		InIP   string
+	}{{NodeID: f.aliceDnNode, Port: 30002}}); err != nil {
+		t.Fatalf("replace downstream ports: %v", err)
+	}
+	missingEntry := requestContractEnvelope(t, f.router, f.aliceToken, "/api/v1/network/port-link/create", map[string]any{
+		"upstreamForwardId": f.aliceUp, "upstreamTargetIndex": 0,
+		"downstreamEntryId": entry,
+		"upstreamTarget":    "198.51.100.160:20001", "downstreamEntryAddress": entryAddr,
+	})
+	if missingEntry.Code == 0 || !strings.Contains(missingEntry.Msg, "重新选择") {
+		t.Fatalf("missing entry endpoint must prompt reselect: %+v", missingEntry)
+	}
+	legacyMissingEntry := requestContractEnvelope(t, f.router, f.aliceToken, "/api/v1/network/port-link/create", map[string]any{
+		"upstreamForwardId": f.aliceUp, "upstreamTargetIndex": 0,
+		"downstreamEntryId": entry,
+	})
+	if legacyMissingEntry.Code == 0 || legacyMissingEntry.Msg != "下游入口端口不存在" {
+		t.Fatalf("legacy missing entry error changed: %+v", legacyMissingEntry)
+	}
+	var count int64
+	if err := f.repo.DB().Raw(`SELECT count(*) FROM forward_port_link`).Scan(&count).Error; err != nil || count != 0 {
+		t.Fatalf("stale requests stored markers: count=%d err=%v", count, err)
 	}
 }

@@ -876,11 +876,16 @@ async function answer(config: InternalAxiosRequestConfig) {
         .map((item) => item.trim())
         .filter(Boolean);
       const upstreamTarget = parts[body.upstreamTargetIndex] ?? "";
+      const hasExpectedIdentity = Boolean(
+        body.upstreamTarget || body.downstreamEntryAddress,
+      );
 
       if (!upstreamTarget) {
         return {
           code: -1,
-          msg: "当前目标端口不存在",
+          msg: hasExpectedIdentity
+            ? "当前目标端口已变化，请重新选择目标"
+            : "当前目标端口不存在",
           data: null,
           ts: Date.now(),
         };
@@ -940,7 +945,9 @@ async function answer(config: InternalAxiosRequestConfig) {
       if (!downstreamEntry) {
         return {
           code: -1,
-          msg: "下游入口端口不存在",
+          msg: hasExpectedIdentity
+            ? "下游入口端口已变化，请重新选择入口"
+            : "下游入口端口不存在",
           data: null,
           ts: Date.now(),
         };
