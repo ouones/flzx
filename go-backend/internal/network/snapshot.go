@@ -571,15 +571,17 @@ func entryProtocols(explicit string) []string {
 }
 
 // ProtocolsForChainProtocol maps the stored chain protocol to actual L4
-// listeners. Empty/tls/unknown keep realm's historical TCP+UDP behavior.
+// listeners. Legacy database values (empty, tls/wss/mtcp/kcp, and bare
+// tcp/udp persisted by the pre-Realm API) were ignored by realm and therefore
+// keep listening on both TCP and UDP. Only explicit *-only markers select one
+// protocol.
 func ProtocolsForChainProtocol(explicit string) []string {
 	switch strings.ToLower(strings.TrimSpace(explicit)) {
-	case "udp", "udp-only", "udponly":
+	case "udp-only", "udponly":
 		return []string{ProtocolUDP}
-	case "tcp", "tcp-only", "tcponly":
+	case "tcp-only", "tcponly":
 		return []string{ProtocolTCP}
 	default:
-		// realm listens on both TCP and UDP by default.
 		return []string{ProtocolTCP, ProtocolUDP}
 	}
 }

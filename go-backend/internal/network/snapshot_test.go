@@ -385,8 +385,8 @@ func TestBuildSnapshotProtocolCompatibilityAndUDPOnly(t *testing.T) {
 		{ID: 1, UserID: 1, Name: "tcp only up", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.8:22002", Status: 1},
 	}
 	in.Ports = map[int64][]EntryPort{
-		1:   {{ForwardID: 1, NodeID: 1, Port: 31001, Protocol: "tcp"}},
-		103: {{ForwardID: 103, NodeID: 3, Port: 22002, Protocol: "udp"}},
+		1:   {{ForwardID: 1, NodeID: 1, Port: 31001, Protocol: "tcp-only"}},
+		103: {{ForwardID: 103, NodeID: 3, Port: 22002, Protocol: "udp-only"}},
 	}
 	in.Forwards = append(in.Forwards, Forward{ID: 103, UserID: 1, Name: "udp only down", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Status: 1})
 	// Need node 3 entry at 198.51.100.8:22002
@@ -407,8 +407,8 @@ func TestBuildSnapshotProtocolCompatibilityAndUDPOnly(t *testing.T) {
 	// Both sides support UDP: compatible link, segment narrows to udp.
 	in.Forwards[0].TunnelID = 10
 	in.Ports[1] = []EntryPort{{ForwardID: 1, NodeID: 1, Port: 31001, Protocol: "tcp+udp"}}
-	in.Ports[103] = []EntryPort{{ForwardID: 103, NodeID: 3, Port: 22002, Protocol: "udp"}}
-	// entryProtocols for "tcp+udp" currently explicit unknown -> defaults both.
+	in.Ports[103] = []EntryPort{{ForwardID: 103, NodeID: 3, Port: 22002, Protocol: "udp-only"}}
+	// entryProtocols for "tcp+udp" explicit unknown -> defaults both.
 	s2 := BuildSnapshot(in)
 	seg2 := filterSegmentsByForward(s2.Segments, 1)[0]
 	if seg2.LinkState != LinkLinked || len(seg2.Protocols) != 1 || seg2.Protocols[0] != "udp" || seg2.TCPSupported {

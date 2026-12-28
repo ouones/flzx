@@ -14,8 +14,8 @@ func TestBuildSnapshotListenAddressProtocolAndFamilyAlignment(t *testing.T) {
 		{ID: 103, UserID: 1, Name: "down", TunnelID: 11, RemoteAddr: "203.0.113.9:443", Status: 1},
 	}
 	in.Ports = map[int64][]EntryPort{
-		1:   {{ForwardID: 1, NodeID: 1, Port: 31001, Protocol: "tcp"}},
-		2:   {{ForwardID: 2, NodeID: 1, Port: 31002, Protocol: "tcp"}},
+		1:   {{ForwardID: 1, NodeID: 1, Port: 31001, Protocol: "tcp-only"}},
+		2:   {{ForwardID: 2, NodeID: 1, Port: 31002, Protocol: "tcp-only"}},
 		103: {{ForwardID: 103, NodeID: 2, Port: 22001}},
 	}
 	s := BuildSnapshot(in)
@@ -33,7 +33,7 @@ func TestBuildSnapshotListenAddressProtocolAndFamilyAlignment(t *testing.T) {
 	}
 
 	// The same IPv6 target does link when the upstream port is UDP-only.
-	in.Ports[1] = []EntryPort{{ForwardID: 1, NodeID: 1, Port: 31001, Protocol: "udp"}}
+	in.Ports[1] = []EntryPort{{ForwardID: 1, NodeID: 1, Port: 31001, Protocol: "udp-only"}}
 	udp := BuildSnapshot(in)
 	udpV6 := filterSegmentsByForward(udp.Segments, 1)[0]
 	if udpV6.LinkState != LinkLinked || udpV6.TCPSupported {

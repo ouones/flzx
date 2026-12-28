@@ -317,7 +317,7 @@ func newLatencyContractFixture(t *testing.T) *latencyContractFixture {
 	}
 	aliceTunnel := insertTunnel("lat-alice-tunnel", nodeA, "")
 	aliceTunnel2 := insertTunnel("lat-alice-tunnel-2", nodeA, "")
-	udpTunnel := insertTunnel("lat-udp-tunnel", nodeA, "udp")
+	udpTunnel := insertTunnel("lat-udp-tunnel", nodeA, "udp-only")
 	bobTunnel := insertTunnel("lat-bob-tunnel", nodeB, "")
 	adminTunnel := insertTunnel("lat-admin-tunnel", nodeJP, "")
 

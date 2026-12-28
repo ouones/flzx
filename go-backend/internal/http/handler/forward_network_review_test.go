@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go-backend/internal/kernel"
+	"go-backend/internal/network"
 	"go-backend/internal/store/model"
 )
 
@@ -153,7 +154,7 @@ func TestLatencyAutoProbeRejectsStaleEntrySaveAndGeneration(t *testing.T) {
 		{
 			name: "tcp eligibility removed",
 			mutate: func(t *testing.T, f *autoLatencyFixture) {
-				if err := f.h.repo.DB().Exec(`UPDATE chain_tunnel SET protocol = 'udp' WHERE tunnel_id = 71 AND node_id = 70`).Error; err != nil {
+				if err := f.h.repo.DB().Exec(`UPDATE chain_tunnel SET protocol = 'udp-only' WHERE tunnel_id = 71 AND node_id = 70`).Error; err != nil {
 					t.Fatal(err)
 				}
 			},
@@ -246,8 +247,8 @@ func TestRealmRenderHonorsChainProtocolUDPAndTCPOnly(t *testing.T) {
 		portNet   string
 		assertCfg []string
 	}{
-		{"udp", false, "udp", []string{"no_tcp = true, use_udp = true"}},
-		{"tcp", true, "tcp", []string{"use_udp = false"}},
+		{"udp-only", false, "udp", []string{"no_tcp = true, use_udp = true"}},
+		{"tcp-only", true, "tcp", []string{"use_udp = false"}},
 	} {
 		t.Run(tc.protocol, func(t *testing.T) {
 			if err := a.h.repo.DB().Model(&model.ChainTunnel{}).Where("tunnel_id = ?", 10).Update("protocol", tc.protocol).Error; err != nil {
@@ -279,6 +280,100 @@ func TestRealmRenderHonorsChainProtocolUDPAndTCPOnly(t *testing.T) {
 				if !strings.Contains(cfg, want) {
 					t.Fatalf("rendered config misses %q:\n%s", want, cfg)
 				}
+			}
+		})
+	}
+}
+
+func TestLegacyBareChainProtocolsKeepTCPAndUDPAndExplicitMarkersStaySingle(t *testing.T) {
+	for _, protocol := range []string{"tcp", "udp", "tls", "wss", "mtls", "mwss", "mtcp", "kcp"} {
+		t.Run("legacy "+protocol, func(t *testing.T) {
+			a, _, _ := setupForwardReconciliation(t, nil)
+			if err := a.h.repo.DB().Model(&model.ChainTunnel{}).Where("tunnel_id = ?", 10).Update("protocol", protocol).Error; err != nil {
+				t.Fatal(err)
+			}
+			endpoints, ports, err := a.h.realmNodeEndpoints(1, realmRenderOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(endpoints) != 1 || endpoints[0].NoTCP || endpoints[0].UseUDP != nil {
+				t.Fatalf("legacy %q must keep TCP+UDP render, got %+v", protocol, endpoints)
+			}
+			if len(ports) != 1 || ports[0]["network"] != "tcp,udp" {
+				t.Fatalf("legacy %q must meter both protocols, got %+v", protocol, ports)
+			}
+			rendered, err := kernel.RenderRealm(endpoints)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := rendered.Files[0].Content
+			if strings.Contains(cfg, "no_tcp") || strings.Contains(cfg, "use_udp = false") || !strings.Contains(cfg, "use_udp = true") {
+				t.Fatalf("legacy %q rendered config closed a protocol:\n%s", protocol, cfg)
+			}
+			snap, err := a.h.buildNetworkSnapshot(1, 0, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var seg *network.Segment
+			for i := range snap.Segments {
+				if snap.Segments[i].ForwardID == 31 {
+					seg = &snap.Segments[i]
+					break
+				}
+			}
+			if seg == nil || len(seg.Protocols) != 2 || !seg.TCPSupported || snap.Results[seg.ID].Status == network.ResultUnsupported {
+				t.Fatalf("legacy %q snapshot must report TCP+UDP: %+v results=%+v", protocol, seg, snap.Results)
+			}
+			latencySegs := a.h.latencySegmentsFromSnapshot(snap, time.Now())
+			if len(latencySegs) != 1 || latencySegs[0].Unsupported || latencySegs[0].Key.Protocol != "tcp" {
+				t.Fatalf("legacy %q latency segment must stay TCP-capable: %+v", protocol, latencySegs)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		protocol string
+		wantUDP  bool
+		network  string
+	}{
+		{"udp-only", false, "udp"},
+		{"tcp-only", true, "tcp"},
+	} {
+		t.Run(tc.protocol, func(t *testing.T) {
+			a, _, _ := setupForwardReconciliation(t, nil)
+			if err := a.h.repo.DB().Model(&model.ChainTunnel{}).Where("tunnel_id = ?", 10).Update("protocol", tc.protocol).Error; err != nil {
+				t.Fatal(err)
+			}
+			endpoints, ports, err := a.h.realmNodeEndpoints(1, realmRenderOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(endpoints) != 1 || len(ports) != 1 || ports[0]["network"] != tc.network {
+				t.Fatalf("explicit %q mismatch endpoints=%+v ports=%+v", tc.protocol, endpoints, ports)
+			}
+			if tc.wantUDP {
+				if endpoints[0].NoTCP || endpoints[0].UseUDP == nil || *endpoints[0].UseUDP {
+					t.Fatalf("expected tcp-only endpoint: %+v", endpoints[0])
+				}
+			} else if !endpoints[0].NoTCP || endpoints[0].UseUDP == nil || !*endpoints[0].UseUDP {
+				t.Fatalf("expected udp-only endpoint: %+v", endpoints[0])
+			}
+			snap, err := a.h.buildNetworkSnapshot(1, 0, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var seg *network.Segment
+			for i := range snap.Segments {
+				if snap.Segments[i].ForwardID == 31 {
+					seg = &snap.Segments[i]
+					break
+				}
+			}
+			if seg == nil || len(seg.Protocols) != 1 || seg.Protocols[0] != tc.network || seg.TCPSupported != tc.wantUDP {
+				t.Fatalf("explicit %q snapshot mismatch: %+v", tc.protocol, seg)
+			}
+			latencySegs := a.h.latencySegmentsFromSnapshot(snap, time.Now())
+			if len(latencySegs) != 1 || latencySegs[0].Unsupported == tc.wantUDP || latencySegs[0].Key.Protocol != tc.network {
+				t.Fatalf("explicit %q latency mismatch: %+v", tc.protocol, latencySegs)
 			}
 		})
 	}

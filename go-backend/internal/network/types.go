@@ -143,8 +143,9 @@ type EntryPort struct {
 	NodeID    int64
 	Port      int
 	BindIP    string
-	// Protocol is the explicit chain protocol fact when present ("tcp"/"udp");
-	// empty means realm's normal TCP+UDP listener.
+	// Protocol is the stored chain protocol. Legacy values (including bare
+	// tcp/udp) keep realm's historical TCP+UDP listener; explicit tcp-only /
+	// udp-only markers select one protocol.
 	Protocol string
 }
 
