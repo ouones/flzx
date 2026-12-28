@@ -89,6 +89,15 @@ func lookupForwardIPs(host string) ([]net.IP, error) {
 	return net.DefaultResolver.LookupIP(ctx, "ip", host)
 }
 
+// lookupForwardIPs uses the handler's resolver seam when configured so tests
+// and callers see the same controlled answers across snapshot and probes.
+func (h *Handler) lookupForwardIPs(host string) ([]net.IP, error) {
+	if h != nil && h.forwardLookup != nil {
+		return h.forwardLookup(host)
+	}
+	return lookupForwardIPs(host)
+}
+
 func resolveSafeRemoteAddr(addr string, lookup func(string) ([]net.IP, error)) (string, error) {
 	if DisableSafeRemoteAddrCheckForTesting {
 		return addr, nil
@@ -164,7 +173,7 @@ func (h *Handler) prepareForwardForRuntime(forward *forwardRecord) (*forwardReco
 	if err != nil {
 		return nil, err
 	}
-	return prepareForwardForRuntimeWithOwner(forward, user, lookupForwardIPs)
+	return prepareForwardForRuntimeWithOwner(forward, user, h.lookupForwardIPs)
 }
 
 var errForwardRuntimeInvalid = errors.New("invalid forward runtime target")

@@ -1,14 +1,10 @@
 package handler
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
-	"net/netip"
 	"sort"
-	"strconv"
 	"strings"
 
 	"go-backend/internal/geo"
@@ -114,7 +110,7 @@ func (h *Handler) buildNetworkSnapshot(userID int64, roleID int, pending map[int
 	if err != nil {
 		return network.Snapshot{}, err
 	}
-	geoIndex := h.newGeoContext()
+	geoIndex := h.newNetworkGeoContext(nodeRows)
 	nodeMap := make(map[int64]network.Node, len(nodeRows))
 	for _, n := range nodeRows {
 		location := geo.ResolveNode(h.geoDB, n.CountryOverride, geo.NodeAddresses{
@@ -178,23 +174,25 @@ func (h *Handler) buildNetworkSnapshot(userID int64, roleID int, pending map[int
 	}
 
 	scopeKey := fmt.Sprintf("admin:%d:%d", userID, roleID)
-	resolver := networkResolveAdmin
 	if roleID != 0 {
 		scopeKey, err = h.networkScopeKey(userID, roleID)
 		if err != nil {
 			return network.Snapshot{}, err
 		}
-		resolver = networkResolveUser
+	}
+	domainResolver, err := h.newNetworkResolver(forwards)
+	if err != nil {
+		return network.Snapshot{}, err
 	}
 	return network.BuildSnapshot(network.Input{
-		ActorID:   userID,
-		ActorRole: roleID,
-		ScopeKey:  scopeKey,
-		Forwards:  networkForwards,
-		Ports:     networkPorts,
-		Nodes:     nodeMap,
-		Tunnels:   tunnelMap,
-		Resolve:   resolver,
+		ActorID:    userID,
+		ActorRole:  roleID,
+		ScopeKey:   scopeKey,
+		Forwards:   networkForwards,
+		Ports:      networkPorts,
+		Nodes:      nodeMap,
+		Tunnels:    tunnelMap,
+		ResolveFor: domainResolver.resolve,
 		ResolveLocation: func(host string, ownerNodeID int64) network.GeoLocation {
 			var location geo.Location
 			if ownerNodeID != 0 {
@@ -236,52 +234,4 @@ func (h *Handler) networkScopeKey(userID int64, roleID int) (string, error) {
 		}
 	}
 	return strings.Join(parts, "|"), nil
-}
-
-func networkResolveAdmin(_ context.Context, host string, _ int) ([]string, error) {
-	ips, err := lookupForwardIPs(host)
-	if err != nil {
-		return nil, err
-	}
-	return ipStrings(ips), nil
-}
-
-func networkResolveUser(_ context.Context, host string, port int) ([]string, error) {
-	ips, err := lookupForwardIPs(host)
-	if err != nil || len(ips) == 0 {
-		return nil, fmt.Errorf("无法解析目标地址 %q", host)
-	}
-	out := make([]string, 0, len(ips))
-	seen := make(map[string]struct{}, len(ips))
-	for _, ip := range ips {
-		addr, ok := netip.AddrFromSlice(ip)
-		if !ok {
-			continue
-		}
-		addr = addr.Unmap()
-		text := addr.String()
-		if _, ok := seen[text]; ok {
-			continue
-		}
-		if !DisableSafeRemoteAddrCheckForTesting && !isPublicForwardIP(ip) {
-			return nil, fmt.Errorf("普通用户的目标地址 %q 不允许指向本机、内网或特殊用途地址", net.JoinHostPort(host, strconv.Itoa(port)))
-		}
-		seen[text] = struct{}{}
-		out = append(out, text)
-	}
-	if len(out) == 0 {
-		return nil, fmt.Errorf("无法解析目标地址 %q", host)
-	}
-	if !DisableSafeRemoteAddrCheckForTesting && len(out) > maxForwardResolvedIPs {
-		return nil, fmt.Errorf("目标地址解析结果数量超过上限 (%d)", maxForwardResolvedIPs)
-	}
-	return out, nil
-}
-
-func ipStrings(ips []net.IP) []string {
-	out := make([]string, 0, len(ips))
-	for _, ip := range ips {
-		out = append(out, ip.String())
-	}
-	return out
 }

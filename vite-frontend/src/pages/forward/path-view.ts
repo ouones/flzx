@@ -383,6 +383,10 @@ function buildRuleEntry(
     };
   });
   const strategy = (first.strategy || "round").toLowerCase();
+  const configuredTargetCount = Math.max(
+    first.target?.count ?? 1,
+    new Set(segments.map((segment) => segment.target?.index ?? 0)).size,
+  );
 
   return {
     entryId,
@@ -392,7 +396,7 @@ function buildRuleEntry(
     tunnelName: first.tunnelName,
     strategy,
     strategyLabel: strategy === "hash" ? "IP 哈希" : "轮询",
-    isBranching: (first.target?.count ?? 1) > 1 || segments.length > 1,
+    isBranching: configuredTargetCount > 1,
     isDNSMulti: segments.some((s) => (s.resolvedCount ?? 1) > 1),
     paused: segments.length > 0 && segments.every((s) => s.paused),
     offline: sourceNode !== undefined && sourceNode.status !== 1,

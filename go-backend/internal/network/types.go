@@ -102,6 +102,10 @@ type Input struct {
 	Tunnels  map[int64]Tunnel
 
 	Resolve Resolver
+	// ResolveFor resolves a target name for one rule. When set it takes
+	// precedence over Resolve and lets the caller apply the rule owner's
+	// address validation and runtime resolution snapshot.
+	ResolveFor func(ctx context.Context, forwardID, ownerUserID int64, host string, port int) ([]string, error)
 	// ResolveLocation resolves an address flag. ownerNodeID is non-zero for a
 	// rule entry explicitly owned by that server; targets pass zero and only
 	// inherit a manual override when the address has one unambiguous owner.

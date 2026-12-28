@@ -203,12 +203,21 @@ func BuildSnapshot(in Input) Snapshot {
 	}
 	resolveCache := make(map[string][]string)
 	resolveErr := make(map[string]error)
-	resolveDomain := func(host string, port int) ([]string, error) {
+	resolveDomain := func(forwardID, ownerUserID int64, host string, port int) ([]string, error) {
 		key := strings.ToLower(host) + ":" + strconv.Itoa(port)
+		if in.ResolveFor != nil {
+			key = fmt.Sprintf("%d|%d|%s", forwardID, ownerUserID, key)
+		}
 		if ips, ok := resolveCache[key]; ok {
 			return ips, resolveErr[key]
 		}
-		ips, err := resolver(context.Background(), host, port)
+		var ips []string
+		var err error
+		if in.ResolveFor != nil {
+			ips, err = in.ResolveFor(context.Background(), forwardID, ownerUserID, host, port)
+		} else {
+			ips, err = resolver(context.Background(), host, port)
+		}
 		normalized := normalizeIPList(ips)
 		resolveCache[key] = normalized
 		resolveErr[key] = err
@@ -240,7 +249,7 @@ func BuildSnapshot(in Input) Snapshot {
 				rt.ips = []string{addr}
 			} else {
 				rt.kind = "domain"
-				ips, resolveErr := resolveDomain(host, port)
+				ips, resolveErr := resolveDomain(f.ID, f.UserID, host, port)
 				if resolveErr == nil && len(ips) > 0 {
 					rt.ips = ips
 				}
@@ -278,9 +287,12 @@ func BuildSnapshot(in Input) Snapshot {
 							seg.Protocols = intersectProtocols(entry.Protocols, downstream.entry.Protocols)
 							seg.TCPSupported = containsProtocol(seg.Protocols, ProtocolTCP)
 							// A uniquely matched downstream entry is the preferred
-							// owner for the target flag, including manual overrides.
-							seg.Target.CountryCode = downstream.entry.CountryCode
-							seg.Target.CountrySource = downstream.entry.CountrySource
+							// owner for a manual override; automatic location stays
+							// tied to the actual target IP.
+							if downstream.entry.CountrySource == "manual" {
+								seg.Target.CountryCode = downstream.entry.CountryCode
+								seg.Target.CountrySource = downstream.entry.CountrySource
+							}
 							links = append(links, Link{
 								UpstreamSegmentID: seg.ID,
 								EntryID:           downstreamID,
