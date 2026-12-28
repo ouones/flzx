@@ -12,9 +12,11 @@ import {
   buildGlobeModel,
   formatGlobeLineSummary,
   globeLineSummary,
+  isGlobeSelectionValid,
   selectionMatchesForward,
   selectionMatchesServer,
   selectionMatchesTunnelIds,
+  unlocatedNodeCount,
 } from "../../components/globe/model.ts";
 
 const servers: GlobeServerInput[] = [
@@ -709,5 +711,73 @@ test("unlocated external targets stay in data without drawing geographic lines",
   assert.deepEqual(
     [...selectionMatchesForward(model, { kind: "unlocated" })].sort(),
     [1, 2],
+  );
+});
+
+test("external node details enrich only visible segment references", () => {
+  const model = buildGlobeModel({
+    servers: [{ id: 1, name: "HK-01", status: 1, countryCode: "HK" }],
+    segments: [
+      segment("visible-external", 1, 1, null, {
+        targetManaged: false,
+        targetHost: "relay.example",
+        targetIP: "198.51.100.12",
+        targetPort: 22001,
+        externalNodeId: "ext:relay.example@198.51.100.12",
+      }),
+    ],
+    externalNodes: [
+      {
+        id: "ext:relay.example@198.51.100.12",
+        host: "relay.example",
+        ip: "198.51.100.12",
+        ports: [22001, 22002],
+        countryCode: "JP",
+        countrySource: "auto",
+      },
+      {
+        id: "ext:hidden.example",
+        host: "hidden.example",
+        ip: "198.51.100.99",
+        ports: [443],
+        countryCode: "US",
+        countrySource: "auto",
+      },
+    ],
+  });
+
+  assert.equal(model.externalNodes.length, 1);
+  assert.equal(model.externalNodes[0].host, "relay.example");
+  assert.deepEqual(model.externalNodes[0].ports, [22001, 22002]);
+  assert.equal(model.externalNodes[0].regionCode, "JP");
+  assert.equal(model.unlocatedExternalNodes.length, 0);
+});
+
+test("unlocated count and selection validity include external nodes", () => {
+  const model = buildGlobeModel({
+    servers: [{ id: 1, name: "HK-01", status: 1, countryCode: "HK" }],
+    segments: [
+      segment("private-external", 1, 1, null, {
+        targetManaged: false,
+        targetCountrySource: "private",
+        targetHost: "10.0.0.8",
+        targetIP: "10.0.0.8",
+        targetPort: 443,
+        externalNodeId: "ext:10.0.0.8",
+      }),
+    ],
+  });
+
+  assert.equal(model.unlocatedServers.length, 0);
+  assert.equal(model.unlocatedExternalNodes.length, 1);
+  assert.equal(unlocatedNodeCount(model), 1);
+  assert.equal(isGlobeSelectionValid(model, { kind: "unlocated" }), true);
+  assert.equal(
+    isGlobeSelectionValid(model, { kind: "region", regionCode: "US" }),
+    false,
+  );
+  assert.deepEqual(
+    [...selectionMatchesForward(model, { kind: "unlocated" })],
+    [1],
   );
 });

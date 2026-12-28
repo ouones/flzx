@@ -32,6 +32,7 @@ import { GeoAttribution } from "@/components/country";
 import { NetworkGlobe } from "@/components/globe/network-globe";
 import {
   buildGlobeModel,
+  isGlobeSelectionValid,
   selectionMatchesTunnelIds,
   type GlobeSelection,
 } from "@/components/globe/model";
@@ -179,6 +180,7 @@ export default function TunnelPage() {
           countryCode: node.countryCode,
           countrySource: node.countrySource,
         })),
+        externalNodes: networkSnapshot?.externalNodes ?? [],
         segments: networkSnapshot?.segments ?? [],
         results: networkSnapshot?.results ?? {},
       }),
@@ -198,24 +200,9 @@ export default function TunnelPage() {
 
   useEffect(() => {
     if (!globeSelection || !networkSnapshot) return;
-    const valid =
-      globeSelection.kind === "region"
-        ? globeModel.regions.some(
-            (region) => region.regionCode === globeSelection.regionCode,
-          )
-        : globeSelection.kind === "server"
-          ? globeModel.servers.some(
-              (server) => server.id === globeSelection.serverId,
-            )
-          : globeSelection.kind === "line"
-            ? globeModel.lines.some(
-                (line) =>
-                  line.from === globeSelection.from &&
-                  line.to === globeSelection.to,
-              )
-            : globeModel.unlocatedServers.length > 0;
-
-    if (!valid) setGlobeSelection(null);
+    if (!isGlobeSelectionValid(globeModel, globeSelection)) {
+      setGlobeSelection(null);
+    }
   }, [globeModel, globeSelection, networkSnapshot]);
 
   // 模态框状态
