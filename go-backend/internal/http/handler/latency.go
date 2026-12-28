@@ -240,6 +240,11 @@ func (h *Handler) notifyLatencySettingsChanged() {
 		return
 	}
 	if s := h.ensureLatency(); s != nil {
+		// Invalidate in-flight automatic probes immediately on settings saves,
+		// even if disable/re-enable happens between scheduler ticks.
+		s.mu.Lock()
+		s.settingsGeneration++
+		s.mu.Unlock()
 		s.wake()
 	}
 }
