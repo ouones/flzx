@@ -277,7 +277,16 @@ def main():
                 try:
                     stats["connections"] += 1
                     conn.settimeout(2)
-                    data = conn.recv(65536)
+                    # PROXY header and payload may arrive in separate reads.
+                    data = b""
+                    while len(data) < 2039:
+                        try:
+                            chunk = conn.recv(65536)
+                        except socket.timeout:
+                            break
+                        if not chunk:
+                            break
+                        data += chunk
                     stats["bytes"] += len(data)
                     if not stats["header"]:
                         stats["header"] = data.split(b"\r\n", 1)[0].decode("latin1")

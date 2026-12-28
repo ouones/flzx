@@ -133,14 +133,14 @@
     "quota": {
       "id": 11,
       "status": 0,
-      "inFlow": 616020,
-      "outFlow": 616384,
-      "rawInFlow": 616020,
-      "rawOutFlow": 616384,
-      "nftIn": 616020,
-      "nftOut": 616384,
-      "expectIn": 616020,
-      "expectOut": 616384,
+      "inFlow": 615916,
+      "outFlow": 616124,
+      "rawInFlow": 615916,
+      "rawOutFlow": 616124,
+      "nftIn": 615916,
+      "nftOut": 616124,
+      "expectIn": 615916,
+      "expectOut": 616124,
       "ok": true
     }
   },
@@ -152,8 +152,8 @@
   },
   "bob_package": {
     "flowMiB": 1,
-    "inFlow": 616020,
-    "outFlow": 616384,
+    "inFlow": 615916,
+    "outFlow": 616124,
     "overQuota": true
   },
   "sink_stats": {
@@ -180,7 +180,7 @@
     "proxy": {
       "connections": 1,
       "bytes": 2039,
-      "header": "PROXY TCP4 10.200.0.1 0.0.0.0 49582 0"
+      "header": "PROXY TCP4 10.200.0.1 0.0.0.0 51014 0"
     },
     "quota": {
       "connections": 1,
@@ -190,28 +190,28 @@
   "closed_chain": {
     "upstream": {
       "status": "ok",
-      "latencyMs": 0.259083,
-      "checkedAt": 1798475876820,
-      "expiresAt": 1798476236820
+      "latencyMs": 0.072862,
+      "checkedAt": 1798477576685,
+      "expiresAt": 1798477936685
     },
     "downstream": {
       "status": "failed",
       "latencyMs": null,
-      "checkedAt": 1798475876826,
-      "expiresAt": 1798476236826,
+      "checkedAt": 1798477576691,
+      "expiresAt": 1798477936691,
       "message": "所有TCP连接尝试都失败"
     },
     "snapshot_up": {
       "status": "ok",
-      "latencyMs": 0.259083,
-      "checkedAt": 1798475876820,
-      "expiresAt": 1798476236820
+      "latencyMs": 0.072862,
+      "checkedAt": 1798477576685,
+      "expiresAt": 1798477936685
     },
     "snapshot_down": {
       "status": "failed",
       "latencyMs": null,
-      "checkedAt": 1798475876826,
-      "expiresAt": 1798476236826,
+      "checkedAt": 1798477576691,
+      "expiresAt": 1798477936691,
       "message": "所有TCP连接尝试都失败"
     }
   },
@@ -228,8 +228,8 @@
       "message": "已暂停"
     },
     "nft_before_pause": {
-      "in": 616020,
-      "out": 616384
+      "in": 615916,
+      "out": 616124
     },
     "nft_after_pause": {
       "in": 0,
@@ -269,6 +269,42 @@
     0,
     429
   ],
+  "manual_refresh_ms": {
+    "samples": [
+      4.12,
+      3.22,
+      2.83,
+      3.79,
+      3.34,
+      2.97,
+      3.39,
+      3.51,
+      2.94,
+      3.53,
+      3.48,
+      3.13,
+      3.29,
+      4.18,
+      4.02,
+      2.91,
+      3.97,
+      2.87,
+      3.3,
+      3.72,
+      3.58,
+      2.82,
+      3.06,
+      3.96,
+      3.13,
+      2.73,
+      3.61,
+      2.69,
+      2.7,
+      3.09
+    ],
+    "p50": 3.3,
+    "p95": 4.12
+  },
   "failures": [],
   "ok": true
 }
