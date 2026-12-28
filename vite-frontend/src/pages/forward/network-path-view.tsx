@@ -15,6 +15,7 @@ import {
   traceUpstream,
 } from "@/pages/forward/path-view";
 import { buildSegmentLatencyItem } from "@/pages/forward/segment-latency";
+import { MAX_RENDERED_SEGMENTS } from "@/lib/render-limit";
 import { SegmentLatencyControl } from "@/pages/forward/segment-latency-view";
 import { Chip } from "@/shadcn-bridge/heroui/chip";
 
@@ -75,6 +76,48 @@ export function NetworkPathView({
     () => buildPathModel(snapshot, { filterForwardIds }),
     [snapshot, filterForwardIds],
   );
+
+  const { renderedModel, hiddenRuleCount } = useMemo(() => {
+    const shownForwardIds = new Set<number>();
+    let remaining = MAX_RENDERED_SEGMENTS;
+    const components = [];
+
+    for (const component of model.components) {
+      if (remaining <= 0) break;
+      const levels = [];
+
+      for (const level of component.levels) {
+        if (remaining <= 0) break;
+        const groups = [];
+
+        for (const group of level.groups) {
+          if (remaining <= 0) break;
+          const members = [];
+
+          for (const member of group.members) {
+            if (remaining <= 0) break;
+            members.push(member);
+            shownForwardIds.add(member.forwardId);
+            remaining -= 1;
+          }
+          if (members.length > 0) {
+            groups.push({ ...group, members });
+          }
+        }
+        if (groups.length > 0) {
+          levels.push({ ...level, groups });
+        }
+      }
+      if (levels.length > 0) {
+        components.push({ ...component, levels });
+      }
+    }
+
+    return {
+      renderedModel: { ...model, components },
+      hiddenRuleCount: Math.max(0, model.totalRules - shownForwardIds.size),
+    };
+  }, [model]);
 
   const entryInfoById = useMemo(() => {
     const map = new Map<string, EntryLabelInfo>();
@@ -559,7 +602,22 @@ export function NetworkPathView({
         </div>
       </div>
 
-      {model.components.map((component) => (
+      {hiddenRuleCount > 0 && (
+        <div
+          className="rounded-xl border border-warning/40 bg-warning/5 px-4 py-2.5 text-xs text-warning"
+          data-testid="network-render-limit-notice"
+        >
+          {tr(
+            "共 {total} 条规则，当前仅渲染前 {count} 条入口。请使用搜索或地图筛选缩小范围。",
+            {
+              total: model.totalRules,
+              count: MAX_RENDERED_SEGMENTS,
+            },
+          )}
+        </div>
+      )}
+
+      {renderedModel.components.map((component) => (
         <section
           key={component.id}
           className="rounded-xl bg-content1 p-3 shadow-panel"

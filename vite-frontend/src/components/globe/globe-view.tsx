@@ -1,5 +1,10 @@
 /* eslint-disable jsx-a11y/no-noninteractive-element-interactions */
-import type { GlobeModel, GlobeSelection } from "./model.ts";
+import type {
+  GlobeLineMember,
+  GlobeLineResultGroup,
+  GlobeModel,
+  GlobeSelection,
+} from "./model.ts";
 
 import { useCallback, useEffect, useRef } from "react";
 import { geoDistance, geoInterpolate, geoOrthographic } from "d3-geo";
@@ -18,6 +23,7 @@ import {
 import { CountryFlag } from "@/components/country";
 import { useI18n } from "@/i18n";
 import { regionName } from "@/lib/regions";
+import { MAX_GLOBE_DETAIL_MEMBERS } from "@/lib/render-limit";
 import { useThemeContext } from "@/themes/context";
 
 const RAD = Math.PI / 180;
@@ -1082,6 +1088,24 @@ export default function GlobeView({
   const selectedLineSummaryText = selectedLineSummary
     ? formatGlobeLineSummary(selectedLineSummary)
     : "";
+  const detailGroups: Array<{
+    group: GlobeLineResultGroup;
+    members: GlobeLineMember[];
+  }> = [];
+  let remainingDetailMembers = MAX_GLOBE_DETAIL_MEMBERS;
+  for (const group of selectedLineSummary?.groups ?? []) {
+    if (remainingDetailMembers <= 0) break;
+    const members = group.members.slice(0, remainingDetailMembers);
+    remainingDetailMembers -= members.length;
+    if (members.length > 0) detailGroups.push({ group, members });
+  }
+  const hiddenDetailMembers = selectedLineSummary
+    ? Math.max(
+        0,
+        selectedLineSummary.memberCount -
+          detailGroups.reduce((total, item) => total + item.members.length, 0),
+      )
+    : 0;
 
   const serverButton = (server: (typeof model.servers)[number]) => (
     <button
@@ -1406,8 +1430,22 @@ export default function GlobeView({
                 })}
               </span>
             </div>
+            {hiddenDetailMembers > 0 && (
+              <p
+                className="rounded-md bg-warning/10 px-2 py-1 text-[0.65rem] text-warning"
+                data-testid="globe-detail-limit-notice"
+              >
+                {t(
+                  "共 {total} 条规则，当前仅展示前 {count} 条，请选择服务器或地区缩小范围。",
+                  {
+                    total: selectedLineSummary.memberCount,
+                    count: MAX_GLOBE_DETAIL_MEMBERS,
+                  },
+                )}
+              </p>
+            )}
             <ul className="space-y-1">
-              {selectedLineSummary.groups.map((group) => (
+              {detailGroups.map(({ group, members }) => (
                 <li
                   key={group.probeKey}
                   className="rounded-md bg-default-50 px-2 py-1"
@@ -1424,7 +1462,7 @@ export default function GlobeView({
                     </span>
                   </div>
                   <ul className="mt-1 space-y-0.5 border-t border-divider/70 pt-1">
-                    {group.members.map((member) => (
+                    {members.map((member) => (
                       <li
                         key={member.segmentId}
                         className="flex items-center justify-between gap-2"

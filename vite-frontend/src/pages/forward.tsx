@@ -69,6 +69,7 @@ import { Button } from "@/shadcn-bridge/heroui/button";
 import { Progress } from "@/shadcn-bridge/heroui/progress";
 import { saveOrder } from "@/utils/order-storage";
 import { getRoleId, getUserId } from "@/utils/session";
+import { MAX_RENDERED_SEGMENTS } from "@/lib/render-limit";
 
 // A revisit shows the last data at once and reloads in the background.
 const PAGE = "forward";
@@ -404,13 +405,54 @@ export default function ForwardPage() {
     return new Set(sortedForwards.map((forward) => forward.id));
   }, [forwards.length, sortedForwards]);
 
+  const limitedSortedForwards = useMemo(
+    () => sortedForwards.slice(0, MAX_RENDERED_SEGMENTS),
+    [sortedForwards],
+  );
+  const limitedForwardIds = useMemo(
+    () => new Set(limitedSortedForwards.map((forward) => forward.id)),
+    [limitedSortedForwards],
+  );
+  const limitedSortableForwardIds = useMemo(
+    () => sortableForwardIds.filter((id) => limitedForwardIds.has(id)),
+    [limitedForwardIds, sortableForwardIds],
+  );
+  const limitedGroupedForwards = useMemo(() => {
+    let remaining = MAX_RENDERED_SEGMENTS;
+    const groups = [];
+
+    for (const group of groupedForwards) {
+      if (remaining <= 0) break;
+      const tunnels = [];
+
+      for (const tunnel of group.tunnels) {
+        if (remaining <= 0) break;
+        const items = tunnel.items.slice(0, remaining);
+
+        remaining -= items.length;
+        if (items.length > 0) {
+          tunnels.push({ ...tunnel, items });
+        }
+      }
+      if (tunnels.length > 0) {
+        groups.push({ ...group, tunnels });
+      }
+    }
+
+    return groups;
+  }, [groupedForwards]);
+  const hiddenForwardCount = Math.max(
+    0,
+    sortedForwards.length - limitedSortedForwards.length,
+  );
+
   const groupedOrCompactList = compactMode ? (
     <ForwardCompactListView
-      forwards={sortedForwards}
+      forwards={limitedSortedForwards}
       selectMode={selectMode}
       selectedIds={selectedIds}
       sensors={sensors}
-      sortableForwardIds={sortableForwardIds}
+      sortableForwardIds={limitedSortableForwardIds}
       onDragEnd={handleDragEnd}
       onOpenSheet={setSheetForwardId}
       onToggleSelect={toggleSelect}
@@ -419,7 +461,7 @@ export default function ForwardPage() {
   ) : (
     <ForwardGroupedListView
       collapsedTunnelGroups={sanitizedCollapsedTunnelGroups}
-      groupedForwards={groupedForwards}
+      groupedForwards={limitedGroupedForwards}
       isAdmin={isAdmin}
       selectMode={selectMode}
       selectedIds={selectedIds}
@@ -634,16 +676,48 @@ export default function ForwardPage() {
           )}
         </div>
       ) : viewMode === "table" ? (
-        <ForwardTableView
-          forwards={sortedForwards}
-          selectMode={selectMode}
-          selectedIds={selectedIds}
-          onOpenSheet={setSheetForwardId}
-          onToggleSelect={toggleSelect}
-          onToggleService={handleServiceToggle}
-        />
+        <>
+          {hiddenForwardCount > 0 && (
+            <div
+              className="mb-3 rounded-xl border border-warning/40 bg-warning/5 px-4 py-2.5 text-xs text-warning"
+              data-testid="forward-render-limit-notice"
+            >
+              {tr(
+                "共 {total} 条规则，当前仅渲染前 {count} 条。请使用搜索或筛选缩小范围。",
+                {
+                  total: sortedForwards.length,
+                  count: MAX_RENDERED_SEGMENTS,
+                },
+              )}
+            </div>
+          )}
+          <ForwardTableView
+            forwards={limitedSortedForwards}
+            selectMode={selectMode}
+            selectedIds={selectedIds}
+            onOpenSheet={setSheetForwardId}
+            onToggleSelect={toggleSelect}
+            onToggleService={handleServiceToggle}
+          />
+        </>
       ) : (
-        groupedOrCompactList
+        <>
+          {hiddenForwardCount > 0 && (
+            <div
+              className="mb-3 rounded-xl border border-warning/40 bg-warning/5 px-4 py-2.5 text-xs text-warning"
+              data-testid="forward-render-limit-notice"
+            >
+              {tr(
+                "共 {total} 条规则，当前仅渲染前 {count} 条。请使用搜索或筛选缩小范围。",
+                {
+                  total: sortedForwards.length,
+                  count: MAX_RENDERED_SEGMENTS,
+                },
+              )}
+            </div>
+          )}
+          {groupedOrCompactList}
+        </>
       )}
 
       <ForwardActionSheet

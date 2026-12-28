@@ -497,3 +497,152 @@ def test_browser_states_branches_cycle_ambiguity_paused_offline(page: Page, fron
     udp_card = page.get_by_test_id("network-rule-card").filter(has_text="udp only rule")
     expect(udp_card).to_contain_text("仅 UDP")
     expect(udp_card).to_contain_text("不支持 TCP 检测")
+
+
+def large_concentrated_snapshot(count: int = 10000):
+    entry_one = {
+        "id": "f1-n1-p30000",
+        "forwardId": 1,
+        "nodeId": 1,
+        "nodeName": "HK-01",
+        "ip": "192.0.2.1",
+        "addresses": ["192.0.2.1"],
+        "port": 30000,
+        "bindIp": "",
+        "wildcard": True,
+        "protocols": ["tcp", "udp"],
+        "tcpSupported": True,
+        "countryCode": "HK",
+        "countrySource": "auto",
+    }
+    nodes = [
+        {"id": 1, "name": "HK-01", "status": 1, "countryCode": "HK", "countrySource": "auto"},
+        {"id": 2, "name": "JP-01", "status": 1, "countryCode": "JP", "countrySource": "auto"},
+    ]
+    segments = []
+    results = {}
+    forwards = []
+    for index in range(count):
+        forward_id = index + 1
+        port = 30000 + index
+        entry_id = f"f{forward_id}-n1-p{port}"
+        seg_id = f"{entry_id}-t0-ip:198.51.100.8:443"
+        segments.append(
+            {
+                **segment(
+                    seg_id,
+                    forward_id,
+                    f"Rule {forward_id}",
+                    {
+                        **entry_one,
+                        "id": entry_id,
+                        "forwardId": forward_id,
+                        "port": port,
+                    },
+                    target("198.51.100.8", 443, "198.51.100.8:443", node_id=2),
+                    "terminal",
+                ),
+                "entry": {
+                    **entry_one,
+                    "id": entry_id,
+                    "forwardId": forward_id,
+                    "port": port,
+                },
+            }
+        )
+        results[seg_id] = {"status": "ok", "latencyMs": 42}
+        forwards.append(
+            {
+                **forward_list()[0],
+                "id": forward_id,
+                "name": f"Rule {forward_id}",
+                "inIp": f"192.0.2.1:{port}",
+                "inPort": port,
+                "remoteAddr": "198.51.100.8:443",
+            }
+        )
+    return {
+        "revision": f"large-{count}",
+        "scope": "full",
+        "generatedAt": 1,
+        "nodes": nodes,
+        "segments": segments,
+        "links": [],
+        "results": results,
+    }, forwards, nodes
+
+
+def test_large_snapshot_renders_bounded_and_remains_operable(page: Page, frontend_url: str):
+    page.set_viewport_size({"width": 1280, "height": 900})
+    snapshot_data, forwards, nodes = large_concentrated_snapshot()
+    data = {
+        "session/current": {
+            "userId": 1,
+            "role_id": 0,
+            "name": "admin_user",
+            "expiresAt": 4102444800000,
+        },
+        "network/snapshot": snapshot_data,
+        "forward/list": forwards,
+        "tunnel/user/tunnel": [
+            {
+                "id": 1,
+                "name": "tunnel",
+                "portRangeMin": 30000,
+                "portRangeMax": 65000,
+                "portRanges": [{"min": 30000, "max": 65000}],
+                "type": 1,
+            }
+        ],
+        "tunnel/list": [
+            {
+                "id": 1,
+                "name": "tunnel",
+                "type": 1,
+                "status": 1,
+                "inNodeId": [{"chainType": 1, "inx": 1, "nodeId": 1, "strategy": "round"}],
+            }
+        ],
+        "node/list": nodes,
+    }
+
+    def handle(route):
+        path = route.request.url.split("/api/v1/")[1].split("?")[0]
+        route.fulfill(json={"code": 0, "msg": "", "data": data.get(path, [])})
+
+    page.route("**/api/v1/**", handle)
+    page.goto(f"{frontend_url}/forward")
+    view = page.get_by_test_id("network-path-view")
+    expect(view).to_be_visible(timeout=30000)
+    expect(page.get_by_test_id("network-render-limit-notice")).to_contain_text("10000")
+    cards = page.get_by_test_id("network-rule-card")
+    expect(cards).to_have_count(200)
+    expect(page.get_by_test_id("network-path-component")).to_have_count(200)
+
+    # Selecting a dense line bounds detail rows while keeping the count.
+    globe = page.get_by_test_id("network-globe")
+    line = globe.locator('[data-globe-line="HK>JP"]')
+    expect(line).to_have_attribute("data-globe-line-rules", "10000")
+    line.click()
+    details = globe.get_by_test_id("globe-line-details")
+    expect(details).to_contain_text("10000 条规则")
+    expect(globe.get_by_test_id("globe-line-member")).to_have_count(200)
+    expect(globe.get_by_test_id("globe-detail-limit-notice")).to_contain_text("10000")
+
+    # List and table views are bounded and search can still reach a late rule.
+    page.get_by_role("button", name="表格").click()
+    expect(page.get_by_test_id("forward-render-limit-notice")).to_contain_text("10000")
+    expect(page.locator("main table tbody tr")).to_have_count(200)
+    search = page.get_by_placeholder("搜索规则名称")
+    search.fill("Rule 9999")
+    expect(page.locator("main table tbody tr")).to_have_count(1)
+    expect(page.locator("main table tbody tr")).to_contain_text("Rule 9999")
+
+    page.get_by_role("button", name="分组").click()
+    search.fill("")
+    expect(page.get_by_test_id("forward-render-limit-notice")).to_contain_text("10000")
+    expect(page.locator("main .list-row")).to_have_count(200)
+    search.fill("Rule 9999")
+    rows = page.locator("main .list-row")
+    expect(rows).to_have_count(1)
+    expect(rows.first).to_contain_text("Rule 9999")
