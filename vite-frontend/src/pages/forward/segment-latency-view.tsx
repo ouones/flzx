@@ -83,7 +83,6 @@ export function SegmentLatencyControl({
       {latency && (
         <button
           aria-busy={refreshing}
-          aria-label={refreshLabel}
           className={`inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[0.7rem] text-default-600 transition-colors hover:bg-default-100 hover:text-foreground disabled:cursor-wait disabled:opacity-60 ${
             compact ? "px-1" : ""
           }`}

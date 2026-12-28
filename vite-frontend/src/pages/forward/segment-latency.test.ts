@@ -9,6 +9,7 @@ import test from "node:test";
 import {
   buildSegmentLatencyItems,
   segmentEntryLabel,
+  segmentProbeKey,
   segmentTargetLabel,
   segmentsForForward,
 } from "./segment-latency.ts";
@@ -257,4 +258,50 @@ test("buildSegmentLatencyItems reports untested when no health result exists yet
   assert.equal(built.display.label, "—");
   assert.equal(built.targetAddress, "[2001:db8::1]:443");
   assert.equal(built.result, undefined);
+});
+
+test("segmentProbeKey shares one key across entry ports for the same source target and protocol", () => {
+  const firstEntry = entry("f9-n1-p3000", 9, 1, "HK-01", "192.0.2.1", 3000);
+  const secondEntry = entry("f9-n1-p3001", 9, 1, "HK-01", "192.0.2.1", 3001);
+  const baseTarget = {
+    index: 0,
+    count: 1,
+    host: "relay.example",
+    raw: "relay.example:443",
+    ip: "[::ffff:203.0.113.9]",
+    port: 443,
+    kind: "domain" as const,
+    nodeId: null,
+  };
+  const first = segment({
+    id: "key-a",
+    forwardId: 9,
+    entry: firstEntry,
+    target: baseTarget,
+  });
+  const second = segment({
+    id: "key-b",
+    forwardId: 9,
+    entry: secondEntry,
+    target: { ...baseTarget, ip: "203.0.113.9" },
+  });
+  const otherSource = segment({
+    id: "key-c",
+    forwardId: 9,
+    entry: entry("f9-n2-p3000", 9, 2, "HK-02", "192.0.2.2", 3000),
+    target: baseTarget,
+  });
+  const udpOnly = segment({
+    id: "key-d",
+    forwardId: 9,
+    entry: firstEntry,
+    target: baseTarget,
+    tcpSupported: false,
+    protocols: ["udp"],
+  });
+
+  assert.equal(segmentProbeKey(first), "1|203.0.113.9|443|tcp");
+  assert.equal(segmentProbeKey(first), segmentProbeKey(second));
+  assert.notEqual(segmentProbeKey(first), segmentProbeKey(otherSource));
+  assert.equal(segmentProbeKey(udpOnly), "1|203.0.113.9|443|udp");
 });

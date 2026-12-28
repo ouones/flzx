@@ -358,10 +358,7 @@ export function ForwardTableView({
                     value={forward.remoteAddr}
                   />
                 </td>
-                <td
-                  className="px-3 py-2.5 align-top"
-                  onClick={(e) => e.stopPropagation()}
-                >
+                <td className="px-3 py-2.5 align-top">
                   <ForwardLatencySummary
                     forwardId={forward.id}
                     variant="table"

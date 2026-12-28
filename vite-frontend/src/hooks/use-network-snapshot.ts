@@ -6,6 +6,7 @@ import type {
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { getNetworkSnapshot, refreshNetworkSegment } from "@/api";
+import { segmentProbeKey } from "@/pages/forward/segment-latency";
 import { getRoleId, getUserId, SESSION_UPDATED_EVENT } from "@/utils/session";
 
 interface SharedSnapshotState {
@@ -122,12 +123,30 @@ export function useNetworkSnapshot() {
         }
         shared.sequence += 1;
         shared.inflight = null;
+        const refreshedSegment = (shared.snapshot.segments ?? []).find(
+          (segment) => segment.id === segmentId,
+        );
+        const probeKey = refreshedSegment
+          ? segmentProbeKey(refreshedSegment)
+          : undefined;
+        const results: Record<string, NetworkSegmentResultApiItem> = {
+          ...(shared.snapshot.results ?? {}),
+          [segmentId]: result,
+        };
+
+        if (probeKey) {
+          for (const segment of shared.snapshot.segments ?? []) {
+            if (
+              segment.id !== segmentId &&
+              segmentProbeKey(segment) === probeKey
+            ) {
+              results[segment.id] = result;
+            }
+          }
+        }
         shared.snapshot = {
           ...shared.snapshot,
-          results: {
-            ...(shared.snapshot.results ?? {}),
-            [segmentId]: result,
-          },
+          results,
         };
         notify();
 

@@ -54,6 +54,27 @@ export function segmentTargetAddress(segment: NetworkSegmentApiItem): string {
   return formatHostPort(target.host, target.port) || target.raw || "";
 }
 
+function normalizeProbeIP(raw: string | undefined): string {
+  const value = (raw ?? "").trim().replace(/^\[|\]$/g, "");
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(value);
+
+  return mapped ? mapped[1] : value;
+}
+
+/** Same probe identity the server uses to reuse one result across rules. */
+export function segmentProbeKey(segment: NetworkSegmentApiItem): string {
+  const protocols = (segment.protocols ?? []).map((protocol) =>
+    protocol.toLowerCase(),
+  );
+  const protocol = segment.tcpSupported
+    ? "tcp"
+    : protocols.length === 1
+      ? protocols[0]
+      : "udp";
+
+  return `${segment.entry.nodeId}|${normalizeProbeIP(segment.target?.ip)}|${segment.target?.port ?? 0}|${protocol}`;
+}
+
 export function buildSegmentLatencyItem(
   snapshot: NetworkSnapshotApiData,
   segment: NetworkSegmentApiItem,
