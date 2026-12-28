@@ -419,14 +419,20 @@ export default function GlobeView({
       }
       ctx.restore();
 
-      // Project visible regions first so lines and labels share the same frame.
-      const visibleRegions = new Map<string, { x: number; y: number }>();
+      // Point projection itself does not apply D3's stream clipping. Keep the
+      // projected endpoints for arc clipping, but only draw front-facing nodes.
+      const projectedRegions = new Map<string, Point & { visible: boolean }>();
 
       for (const region of currentModel.regions) {
-        const point = projection([...region.coordinates]);
+        const [lon, lat] = region.coordinates;
+        const point = projection([lon, lat]);
 
         if (point) {
-          visibleRegions.set(region.regionCode, { x: point[0], y: point[1] });
+          projectedRegions.set(region.regionCode, {
+            x: point[0],
+            y: point[1],
+            visible: toCamera(lon, lat, rotation.lon, rotation.lat).z > 0.005,
+          });
         }
       }
 
@@ -441,7 +447,6 @@ export default function GlobeView({
 
       // Lines first (behind the nodes)
       for (const line of currentModel.lines) {
-        const lineButton = lineButtonsRef.current.get(line.key);
         const lineSelected =
           currentSelection?.kind === "line" &&
           currentSelection.from === line.from &&
@@ -450,9 +455,9 @@ export default function GlobeView({
         let mid: Point | null = null;
 
         if (line.isLoop) {
-          const origin = visibleRegions.get(line.from);
+          const origin = projectedRegions.get(line.from);
 
-          if (origin) {
+          if (origin?.visible) {
             const loopCx = origin.x;
             const loopCy = origin.y - 17;
             const points: Point[] = [];
@@ -470,8 +475,8 @@ export default function GlobeView({
             mid = { x: loopCx, y: loopCy - 11 };
           }
         } else {
-          const fromPoint = visibleRegions.get(line.from);
-          const toPoint = visibleRegions.get(line.to);
+          const fromPoint = projectedRegions.get(line.from);
+          const toPoint = projectedRegions.get(line.to);
 
           if (fromPoint && toPoint) {
             const fromCoord = currentModel.regions.find(
@@ -543,9 +548,6 @@ export default function GlobeView({
         linesGeometry.set(line.key, { mid, polylines });
         if (mid && polylines.length > 0) {
           hitLines.push({ from: line.from, to: line.to, polylines });
-          setButton(lineButton, mid.x, mid.y, true);
-        } else {
-          setButton(lineButton, 0, 0, false);
         }
 
         const active =
@@ -630,10 +632,10 @@ export default function GlobeView({
       }> = [];
 
       for (const region of currentModel.regions) {
-        const point = visibleRegions.get(region.regionCode);
+        const point = projectedRegions.get(region.regionCode);
         const regionButton = regionButtonsRef.current.get(region.regionCode);
 
-        if (!point) {
+        if (!point?.visible) {
           setButton(regionButton, 0, 0, false);
           continue;
         }
@@ -657,11 +659,13 @@ export default function GlobeView({
           y: point.y,
           r,
         });
+        const clearance = r + 8;
+
         nodeBoxes.push({
-          left: point.x - r - 2,
-          top: point.y - r - 2,
-          right: point.x + r + 2,
-          bottom: point.y + r + 2,
+          left: point.x - clearance,
+          top: point.y - clearance,
+          right: point.x + clearance,
+          bottom: point.y + clearance,
         });
         setButton(regionButton, point.x, point.y, true);
 
@@ -809,6 +813,46 @@ export default function GlobeView({
         ctx.restore();
       }
 
+      // Line badges are secondary to the nodes and their hit targets. Keep
+      // the arc selectable even when there is no room for a badge.
+      for (const [key, button] of lineButtonsRef.current) {
+        const mid = linesGeometry.get(key)?.mid;
+        const badgeWidth = mid && !dragging ? button.offsetWidth : 0;
+        let position: Point | undefined;
+
+        if (mid && badgeWidth > 0) {
+          const badgeHeight = button.offsetHeight;
+
+          for (const offset of [0, -24, 24, -40, 40]) {
+            const y = mid.y + offset;
+            const box = {
+              left: mid.x - badgeWidth / 2 - 2,
+              right: mid.x + badgeWidth / 2 + 2,
+              top: y - badgeHeight / 2 - 2,
+              bottom: y + badgeHeight / 2 + 2,
+            };
+
+            if (
+              box.left >= 0 &&
+              box.right <= width &&
+              box.top >= 0 &&
+              box.bottom <= height &&
+              !placedBoxes.some((placed) => boxesOverlap(box, placed))
+            ) {
+              placedBoxes.push(box);
+              position = { x: mid.x, y };
+              break;
+            }
+          }
+        }
+        setButton(
+          button,
+          position?.x ?? 0,
+          position?.y ?? 0,
+          Boolean(position),
+        );
+      }
+
       geometryRef.current = {
         nodes: nodesGeometry,
         lines: linesGeometry,
@@ -902,31 +946,46 @@ export default function GlobeView({
     scheduleDraw();
   }, [scheduleDraw]);
 
-  const hitTest = useCallback((clientX: number, clientY: number) => {
-    const sky = skyRef.current;
-    const geometry = geometryRef.current;
+  const hitTest = useCallback(
+    (
+      clientX: number,
+      clientY: number,
+      touch: boolean,
+      targetSelection: GlobeSelection | null,
+    ): GlobeSelection | null => {
+      const sky = skyRef.current;
+      const geometry = geometryRef.current;
 
-    if (!sky) return null;
-    const rect = sky.getBoundingClientRect();
-    const x = clientX - rect.left;
-    const y = clientY - rect.top;
+      if (!sky) return null;
+      const rect = sky.getBoundingClientRect();
+      const x = clientX - rect.left;
+      const y = clientY - rect.top;
 
-    for (const node of geometry.hitNodes) {
-      if (Math.hypot(x - node.x, y - node.y) <= node.r + 8) {
-        return {
-          kind: "region",
-          regionCode: node.regionCode,
-        } as GlobeSelection;
+      let nearest: NodeHit | undefined;
+      let nearestDistance = Infinity;
+
+      for (const node of geometry.hitNodes) {
+        const distance = Math.hypot(x - node.x, y - node.y);
+        const radius = touch ? Math.max(22, node.r + 8) : node.r + 8;
+
+        if (distance <= radius && distance < nearestDistance) {
+          nearest = node;
+          nearestDistance = distance;
+        }
       }
-    }
-    for (const line of geometry.hitLines) {
-      if (distanceToPolyline(line.polylines, x, y) <= 11) {
-        return { kind: "line", from: line.from, to: line.to } as GlobeSelection;
-      }
-    }
+      if (nearest) return { kind: "region", regionCode: nearest.regionCode };
+      if (targetSelection) return targetSelection;
 
-    return null;
-  }, []);
+      for (const line of geometry.hitLines) {
+        if (distanceToPolyline(line.polylines, x, y) <= 11) {
+          return { kind: "line", from: line.from, to: line.to };
+        }
+      }
+
+      return null;
+    },
+    [],
+  );
 
   const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     if (event.pointerType === "mouse" && event.button !== 0) return;
@@ -996,13 +1055,14 @@ export default function GlobeView({
 
       return;
     }
-    if (drag.targetSelection) {
-      select(drag.targetSelection);
-    } else {
-      const hit = hitTest(event.clientX, event.clientY);
+    const hit = hitTest(
+      event.clientX,
+      event.clientY,
+      event.pointerType === "touch",
+      drag.targetSelection,
+    );
 
-      if (hit) select(hit);
-    }
+    if (hit) select(hit);
     scheduleDraw();
   };
 
@@ -1226,7 +1286,7 @@ export default function GlobeView({
                   },
                 )}
                 aria-pressed={pressed}
-                className={`pointer-events-none absolute left-0 top-0 inline-flex h-5 max-w-[9rem] items-center gap-0.5 whitespace-nowrap rounded-md border px-1.5 text-[0.6rem] tabular-nums shadow-sm transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                className={`pointer-events-none absolute left-0 top-0 hidden h-5 max-w-[9rem] items-center gap-0.5 whitespace-nowrap rounded-md border px-1.5 text-[0.6rem] tabular-nums shadow-sm transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:inline-flex ${
                   pressed
                     ? "border-primary bg-primary/15 font-medium text-foreground"
                     : "border-divider bg-content1/90 text-default-700"
