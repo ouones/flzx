@@ -262,6 +262,7 @@ func (h *Handler) tunnelUpdate(w http.ResponseWriter, r *http.Request) {
 		oldTunnelModel  *model.Tunnel
 		oldChains       []model.ChainTunnel
 		oldForwardPorts map[int64][]forwardPortRecord
+		oldForwardLinks []model.ForwardPortLink
 		reservedTokens  []uint64
 		newEntryNodeIDs = uniqueInt64s(entryNodeIDs)
 		validationErr   error
@@ -332,6 +333,11 @@ func (h *Handler) tunnelUpdate(w http.ResponseWriter, r *http.Request) {
 				updateErr = err
 				return
 			}
+			oldForwardLinks, err = txRepo.ListForwardPortLinksTouchingForwards(oldForwardIDs)
+			if err != nil {
+				updateErr = err
+				return
+			}
 		}
 
 		if err := h.repo.UpdateTunnelTx(
@@ -395,7 +401,7 @@ func (h *Handler) tunnelUpdate(w http.ResponseWriter, r *http.Request) {
 	allAffectedNodes := uniqueInt64s(append(append([]int64{}, oldEntryNodeIDs...), newEntryNodeIDs...))
 	warnings, err := h.syncRealmNodes(allAffectedNodes, realmRenderOptions{})
 	if err != nil {
-		if rbErr := h.rollbackTunnelUpdateWithPortRelease(oldTunnelModel, oldChains, oldForwardPorts, allAffectedNodes, &reservedTokens); rbErr != nil {
+		if rbErr := h.rollbackTunnelUpdateWithPortRelease(oldTunnelModel, oldChains, oldForwardPorts, oldForwardLinks, allAffectedNodes, &reservedTokens); rbErr != nil {
 			response.WriteJSON(w, response.ErrDefault(fmt.Sprintf("%v（回滚失败：%v）", err, rbErr)))
 			return
 		}
@@ -409,7 +415,7 @@ func (h *Handler) tunnelUpdate(w http.ResponseWriter, r *http.Request) {
 	response.WriteJSON(w, response.OKEmpty())
 }
 
-func (h *Handler) rollbackTunnelUpdateWithPortRelease(oldTunnel *model.Tunnel, oldChains []model.ChainTunnel, oldForwardPorts map[int64][]forwardPortRecord, affectedNodes []int64, reservedTokens *[]uint64) error {
+func (h *Handler) rollbackTunnelUpdateWithPortRelease(oldTunnel *model.Tunnel, oldChains []model.ChainTunnel, oldForwardPorts map[int64][]forwardPortRecord, oldLinks []model.ForwardPortLink, affectedNodes []int64, reservedTokens *[]uint64) error {
 	if h == nil || h.repo == nil || oldTunnel == nil {
 		if h != nil && reservedTokens != nil && len(*reservedTokens) > 0 {
 			h.releaseForwardPortsList(*reservedTokens)
@@ -438,7 +444,7 @@ func (h *Handler) rollbackTunnelUpdateWithPortRelease(oldTunnel *model.Tunnel, o
 				}
 			}
 		}
-		dbErr = h.repo.RollbackTunnelUpdate(oldTunnel, oldChains, oldForwardPorts)
+		dbErr = h.repo.RollbackTunnelUpdateWithLinks(oldTunnel, oldChains, oldForwardPorts, oldLinks)
 	}()
 	if dbErr != nil {
 		log.Printf("rollback tunnel update db failed tunnel_id=%d err=%v", oldTunnel.ID, dbErr)

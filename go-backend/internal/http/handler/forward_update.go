@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go-backend/internal/http/response"
+	"go-backend/internal/store/model"
 	"go-backend/internal/store/repo"
 )
 
@@ -180,6 +181,7 @@ func (h *Handler) forwardUpdate(w http.ResponseWriter, r *http.Request) {
 	var (
 		validation   error
 		updateErr    error
+		oldLinks     []model.ForwardPortLink
 		slotReserved bool
 		portResToken uint64
 	)
@@ -231,7 +233,7 @@ func (h *Handler) forwardUpdate(w http.ResponseWriter, r *http.Request) {
 		if entries != nil {
 			portResToken = h.reserveForwardPorts(forward.ID, oldPorts)
 		}
-		updateErr = h.saveForwardChange(forward, tunnelID, entries, func(tx *repo.Repository) error {
+		oldLinks, updateErr = h.saveForwardChange(forward, tunnelID, entries, func(tx *repo.Repository) error {
 			return tx.UpdateForward(id, name, tunnelID, remoteAddr, strategy, time.Now().UnixMilli(), proxyProtocol, proxyProtocolReceive, proxyProtocolSend)
 		})
 		if updateErr != nil {
@@ -256,7 +258,7 @@ func (h *Handler) forwardUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	warnings, err := h.deployForwardChange(forward, oldPorts, keptNodeIDs, removedNodeIDs)
 	if err != nil {
-		if rbErr := h.rollbackForwardMutationWithRelease(forward, oldPorts, &slotReserved, &portResToken); rbErr != nil {
+		if rbErr := h.rollbackForwardMutationWithRelease(forward, oldPorts, oldLinks, &slotReserved, &portResToken); rbErr != nil {
 			log.Printf("forward.update rollback failed id=%d: deploy=%T rollback=%T", id, err, rbErr)
 			response.WriteJSON(w, response.Err(-2, "转发下发并回滚失败，请刷新并核对配置"))
 			return
@@ -312,12 +314,18 @@ func forwardPortEntries(nodeIDs []int64, port int, inIP string) []forwardPortRep
 
 // The caller holds forwardPortMu. A migration must never publish the new
 // tunnel without a durable record of the old runtime and its ports.
-func (h *Handler) saveForwardChange(old *forwardRecord, target int64, entries []forwardPortReplaceEntry, update func(*repo.Repository) error) error {
+func (h *Handler) saveForwardChange(old *forwardRecord, target int64, entries []forwardPortReplaceEntry, update func(*repo.Repository) error) ([]model.ForwardPortLink, error) {
 	if old.TunnelID != target {
 		h.forwardCleanupMu.Lock()
 		defer h.forwardCleanupMu.Unlock()
 	}
-	return h.repo.Transaction(func(tx *repo.Repository) error {
+	var oldLinks []model.ForwardPortLink
+	err := h.repo.Transaction(func(tx *repo.Repository) error {
+		var err error
+		oldLinks, err = tx.ListForwardPortLinksTouchingForwards([]int64{old.ID})
+		if err != nil {
+			return err
+		}
 		if old.TunnelID != target {
 			current, err := tx.GetForwardRecord(old.ID)
 			if err != nil {
@@ -345,6 +353,10 @@ func (h *Handler) saveForwardChange(old *forwardRecord, target int64, entries []
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return oldLinks, nil
 }
 
 func (h *Handler) migrateForward(id, actorID int64, role int, target int64) ([]string, error) {
@@ -367,7 +379,10 @@ func (h *Handler) migrateForward(id, actorID int64, role int, target int64) ([]s
 	if len(ports) == 0 {
 		return nil, errors.New("转发入口端口不存在")
 	}
-	var portResToken uint64
+	var (
+		portResToken uint64
+		oldLinks     []model.ForwardPortLink
+	)
 	err = func() error {
 		h.forwardPortMu.Lock()
 		defer h.forwardPortMu.Unlock()
@@ -382,12 +397,14 @@ func (h *Handler) migrateForward(id, actorID int64, role int, target int64) ([]s
 			return err
 		}
 		portResToken = h.reserveForwardPorts(f.ID, ports)
-		if err := h.saveForwardChange(f, target, forwardPortEntries(nodes, port, ""), nil); err != nil {
+		var saveErr error
+		oldLinks, saveErr = h.saveForwardChange(f, target, forwardPortEntries(nodes, port, ""), nil)
+		if saveErr != nil {
 			if portResToken != 0 {
 				h.releaseForwardPorts(portResToken)
 				portResToken = 0
 			}
-			return err
+			return saveErr
 		}
 		h.reserveTunnelSlot(f.UserID, f.TunnelID)
 		return nil
@@ -408,7 +425,7 @@ func (h *Handler) migrateForward(id, actorID int64, role int, target int64) ([]s
 	removed := diffInt64s(oldNodes, nodes)
 	warnings, err := h.deployForwardChange(f, ports, diffInt64s(oldNodes, removed), removed)
 	if err != nil {
-		if rbErr := h.rollbackForwardMutationWithRelease(f, ports, &reserved, &portResToken); rbErr != nil {
+		if rbErr := h.rollbackForwardMutationWithRelease(f, ports, oldLinks, &reserved, &portResToken); rbErr != nil {
 			return nil, fmt.Errorf("%w（回滚失败：%v）", err, rbErr)
 		}
 	}
@@ -449,10 +466,10 @@ func (h *Handler) deployForwardChange(old *forwardRecord, oldPorts []forwardPort
 }
 
 func (h *Handler) rollbackForwardMutation(oldForward *forwardRecord, oldPorts []forwardPortRecord) error {
-	return h.rollbackForwardMutationWithRelease(oldForward, oldPorts, nil, nil)
+	return h.rollbackForwardMutationWithRelease(oldForward, oldPorts, nil, nil, nil)
 }
 
-func (h *Handler) rollbackForwardMutationWithRelease(oldForward *forwardRecord, oldPorts []forwardPortRecord, slotReserved *bool, portResToken *uint64) error {
+func (h *Handler) rollbackForwardMutationWithRelease(oldForward *forwardRecord, oldPorts []forwardPortRecord, oldLinks []model.ForwardPortLink, slotReserved *bool, portResToken *uint64) error {
 	if h == nil || oldForward == nil || h.repo == nil {
 		if h != nil {
 			if portResToken != nil && *portResToken != 0 {
@@ -532,7 +549,10 @@ func (h *Handler) rollbackForwardMutationWithRelease(oldForward *forwardRecord, 
 			for i, fp := range oldPorts {
 				entries[i] = forwardPortReplaceEntry{NodeID: fp.NodeID, Port: fp.Port, InIP: fp.InIP}
 			}
-			return tx.ReplaceForwardPorts(oldForward.ID, entries)
+			if err := tx.ReplaceForwardPorts(oldForward.ID, entries); err != nil {
+				return err
+			}
+			return tx.RestoreForwardPortLinks(oldLinks)
 		})
 	}()
 

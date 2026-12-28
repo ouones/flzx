@@ -965,3 +965,349 @@ def test_mobile_mark_port_link_search_confirm_and_vertical_layout(
         "() => document.documentElement.scrollWidth - document.documentElement.clientWidth"
     )
     assert overflow <= 1
+
+
+def multi_port_link_snapshot():
+    hk = entry("f101-n1-p10001", 101, 1, "HK-01", "192.0.2.120", 10001)
+    sg = entry("f102-n2-p10002", 102, 2, "SG-01", "192.0.2.130", 10002)
+    jp = entry("f103-n3-p30001", 103, 3, "JP-01", "192.0.2.150", 30001)
+    us = entry("f103-n4-p30002", 103, 4, "US-01", "192.0.2.151", 30002)
+    up_t0 = segment(
+        "f101-n1-p10001-t0-ip:198.51.100.160:20001",
+        101,
+        "120 -> 160",
+        hk,
+        target("198.51.100.160", 20001, "198.51.100.160:20001", count=2, index=0),
+        "terminal",
+        strategy="hash",
+    )
+    up_t1 = segment(
+        "f101-n1-p10001-t1-ip:198.51.100.161:20002",
+        101,
+        "120 -> 160",
+        hk,
+        target("198.51.100.161", 20002, "198.51.100.161:20002", count=2, index=1),
+        "terminal",
+        strategy="hash",
+    )
+    up2 = segment(
+        "f102-n2-p10002-t0-ip:198.51.100.170:20001",
+        102,
+        "130 -> 170",
+        sg,
+        target("198.51.100.170", 20001, "198.51.100.170:20001"),
+        "terminal",
+    )
+    down_jp = segment(
+        "f103-n3-p30001-t0-ip:198.51.100.50:40001",
+        103,
+        "150 -> 50",
+        jp,
+        target("198.51.100.50", 40001, "198.51.100.50:40001"),
+        "terminal",
+    )
+    down_us = segment(
+        "f103-n4-p30002-t0-ip:198.51.100.50:40001",
+        103,
+        "150 -> 50",
+        us,
+        target("198.51.100.50", 40001, "198.51.100.50:40001"),
+        "terminal",
+    )
+    return {
+        "revision": "multi-mark-0",
+        "scope": "full",
+        "generatedAt": 1,
+        "nodes": [
+            {"id": 1, "name": "HK-01", "status": 1},
+            {"id": 2, "name": "SG-01", "status": 1},
+            {"id": 3, "name": "JP-01", "status": 1},
+            {"id": 4, "name": "US-01", "status": 1},
+        ],
+        "segments": [up_t0, up_t1, up2, down_jp, down_us],
+        "links": [],
+        "results": {
+            up_t0["id"]: {"status": "ok", "latencyMs": 42},
+            up_t1["id"]: {"status": "ok", "latencyMs": 43},
+            up2["id"]: {"status": "ok", "latencyMs": 48},
+            down_jp["id"]: {"status": "ok", "latencyMs": 80},
+            down_us["id"]: {"status": "ok", "latencyMs": 82},
+        },
+    }
+
+
+def multi_port_link_forward_list():
+    base = forward_list()[0]
+    return [
+        {
+            **base,
+            "id": 101,
+            "name": "120 -> 160",
+            "inIp": "192.0.2.120:10001",
+            "inPort": 10001,
+            "remoteAddr": "198.51.100.160:20001,198.51.100.161:20002",
+        },
+        {
+            **base,
+            "id": 102,
+            "name": "130 -> 170",
+            "inIp": "192.0.2.130:10002",
+            "inPort": 10002,
+            "remoteAddr": "198.51.100.170:20001",
+        },
+        {
+            **base,
+            "id": 103,
+            "name": "150 -> 50",
+            "inIp": "192.0.2.150:30001",
+            "inPort": 30001,
+            "remoteAddr": "198.51.100.50:40001",
+        },
+    ]
+
+
+def install_multi_port_link_mocks(page: Page):
+    forwards = multi_port_link_forward_list()
+    state = {"snapshot": multi_port_link_snapshot(), "nextMarker": 77}
+    nodes = [
+        {"id": 1, "name": "HK-01", "status": 1, "serverIp": "192.0.2.120", "serverIpV4": "192.0.2.120", "serverIpV6": ""},
+        {"id": 2, "name": "SG-01", "status": 1, "serverIp": "192.0.2.130", "serverIpV4": "192.0.2.130", "serverIpV6": ""},
+        {"id": 3, "name": "JP-01", "status": 1, "serverIp": "192.0.2.150", "serverIpV4": "192.0.2.150", "serverIpV6": ""},
+        {"id": 4, "name": "US-01", "status": 1, "serverIp": "192.0.2.151", "serverIpV4": "192.0.2.151", "serverIpV6": ""},
+    ]
+
+    def candidates_for(body):
+        upstream_id = body.get("upstreamForwardId")
+        upstream = next((f for f in forwards if f["id"] == upstream_id), None)
+        targets = []
+        for index, raw in enumerate((upstream or {}).get("remoteAddr", "").split(",")):
+            raw = raw.strip()
+            if not raw:
+                continue
+            host, port = raw.rsplit(":", 1)
+            targets.append({"index": index, "raw": raw, "host": host, "port": int(port)})
+        seen = set()
+        candidates = []
+        for seg in state["snapshot"]["segments"]:
+            item = seg["entry"]
+            if item["id"] in seen or seg["forwardId"] == upstream_id:
+                continue
+            seen.add(item["id"])
+            downstream = next((f for f in forwards if f["id"] == seg["forwardId"]), None)
+            candidates.append(
+                {
+                    "entryId": item["id"],
+                    "forwardId": seg["forwardId"],
+                    "forwardName": seg["forwardName"],
+                    "nodeId": item["nodeId"],
+                    "nodeName": item["nodeName"],
+                    "ip": item["ip"],
+                    "addresses": item["addresses"],
+                    "port": item["port"],
+                    "protocols": item["protocols"],
+                    "tcpSupported": item["tcpSupported"],
+                    "remoteAddr": downstream["remoteAddr"] if downstream else "",
+                }
+            )
+        return {"targets": targets, "candidates": candidates}
+
+    data = {
+        "session/current": {
+            "userId": 1,
+            "role_id": 0,
+            "name": "admin_user",
+            "expiresAt": 4102444800000,
+        },
+        "forward/list": forwards,
+        "tunnel/user/tunnel": [
+            {
+                "id": 1,
+                "name": "tunnel",
+                "portRangeMin": 30000,
+                "portRangeMax": 39999,
+                "portRanges": [{"min": 30000, "max": 39999}],
+                "type": 1,
+            }
+        ],
+        "tunnel/list": [
+            {
+                "id": 1,
+                "name": "tunnel",
+                "type": 1,
+                "status": 1,
+                "inNodeId": [
+                    {"chainType": 1, "inx": 1, "nodeId": 1, "strategy": "round"}
+                ],
+            }
+        ],
+        "node/list": nodes,
+    }
+
+    def handle(route):
+        request = route.request
+        path = request.url.split("/api/v1/")[1].split("?")[0]
+        body = {}
+        if request.post_data:
+            try:
+                body = request.post_data_json or {}
+            except Exception:
+                body = {}
+        if path == "network/snapshot":
+            route.fulfill(json={"code": 0, "msg": "", "data": state["snapshot"]})
+            return
+        if path == "network/port-link/candidates":
+            route.fulfill(json={"code": 0, "msg": "", "data": candidates_for(body)})
+            return
+        if path == "network/port-link/create":
+            marker_id = state["nextMarker"]
+            state["nextMarker"] += 1
+            upstream_id = body["upstreamForwardId"]
+            target_index = body["upstreamTargetIndex"]
+            entry_id = body["downstreamEntryId"]
+            up_seg = next(
+                seg
+                for seg in state["snapshot"]["segments"]
+                if seg["forwardId"] == upstream_id and seg["target"]["index"] == target_index
+            )
+            down_seg = next(
+                seg
+                for seg in state["snapshot"]["segments"]
+                if seg["entry"]["id"] == entry_id
+            )
+            state["snapshot"]["links"].append(
+                {
+                    "upstreamSegmentId": up_seg["id"],
+                    "entryId": entry_id,
+                    "forwardId": down_seg["forwardId"],
+                    "source": "manual",
+                    "markerId": marker_id,
+                    "upstreamForwardId": upstream_id,
+                    "upstreamTargetIndex": target_index,
+                    "upstreamTarget": up_seg["target"]["raw"],
+                }
+            )
+            state["snapshot"]["revision"] = f"multi-mark-{marker_id}"
+            route.fulfill(
+                json={"code": 0, "msg": "", "data": {"id": marker_id}}
+            )
+            return
+        if path == "network/port-link/delete":
+            marker_id = body.get("id")
+            state["snapshot"]["links"] = [
+                link
+                for link in state["snapshot"]["links"]
+                if link.get("markerId") != marker_id
+            ]
+            state["snapshot"]["revision"] = f"multi-delete-{marker_id}"
+            route.fulfill(json={"code": 0, "msg": "", "data": None})
+            return
+        route.fulfill(json={"code": 0, "msg": "", "data": data.get(path, [])})
+
+    page.route("**/api/v1/**", handle)
+    return state
+
+
+def test_multi_target_multi_entry_shared_downstream_trace_and_single_unmark(
+    page: Page, frontend_url: str
+):
+    page.set_viewport_size({"width": 1280, "height": 900})
+    install_multi_port_link_mocks(page)
+    page.goto(f"{frontend_url}/forward")
+    view = page.get_by_test_id("network-path-view")
+    expect(view).to_be_visible(timeout=10000)
+    cards = page.get_by_test_id("network-rule-card")
+    expect(cards).to_have_count(4)
+    card101 = cards.filter(has_text="120 -> 160")
+    expect(card101.get_by_test_id("network-branch")).to_have_count(2)
+
+    # Multi-target rule: choose only the first branch and a concrete entry of
+    # the multi-entry downstream rule.
+    card101.get_by_role("button", name="打开规则 120 -> 160").click()
+    page.get_by_role("button", name="标记端口已互联", exact=True).click()
+    modal = page.get_by_test_id("port-link-modal")
+    expect(modal).to_be_visible()
+    targets = modal.get_by_test_id("port-link-target")
+    expect(targets).to_have_count(2)
+    targets.filter(has_text="198.51.100.160:20001").click()
+    expect(modal.get_by_test_id("port-link-candidate")).to_have_count(3)
+    search = modal.get_by_role("textbox", name="搜索入口端口")
+    search.fill("30002")
+    candidate = modal.get_by_test_id("port-link-candidate")
+    expect(candidate).to_have_count(1)
+    expect(candidate).to_contain_text("150 -> 50")
+    expect(candidate).to_contain_text("192.0.2.151:30002")
+    candidate.click()
+    modal.get_by_role("button", name="确认标记").click()
+    expect(modal).to_be_hidden()
+    expect(page.get_by_test_id("network-manual-link")).to_have_count(1)
+    card101 = cards.filter(has_text="120 -> 160")
+    branch_t0 = card101.get_by_test_id("network-branch").filter(
+        has_text="198.51.100.160:20001"
+    )
+    branch_t1 = card101.get_by_test_id("network-branch").filter(
+        has_text="198.51.100.161:20002"
+    )
+    expect(branch_t0.get_by_test_id("network-manual-link")).to_have_count(1)
+    expect(branch_t1.get_by_test_id("network-manual-link")).to_have_count(0)
+
+    # Second upstream shares the same downstream concrete entry.
+    card102 = cards.filter(has_text="130 -> 170")
+    card102.get_by_role("button", name="打开规则 130 -> 170").click()
+    page.get_by_role("button", name="标记端口已互联", exact=True).click()
+    modal = page.get_by_test_id("port-link-modal")
+    expect(modal).to_be_visible()
+    expect(modal.get_by_test_id("port-link-current-target")).to_contain_text(
+        "198.51.100.170:20001"
+    )
+    expect(modal.get_by_test_id("port-link-candidate")).to_have_count(3)
+    modal.get_by_role("textbox", name="搜索入口端口").fill("30002")
+    candidate = modal.get_by_test_id("port-link-candidate")
+    expect(candidate).to_have_count(1)
+    candidate.click()
+    modal.get_by_role("button", name="确认标记").click()
+    expect(modal).to_be_hidden()
+    expect(page.get_by_test_id("network-manual-link")).to_have_count(2)
+
+    # The shared downstream entry renders once and traces both visible upstreams.
+    shared_card = cards.filter(has_text="150 -> 50").filter(
+        has_text="192.0.2.151:30002"
+    )
+    expect(shared_card).to_have_count(1)
+    expect(shared_card).to_contain_text("共享规则")
+    shared_card.get_by_role(
+        "button", name="追踪入口 US-01 192.0.2.151:30002"
+    ).click()
+    impact = shared_card.get_by_test_id("network-impact-panel")
+    expect(impact).to_be_visible()
+    expect(impact).to_contain_text("2 条上游入口")
+    expect(impact).to_contain_text("120 -> 160")
+    expect(impact).to_contain_text("130 -> 170")
+
+    # Unmarking one shared marker leaves the other path intact.
+    card101 = cards.filter(has_text="120 -> 160")
+    connector = card101.get_by_test_id("network-manual-link")
+    expect(connector).to_have_count(1)
+    connector.click()
+    detail = page.get_by_test_id("network-manual-link-detail")
+    expect(detail).to_be_visible()
+    expect(detail).to_contain_text("198.51.100.160:20001 → 192.0.2.151:30002")
+    detail.get_by_role("button", name="解除标记").click()
+    confirm = page.get_by_role("dialog")
+    expect(confirm).to_contain_text(
+        "解除端口互联标记？解除后，完整路径将分开展示，不会影响实际转发。"
+    )
+    confirm.get_by_role("button", name="解除标记").click()
+    expect(page.get_by_test_id("network-manual-link")).to_have_count(1)
+    expect(card101.get_by_test_id("network-manual-link")).to_have_count(0)
+    expect(
+        cards.filter(has_text="130 -> 170").get_by_test_id("network-manual-link")
+    ).to_have_count(1)
+    shared_card = cards.filter(has_text="150 -> 50").filter(
+        has_text="192.0.2.151:30002"
+    )
+    expect(shared_card.get_by_test_id("network-impact-panel")).to_contain_text(
+        "1 条上游入口"
+    )
+    expect(shared_card.get_by_test_id("network-impact-panel")).to_contain_text(
+        "130 -> 170"
+    )

@@ -160,6 +160,84 @@ func TestForwardPortLinkCleanupOnForwardChanges(t *testing.T) {
 	}
 }
 
+func TestForwardPortLinkStartupCleanupRemovesOnlyInvalidMarkers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "startup-cleanup.db")
+	r, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := seedPortLinkForward(t, r, "up", "198.51.100.160:20001,198.51.100.170:20002")
+	up2 := seedPortLinkForward(t, r, "up2", "198.51.100.180:20004")
+	keepDown := seedPortLinkForward(t, r, "keep-down", "198.51.100.50:40001")
+	movedDown := seedPortLinkForward(t, r, "moved-down", "198.51.100.51:40002")
+	gone := seedPortLinkForward(t, r, "gone", "198.51.100.52:40003")
+	other := seedPortLinkForward(t, r, "other", "198.51.100.53:40004")
+	seedPortLinkPort(t, r, up, 1, 10001)
+	seedPortLinkPort(t, r, up2, 4, 10002)
+	seedPortLinkPort(t, r, keepDown, 2, 30003)
+	seedPortLinkPort(t, r, movedDown, 3, 30001)
+	seedPortLinkPort(t, r, other, 4, 30004)
+
+	create := func(upstreamID int64, index int, host string, port int, downID, downNode int64, downPort int) int64 {
+		link := &model.ForwardPortLink{
+			UpstreamForwardID: upstreamID, UpstreamTargetIndex: index,
+			UpstreamHost: host, UpstreamPort: port,
+			DownstreamForwardID: downID, DownstreamNodeID: downNode, DownstreamPort: downPort,
+		}
+		if err := r.CreateForwardPortLink(link); err != nil {
+			t.Fatalf("create link: %v", err)
+		}
+		return link.ID
+	}
+	keep := create(up, 0, "198.51.100.160", 20001, keepDown, 2, 30003)
+	create(up, 1, "198.51.100.170", 20002, other, 4, 30004)
+	create(up2, 0, "198.51.100.180", 20004, movedDown, 3, 30001)
+	create(gone, 0, "198.51.100.52", 40003, keepDown, 2, 30003)
+
+	// Simulate an unclean shutdown/direct DB edit: replace one upstream target,
+	// move a downstream port, and delete a forward without cascade cleanup.
+	if err := r.DB().Exec(`UPDATE forward SET remote_addr = ? WHERE id = ?`, "198.51.100.160:20001,198.51.100.171:20003", up).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := r.DB().Exec(`UPDATE forward_port SET port = 30002 WHERE forward_id = ? AND node_id = 3`, movedDown).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := r.DB().Exec(`DELETE FROM forward WHERE id = ?`, gone).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	r, err = Open(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	rows := listLinks(t, r)
+	if len(rows) != 1 || rows[0].ID != keep {
+		_ = r.Close()
+		t.Fatalf("expected only valid marker %d after startup cleanup, got %+v", keep, rows)
+	}
+
+	// Valid markers survive a clean restart and a rename.
+	create(up, 1, "198.51.100.171", 20003, keepDown, 2, 30003)
+	if err := r.UpdateForward(up, "renamed", 1, "198.51.100.160:20001,198.51.100.171:20003", "round", 3, 0, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r, err = Open(path)
+	if err != nil {
+		t.Fatalf("reopen after clean update: %v", err)
+	}
+	defer r.Close()
+	rows = listLinks(t, r)
+	if len(rows) != 2 || rows[0].ID != keep {
+		t.Fatalf("valid markers lost across restart: %+v", rows)
+	}
+}
+
 func TestForwardPortLinkMigrationAddsTableToExistingV12Database(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "upgrade.db")
 	r, err := Open(path)

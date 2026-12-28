@@ -5,16 +5,23 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
 
 	"go-backend/internal/authtest"
+	httpserver "go-backend/internal/http"
+	"go-backend/internal/http/handler"
+	"go-backend/internal/http/middleware"
 	"go-backend/internal/http/response"
+	"go-backend/internal/store/repo"
 )
 
 type portLinkFixture struct {
 	router      http.Handler
+	repo        *repo.Repository
+	dbPath      string
 	secret      string
 	adminToken  string
 	aliceToken  string
@@ -27,12 +34,25 @@ type portLinkFixture struct {
 	aliceDnNode int64
 	bobUpNode   int64
 	autoNode    int64
+	upTunnel    int64
+	downTunnel  int64
 }
 
 func setupPortLinkFixture(t *testing.T) portLinkFixture {
 	t.Helper()
 	secret := "contract-jwt-secret"
-	router, r := setupContractRouter(t, secret)
+	dbPath := filepath.Join(t.TempDir(), "contract-port-link.db")
+	r, err := repo.Open(dbPath)
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = r.Close()
+	})
+	if err := r.SetUserMustChangePassword(1, false); err != nil {
+		t.Fatalf("clear must_change_password: %v", err)
+	}
+	router := httpserver.NewRouter(handler.New(r, secret), secret, middleware.OriginPolicy{})
 	now := time.Now().UnixMilli()
 
 	insertUser := func(id int64, name string, roleID int) {
@@ -112,6 +132,8 @@ func setupPortLinkFixture(t *testing.T) portLinkFixture {
 	}
 	return portLinkFixture{
 		router:      router,
+		repo:        r,
+		dbPath:      dbPath,
 		secret:      secret,
 		adminToken:  token(1),
 		aliceToken:  token(2),
@@ -124,6 +146,8 @@ func setupPortLinkFixture(t *testing.T) portLinkFixture {
 		aliceDnNode: downNode,
 		bobUpNode:   bobNode,
 		autoNode:    autoNode,
+		upTunnel:    upTunnel,
+		downTunnel:  downTunnel,
 	}
 }
 

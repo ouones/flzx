@@ -737,6 +737,10 @@ func (r *Repository) CreateChainTunnelTx(tx *gorm.DB, tunnelID int64, chainType 
 }
 
 func (r *Repository) RollbackTunnelUpdate(oldTunnel *model.Tunnel, oldChains []model.ChainTunnel, oldForwardPorts map[int64][]model.ForwardPortRecord) error {
+	return r.RollbackTunnelUpdateWithLinks(oldTunnel, oldChains, oldForwardPorts, nil)
+}
+
+func (r *Repository) RollbackTunnelUpdateWithLinks(oldTunnel *model.Tunnel, oldChains []model.ChainTunnel, oldForwardPorts map[int64][]model.ForwardPortRecord, oldLinks []model.ForwardPortLink) error {
 	if err := r.ensureReady(); err != nil {
 		return err
 	}
@@ -815,7 +819,7 @@ func (r *Repository) RollbackTunnelUpdate(oldTunnel *model.Tunnel, oldChains []m
 				}
 			}
 		}
-		return nil
+		return restoreForwardPortLinksTx(tx, oldLinks)
 	})
 }
 
