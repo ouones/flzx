@@ -217,6 +217,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/tunnel/batch-delete", h.tunnelBatchDelete)
 	mux.HandleFunc("/api/v1/tunnel/batch-redeploy", h.tunnelBatchRedeploy)
 	mux.HandleFunc("/api/v1/forward/list", h.forwardList)
+	mux.HandleFunc("/api/v1/network/snapshot", h.networkSnapshot)
 	mux.HandleFunc("/api/v1/forward/create", h.replayableForward(h.forwardCreate))
 	mux.HandleFunc("/api/v1/forward/update", h.replayableForward(h.forwardUpdate))
 	mux.HandleFunc("/api/v1/forward/delete", h.replayableForward(h.forwardDelete))

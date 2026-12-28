@@ -1,0 +1,598 @@
+import type {
+  NetworkSegmentApiItem,
+  NetworkSnapshotApiData,
+} from "../../api/types.ts";
+
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  buildPathModel,
+  formatLatencyText,
+  resolveSegmentDisplay,
+  traceDownstream,
+  traceUpstream,
+} from "./path-view.ts";
+
+function segment(
+  overrides: Partial<NetworkSegmentApiItem>,
+): NetworkSegmentApiItem {
+  const forwardId = overrides.forwardId ?? 1;
+  const entryId = overrides.entry?.id ?? `f${forwardId}-n1-p31001`;
+  const target = overrides.target ?? {
+    index: 0,
+    count: 1,
+    host: "198.51.100.8",
+    raw: "198.51.100.8:22001",
+    ip: "198.51.100.8",
+    port: 22001,
+    kind: "ip" as const,
+    nodeId: null,
+  };
+
+  return {
+    id:
+      overrides.id ??
+      `${entryId}-t${target.index}-ip:${target.ip}:${target.port}`,
+    forwardId,
+    forwardName: overrides.forwardName ?? `rule-${forwardId}`,
+    tunnelId: overrides.tunnelId ?? 1,
+    tunnelName: overrides.tunnelName ?? "tunnel",
+    strategy: overrides.strategy ?? "round",
+    status: overrides.status ?? 1,
+    paused: overrides.paused ?? false,
+    entry: overrides.entry ?? {
+      id: entryId,
+      forwardId,
+      nodeId: 1,
+      nodeName: "HK-01",
+      ip: "192.0.2.1",
+      addresses: ["192.0.2.1"],
+      port: 31001,
+      bindIp: "",
+      wildcard: true,
+      protocols: ["tcp", "udp"],
+      tcpSupported: true,
+    },
+    target,
+    linkState: overrides.linkState ?? "terminal",
+    resolvedCount: overrides.resolvedCount ?? 1,
+    protocols: overrides.protocols ?? ["tcp", "udp"],
+    tcpSupported: overrides.tcpSupported ?? true,
+  };
+}
+
+function snapshot(
+  segments: NetworkSegmentApiItem[],
+  links: NetworkSnapshotApiData["links"] = [],
+  results: NetworkSnapshotApiData["results"] = {},
+): NetworkSnapshotApiData {
+  return {
+    revision: "rev-1",
+    scope: "full",
+    generatedAt: 1,
+    nodes: [
+      { id: 1, name: "HK-01", status: 1 },
+      { id: 2, name: "HK-02", status: 1 },
+      { id: 3, name: "JP-01", status: 1 },
+      { id: 4, name: "US-01", status: 1 },
+    ],
+    segments,
+    links,
+    results,
+  };
+}
+
+function mergedSnapshot() {
+  const a = segment({
+    forwardId: 101,
+    forwardName: "HK A -> JP",
+    id: "f101-n1-p31001-t0-ip:198.51.100.8:22001",
+    entry: {
+      id: "f101-n1-p31001",
+      forwardId: 101,
+      nodeId: 1,
+      nodeName: "HK-01",
+      ip: "192.0.2.1",
+      addresses: ["192.0.2.1"],
+      port: 31001,
+      bindIp: "",
+      wildcard: true,
+      protocols: ["tcp", "udp"],
+      tcpSupported: true,
+    },
+    linkState: "linked",
+  });
+  const b = segment({
+    forwardId: 102,
+    forwardName: "HK B -> JP",
+    id: "f102-n2-p31002-t0-ip:198.51.100.8:22001",
+    entry: {
+      id: "f102-n2-p31002",
+      forwardId: 102,
+      nodeId: 2,
+      nodeName: "HK-02",
+      ip: "192.0.2.2",
+      addresses: ["192.0.2.2"],
+      port: 31002,
+      bindIp: "",
+      wildcard: true,
+      protocols: ["tcp", "udp"],
+      tcpSupported: true,
+    },
+    linkState: "linked",
+  });
+  const shared = segment({
+    forwardId: 103,
+    forwardName: "JP -> US shared",
+    id: "f103-n3-p22001-t0-ip:203.0.113.9:443",
+    entry: {
+      id: "f103-n3-p22001",
+      forwardId: 103,
+      nodeId: 3,
+      nodeName: "JP-01",
+      ip: "198.51.100.8",
+      addresses: ["198.51.100.8"],
+      port: 22001,
+      bindIp: "",
+      wildcard: true,
+      protocols: ["tcp", "udp"],
+      tcpSupported: true,
+    },
+    target: {
+      index: 0,
+      count: 1,
+      host: "203.0.113.9",
+      raw: "203.0.113.9:443",
+      ip: "203.0.113.9",
+      port: 443,
+      kind: "ip",
+      nodeId: 4,
+    },
+    linkState: "terminal",
+  });
+
+  return snapshot(
+    [a, b, shared],
+    [
+      { upstreamSegmentId: a.id, entryId: "f103-n3-p22001", forwardId: 103 },
+      { upstreamSegmentId: b.id, entryId: "f103-n3-p22001", forwardId: 103 },
+    ],
+  );
+}
+
+test("two entries merging into one shared downstream render one shared rule group", () => {
+  const model = buildPathModel(mergedSnapshot());
+
+  assert.equal(model.totalRules, 3);
+  assert.equal(model.components.length, 1);
+  const component = model.components[0];
+
+  assert.equal(component.hasCycle, false);
+  const allGroups = component.levels.flatMap((level) => level.groups);
+
+  assert.equal(allGroups.length, 3);
+  const sharedGroups = allGroups.filter((g) => g.forwardIds.includes(103));
+
+  assert.equal(sharedGroups.length, 1);
+  const upstreamBranches = allGroups
+    .filter((g) => g.entryIds.some((id) => id !== "f103-n3-p22001"))
+    .flatMap((g) => g.members.flatMap((m) => m.branches));
+
+  assert.equal(
+    upstreamBranches.filter((b) => b.downstreamEntryId === "f103-n3-p22001")
+      .length,
+    2,
+  );
+  // levels put upstream groups before the shared downstream group
+  const sharedLevel = component.levels.findIndex((level) =>
+    level.groups.some((g) => g.forwardIds.includes(103)),
+  );
+
+  assert.ok(sharedLevel > 0);
+});
+
+test("multi-target strategy branches count as one rule and preserve candidate branches", () => {
+  const entry = {
+    id: "f7-n1-p31001",
+    forwardId: 7,
+    nodeId: 1,
+    nodeName: "HK-01",
+    ip: "192.0.2.1",
+    addresses: ["192.0.2.1"],
+    port: 31001,
+    bindIp: "",
+    wildcard: true,
+    protocols: ["tcp", "udp"],
+    tcpSupported: true,
+  };
+  const targets = [1, 2, 3].map((idx) =>
+    segment({
+      id: `f7-n1-p31001-t${idx}-ip:198.51.100.${idx}:80`,
+      forwardId: 7,
+      forwardName: "multi target",
+      strategy: "hash",
+      entry,
+      target: {
+        index: idx,
+        count: 3,
+        host: `198.51.100.${idx}`,
+        raw: `198.51.100.${idx}:80`,
+        ip: `198.51.100.${idx}`,
+        port: 80,
+        kind: "ip",
+        nodeId: null,
+      },
+      linkState: "terminal",
+    }),
+  );
+  const model = buildPathModel(snapshot(targets));
+
+  assert.equal(model.totalRules, 1);
+  const group = model.components[0].levels[0].groups[0];
+
+  assert.equal(group.members.length, 1);
+  assert.equal(group.members[0].branches.length, 3);
+  assert.equal(group.members[0].strategyLabel, "IP 哈希");
+  assert.equal(group.members[0].isBranching, true);
+});
+
+test("pure cycle and self-loop are folded but keep every member operable", () => {
+  const a = segment({
+    forwardId: 1,
+    forwardName: "A->B",
+    id: "f1-n1-p1000-t0-ip:192.0.2.2:2000",
+    entry: {
+      id: "f1-n1-p1000",
+      forwardId: 1,
+      nodeId: 1,
+      nodeName: "A",
+      ip: "192.0.2.1",
+      addresses: ["192.0.2.1"],
+      port: 1000,
+      bindIp: "",
+      wildcard: true,
+      protocols: ["tcp", "udp"],
+      tcpSupported: true,
+    },
+    target: {
+      index: 0,
+      count: 1,
+      host: "192.0.2.2",
+      raw: "192.0.2.2:2000",
+      ip: "192.0.2.2",
+      port: 2000,
+      kind: "ip",
+      nodeId: 2,
+    },
+    linkState: "linked",
+  });
+  const b = segment({
+    forwardId: 2,
+    forwardName: "B->A",
+    id: "f2-n2-p2000-t0-ip:192.0.2.1:1000",
+    entry: {
+      id: "f2-n2-p2000",
+      forwardId: 2,
+      nodeId: 2,
+      nodeName: "B",
+      ip: "192.0.2.2",
+      addresses: ["192.0.2.2"],
+      port: 2000,
+      bindIp: "",
+      wildcard: true,
+      protocols: ["tcp", "udp"],
+      tcpSupported: true,
+    },
+    target: {
+      index: 0,
+      count: 1,
+      host: "192.0.2.1",
+      raw: "192.0.2.1:1000",
+      ip: "192.0.2.1",
+      port: 1000,
+      kind: "ip",
+      nodeId: 1,
+    },
+    linkState: "linked",
+  });
+  const self = segment({
+    forwardId: 3,
+    forwardName: "self",
+    id: "f3-n3-p3000-t0-ip:192.0.2.3:3000",
+    entry: {
+      id: "f3-n3-p3000",
+      forwardId: 3,
+      nodeId: 1,
+      nodeName: "self",
+      ip: "192.0.2.3",
+      addresses: ["192.0.2.3"],
+      port: 3000,
+      bindIp: "",
+      wildcard: true,
+      protocols: ["tcp", "udp"],
+      tcpSupported: true,
+    },
+    target: {
+      index: 0,
+      count: 1,
+      host: "192.0.2.3",
+      raw: "192.0.2.3:3000",
+      ip: "192.0.2.3",
+      port: 3000,
+      kind: "ip",
+      nodeId: 1,
+    },
+    linkState: "linked",
+  });
+  const model = buildPathModel(
+    snapshot(
+      [a, b, self],
+      [
+        { upstreamSegmentId: a.id, entryId: "f2-n2-p2000", forwardId: 2 },
+        { upstreamSegmentId: b.id, entryId: "f1-n1-p1000", forwardId: 1 },
+        { upstreamSegmentId: self.id, entryId: "f3-n3-p3000", forwardId: 3 },
+      ],
+    ),
+  );
+
+  assert.equal(model.totalRules, 3);
+  assert.equal(model.components.length, 2);
+  const cycleComponent = model.components.find(
+    (c) => c.hasCycle && c.ruleCount === 2,
+  );
+
+  assert.ok(cycleComponent, "expected A/B cycle component");
+  const cycleGroup = cycleComponent.levels[0].groups[0];
+
+  assert.equal(cycleGroup.kind, "cycle");
+  assert.deepEqual(cycleGroup.forwardIds.sort(), [1, 2]);
+  assert.equal(cycleGroup.members.length, 2);
+  assert.ok(cycleGroup.members.every((m) => m.forwardId > 0));
+  const selfComponent = model.components.find(
+    (c) => c.hasCycle && c.ruleCount === 1,
+  );
+
+  assert.ok(selfComponent, "expected self-loop component");
+  assert.equal(selfComponent.levels[0].groups[0].kind, "cycle");
+  const selfBranch = selfComponent.levels[0].groups[0].members[0].branches[0];
+
+  assert.equal(selfBranch.cycleTarget, true);
+  // tracing a cycle terminates instead of recursing forever.
+  const up = traceUpstream(
+    snapshot(
+      [a, b],
+      [
+        { upstreamSegmentId: a.id, entryId: "f2-n2-p2000", forwardId: 2 },
+        { upstreamSegmentId: b.id, entryId: "f1-n1-p1000", forwardId: 1 },
+      ],
+    ),
+    "f1-n1-p1000",
+  );
+
+  assert.ok(up.entryIds.includes("f2-n2-p2000"));
+  assert.ok(
+    up.entryIds.includes("f1-n1-p1000") || up.entryIds.includes("f2-n2-p2000"),
+  );
+  const down = traceDownstream(
+    snapshot(
+      [a, b],
+      [
+        { upstreamSegmentId: a.id, entryId: "f2-n2-p2000", forwardId: 2 },
+        { upstreamSegmentId: b.id, entryId: "f1-n1-p1000", forwardId: 1 },
+      ],
+    ),
+    "f1-n1-p1000",
+  );
+
+  assert.ok(down.entryIds.includes("f2-n2-p2000"));
+});
+
+test("ambiguous targets stop linking and show pending; paused/offline states win", () => {
+  const ambiguous = segment({
+    forwardId: 5,
+    forwardName: "amb",
+    id: "f5-n1-p5000-t0-ip:192.0.2.9:80",
+    linkState: "ambiguous",
+    target: {
+      index: 0,
+      count: 1,
+      host: "192.0.2.9",
+      raw: "192.0.2.9:80",
+      ip: "192.0.2.9",
+      port: 80,
+      kind: "ip",
+      nodeId: null,
+    },
+  });
+  const paused = segment({
+    forwardId: 6,
+    forwardName: "paused",
+    id: "f6-n1-p6000-t0-ip:192.0.2.9:81",
+    paused: true,
+    linkState: "terminal",
+    target: {
+      index: 0,
+      count: 1,
+      host: "192.0.2.9",
+      raw: "192.0.2.9:81",
+      ip: "192.0.2.9",
+      port: 81,
+      kind: "ip",
+      nodeId: null,
+    },
+  });
+  const model = buildPathModel(
+    snapshot([ambiguous, paused], [], {
+      [paused.id]: { status: "ok", latencyMs: 12 },
+    }),
+  );
+  const groups = model.components.flatMap((c) =>
+    c.levels.flatMap((l) => l.groups),
+  );
+  const ambBranch = groups.find((g) => g.forwardIds.includes(5))!.members[0]
+    .branches[0];
+
+  assert.equal(ambBranch.pending, true);
+  assert.equal(ambBranch.status, "untested");
+  const pausedGroup = groups.find((g) => g.forwardIds.includes(6))!;
+
+  assert.equal(pausedGroup.members[0].paused, true);
+  const display = resolveSegmentDisplay(
+    paused,
+    { status: "ok", latencyMs: 12 },
+    new Map(),
+  );
+
+  assert.equal(display.status, "paused");
+  assert.equal(display.dashed, true);
+  assert.equal(display.label, "暂停");
+  assert.equal(formatLatencyText(0.4), "小于 1 ms");
+});
+
+test("repeated merge shows downstream rule once and preserves all levels", () => {
+  const mk = (
+    forwardId: number,
+    name: string,
+    entryId: string,
+    ip: string,
+    port: number,
+    targetIp: string,
+    targetPort: number,
+    linked: boolean,
+  ) => {
+    const seg = segment({
+      forwardId,
+      forwardName: name,
+      id: `${entryId}-t0-ip:${targetIp}:${targetPort}`,
+      entry: {
+        id: entryId,
+        forwardId,
+        nodeId: forwardId,
+        nodeName: name,
+        ip,
+        addresses: [ip],
+        port,
+        bindIp: "",
+        wildcard: true,
+        protocols: ["tcp", "udp"],
+        tcpSupported: true,
+      },
+      target: {
+        index: 0,
+        count: 1,
+        host: targetIp,
+        raw: `${targetIp}:${targetPort}`,
+        ip: targetIp,
+        port: targetPort,
+        kind: "ip",
+        nodeId: null,
+      },
+      linkState: linked ? "linked" : "terminal",
+    });
+
+    return seg;
+  };
+  const s1 = mk(
+    1,
+    "A->B",
+    "f1-n1-p1000",
+    "192.0.2.1",
+    1000,
+    "192.0.2.2",
+    2000,
+    true,
+  );
+  const s2 = mk(
+    2,
+    "A2->C",
+    "f2-n2-p1001",
+    "192.0.2.2",
+    1001,
+    "192.0.2.3",
+    2001,
+    true,
+  );
+  const s3 = mk(
+    3,
+    "B->D",
+    "f3-n3-p2000",
+    "192.0.2.2",
+    2000,
+    "192.0.2.4",
+    4000,
+    true,
+  );
+  const s4 = mk(
+    4,
+    "C->D",
+    "f4-n4-p2001",
+    "192.0.2.3",
+    2001,
+    "192.0.2.4",
+    4000,
+    true,
+  );
+  const s5 = mk(
+    5,
+    "D->landing",
+    "f5-n5-p4000",
+    "192.0.2.4",
+    4000,
+    "203.0.113.9",
+    443,
+    false,
+  );
+
+  // Fix entry ids/addresses of second-level rules to match s1/s2 targets.
+  s3.entry = { ...s3.entry, id: "f3-n2-p2000", ip: "192.0.2.2" };
+  s4.entry = { ...s4.entry, id: "f4-n3-p2001", ip: "192.0.2.3" };
+  s5.entry = { ...s5.entry, id: "f5-n4-p4000", ip: "192.0.2.4" };
+  s3.id = `${s3.entry.id}-t0-ip:192.0.2.4:4000`;
+  s4.id = `${s4.entry.id}-t0-ip:192.0.2.4:4000`;
+  s5.id = `${s5.entry.id}-t0-ip:203.0.113.9:443`;
+  s3.target = {
+    ...s3.target,
+    ip: "192.0.2.4",
+    host: "192.0.2.4",
+    port: 4000,
+    raw: "192.0.2.4:4000",
+  };
+  s4.target = {
+    ...s4.target,
+    ip: "192.0.2.4",
+    host: "192.0.2.4",
+    port: 4000,
+    raw: "192.0.2.4:4000",
+  };
+  const model = buildPathModel(
+    snapshot(
+      [s1, s2, s3, s4, s5],
+      [
+        { upstreamSegmentId: s1.id, entryId: s3.entry.id, forwardId: 3 },
+        { upstreamSegmentId: s2.id, entryId: s4.entry.id, forwardId: 4 },
+        { upstreamSegmentId: s3.id, entryId: s5.entry.id, forwardId: 5 },
+        { upstreamSegmentId: s4.id, entryId: s5.entry.id, forwardId: 5 },
+      ],
+    ),
+  );
+
+  assert.equal(model.totalRules, 5);
+  const groups = model.components[0].levels.flatMap((level) => level.groups);
+
+  assert.equal(groups.filter((g) => g.forwardIds.includes(5)).length, 1);
+  const landing = groups.find((g) => g.forwardIds.includes(5))!;
+
+  assert.equal(landing.members[0].branches.length, 1);
+  const upstream = groups.find((g) => g.forwardIds.includes(3))!;
+
+  assert.equal(upstream.members[0].branches[0].downstreamEntryId, s5.entry.id);
+  // upstream B and C share the same downstream group; levels separate them.
+  const levelOf = (fid: number) =>
+    model.components[0].levels.findIndex((l) =>
+      l.groups.some((g) => g.forwardIds.includes(fid)),
+    );
+
+  assert.equal(levelOf(5), 2);
+  assert.equal(levelOf(3), 1);
+});

@@ -1,0 +1,156 @@
+package network
+
+import "context"
+
+// Snapshot is the authorized forwarding network view returned by
+// /api/v1/network/snapshot. It is derived from single-hop forward rules; it is
+// never a second configuration source.
+type Snapshot struct {
+	Revision    string                   `json:"revision"`
+	Scope       string                   `json:"scope"`
+	GeneratedAt int64                    `json:"generatedAt"`
+	Nodes       []NodeRef                `json:"nodes"`
+	Segments    []Segment                `json:"segments"`
+	Links       []Link                   `json:"links"`
+	Results     map[string]SegmentResult `json:"results"`
+}
+
+type NodeRef struct {
+	ID            int64  `json:"id"`
+	Name          string `json:"name"`
+	Status        int    `json:"status"`
+	CountryCode   string `json:"countryCode,omitempty"`
+	CountrySource string `json:"countrySource,omitempty"`
+	CountryName   string `json:"countryName,omitempty"`
+}
+
+type Entry struct {
+	ID            string   `json:"id"`
+	ForwardID     int64    `json:"forwardId"`
+	NodeID        int64    `json:"nodeId"`
+	NodeName      string   `json:"nodeName"`
+	IP            string   `json:"ip"`
+	Addresses     []string `json:"addresses"`
+	Port          int      `json:"port"`
+	BindIP        string   `json:"bindIp"`
+	Wildcard      bool     `json:"wildcard"`
+	Protocols     []string `json:"protocols"`
+	TCPSupported  bool     `json:"tcpSupported"`
+	CountryCode   string   `json:"countryCode,omitempty"`
+	CountrySource string   `json:"countrySource,omitempty"`
+}
+
+type Target struct {
+	Index            int    `json:"index"`
+	Count            int    `json:"count"`
+	Host             string `json:"host"`
+	Raw              string `json:"raw"`
+	IP               string `json:"ip"`
+	Port             int    `json:"port"`
+	Kind             string `json:"kind"`
+	NodeID           *int64 `json:"nodeId,omitempty"`
+	CountryCode      string `json:"countryCode,omitempty"`
+	CountrySource    string `json:"countrySource,omitempty"`
+	ResolutionSource string `json:"resolutionSource,omitempty"`
+}
+
+type Segment struct {
+	ID            string   `json:"id"`
+	ForwardID     int64    `json:"forwardId"`
+	ForwardName   string   `json:"forwardName"`
+	TunnelID      int64    `json:"tunnelId"`
+	TunnelName    string   `json:"tunnelName"`
+	UserID        int64    `json:"userId,omitempty"`
+	UserName      string   `json:"userName,omitempty"`
+	Strategy      string   `json:"strategy"`
+	Status        int      `json:"status"`
+	Paused        bool     `json:"paused"`
+	SavePending   bool     `json:"savePending,omitempty"`
+	Entry         Entry    `json:"entry"`
+	Target        Target   `json:"target"`
+	LinkState     string   `json:"linkState"`
+	ResolvedCount int      `json:"resolvedCount"`
+	Protocols     []string `json:"protocols"`
+	TCPSupported  bool     `json:"tcpSupported"`
+}
+
+type Link struct {
+	UpstreamSegmentID string `json:"upstreamSegmentId"`
+	EntryID           string `json:"entryId"`
+	ForwardID         int64  `json:"forwardId"`
+}
+
+type SegmentResult struct {
+	Status    string   `json:"status"`
+	LatencyMs *float64 `json:"latencyMs"`
+	CheckedAt int64    `json:"checkedAt,omitempty"`
+	ExpiresAt int64    `json:"expiresAt,omitempty"`
+	Message   string   `json:"message,omitempty"`
+}
+
+// Input is the data loaded inside one authorized read. The builder performs no
+// database access; DNS goes through Resolve so tests can supply fixed answers.
+type Input struct {
+	ActorID   int64
+	ActorRole int
+	ScopeKey  string
+	Now       int64
+
+	Forwards []Forward
+	Ports    map[int64][]EntryPort
+	Nodes    map[int64]Node
+	Tunnels  map[int64]Tunnel
+
+	Resolve Resolver
+}
+
+type Resolver func(ctx context.Context, host string, port int) ([]string, error)
+
+type Forward struct {
+	ID            int64
+	UserID        int64
+	UserName      string
+	Name          string
+	TunnelID      int64
+	TunnelName    string
+	RemoteAddr    string
+	Strategy      string
+	Status        int
+	PauseReason   string
+	PausePending  int
+	ResumePending int
+	Inx           int
+	SavePending   bool
+}
+
+type EntryPort struct {
+	ForwardID int64
+	NodeID    int64
+	Port      int
+	BindIP    string
+	// Protocol is the explicit chain protocol fact when present ("tcp"/"udp");
+	// empty means realm's normal TCP+UDP listener.
+	Protocol string
+}
+
+type Node struct {
+	ID            int64
+	Name          string
+	Status        int
+	ServerIP      string
+	ServerIPv4    string
+	ServerIPv6    string
+	ExtraIPs      string
+	TCPListenAddr string
+	UDPListenAddr string
+	CountryCode   string
+	CountrySource string
+	CountryName   string
+}
+
+type Tunnel struct {
+	ID           int64
+	Name         string
+	Status       int
+	IPPreference string
+}

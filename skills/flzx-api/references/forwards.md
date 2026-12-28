@@ -82,3 +82,17 @@
 `POST /api/v1/forward/reset-flow` 的请求体为 `{"id":1}`，仅管理员可调用。它是重置计数的写操作，不是查询。
 
 列表的 `inFlow`、`outFlow` 分别为用户上传、下载的计费字节数，按隧道模式和倍率计算。`rawInFlow`、`rawOutFlow` 分别为用户上传、下载的原始字节数。重置规则流量会清零两组计数。批量操作即使 `code: 0` 也可能有未完成项，请检查三项计数、`failures` 和 `warnings`。
+
+## 完整路径与网络快照
+
+`POST /api/v1/network/snapshot` 返回当前登录身份可见的完整路径快照，请求体为 `{}` 或 `{"knownRevision":"..."}`。管理员返回 `scope: "full"`，普通用户只基于自己的规则构图并返回 `scope: "visible"`（页面统一展示「可见路径」），不返回未授权节点、隐藏规则或隐藏上下游。
+
+响应 `data` 包含：
+
+- `revision`：授权范围、规则、入口地址、目标解析、地区及状态计算出的版本。配置、端口、解析或授权变化都会改变版本；延迟结果不参与版本。
+- `nodes`：可见受管服务器引用，只含 `id`、`name`、`status` 和可选地区字段，不含密钥、备注或管理地址。
+- `segments`：链路段，按「规则入口 × 配置目标 × 实际解析 IP」标识。`entry.id` 形如 `f<规则ID>-n<节点ID>-p<端口>`，`segment.id` 形如 `<entryId>-t<目标序号>-ip:<目标IP>:<目标端口>`（未解析域名使用 `host:<域名>:<端口>`）。字段包含规则/隧道引用、入口地址与协议 `protocols`/`tcpSupported`、原域名 `target.host` 与实际目标 `target.ip`、可选唯一归属 `target.nodeId`、`linkState`（`linked`/`terminal`/`ambiguous`/`unresolved`）和暂停状态。
+- `links`：仅将上游 `upstreamSegmentId` 指向唯一命中的下游入口 `entryId`；多入口或域名歧义、协议不兼容时不建立关联。
+- `results`：以段引用为键的当前状态（`untested`/`ok`/`timeout`/`failed`/`busy`/`expired`/`paused`/`offline`/`unsupported`）、可空 `latencyMs` 和时间戳。
+
+服务端按当前快照重新校验权限；不要复用旧账号或旧版本的段标识。快照不可用时仍可使用原有转发列表和规则管理接口。
