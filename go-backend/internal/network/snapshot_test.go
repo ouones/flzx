@@ -484,3 +484,284 @@ func TestBuildSnapshotRepeatedMergeAndMultiTargetStrategy(t *testing.T) {
 		t.Fatalf("unexpected multi-target link states: %+v", multi)
 	}
 }
+
+func TestBuildSnapshotExternalNodesDeduplicateHostPortsWithoutInferringLinks(t *testing.T) {
+	in := Input{
+		ActorID:   1,
+		ActorRole: 0,
+		Now:       1700000000000,
+		Tunnels: map[int64]Tunnel{
+			10: {ID: 10, Name: "hk", Status: 1},
+			11: {ID: 11, Name: "sg", Status: 1},
+		},
+		Nodes: map[int64]Node{
+			120: {ID: 120, Name: "HK-120", Status: 1, ServerIP: "203.0.113.10", ServerIPv4: "203.0.113.10", CountryCode: "HK", CountrySource: "auto"},
+			150: {ID: 150, Name: "SG-150", Status: 1, ServerIP: "198.51.100.17", ServerIPv4: "198.51.100.17", CountryCode: "SG", CountrySource: "auto"},
+		},
+		Forwards: []Forward{
+			{ID: 1, UserID: 1, Name: "120 -> 160", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.12:20001", Status: 1},
+			{ID: 2, UserID: 1, Name: "150 -> 50", TunnelID: 11, TunnelName: "sg", RemoteAddr: "198.51.100.33:40001", Status: 1},
+			{ID: 3, UserID: 1, Name: "120 -> 160 second port", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.12:20002", Status: 1},
+		},
+		Ports: map[int64][]EntryPort{
+			1: {{ForwardID: 1, NodeID: 120, Port: 10001}},
+			2: {{ForwardID: 2, NodeID: 150, Port: 30001}},
+			3: {{ForwardID: 3, NodeID: 120, Port: 10002}},
+		},
+		ResolveLocation: func(host string, ownerNodeID int64) GeoLocation {
+			switch host {
+			case "198.51.100.12":
+				return GeoLocation{CountryCode: "JP", CountrySource: "auto", CountryName: "日本"}
+			case "198.51.100.33":
+				return GeoLocation{CountryCode: "US", CountrySource: "auto", CountryName: "美国"}
+			}
+			return GeoLocation{}
+		},
+	}
+
+	s := BuildSnapshot(in)
+	if len(s.Nodes) != 2 {
+		t.Fatalf("external targets must not enter managed nodes: %+v", s.Nodes)
+	}
+	if len(s.ExternalNodes) != 2 {
+		t.Fatalf("expected two deduplicated external nodes, got %+v", s.ExternalNodes)
+	}
+	byHost := map[string]ExternalNode{}
+	for _, n := range s.ExternalNodes {
+		byHost[n.Host] = n
+	}
+	jp := byHost["198.51.100.12"]
+	if jp.ID == "" || jp.IP != "198.51.100.12" || jp.CountryCode != "JP" || jp.CountrySource != "auto" || jp.CountryName != "日本" {
+		t.Fatalf("unexpected external node for 160: %+v", jp)
+	}
+	if len(jp.Ports) != 2 || jp.Ports[0] != 20001 || jp.Ports[1] != 20002 {
+		t.Fatalf("same external host ports must be preserved and deduplicated: %+v", jp.Ports)
+	}
+	us := byHost["198.51.100.33"]
+	if us.ID == "" || us.IP != "198.51.100.33" || us.CountryCode != "US" || us.CountryName != "美国" {
+		t.Fatalf("unexpected external node for 50: %+v", us)
+	}
+	if len(us.Ports) != 1 || us.Ports[0] != 40001 {
+		t.Fatalf("unexpected external node ports: %+v", us.Ports)
+	}
+	if len(s.Links) != 0 {
+		t.Fatalf("external targets must not infer links between rules: %+v", s.Links)
+	}
+	if len(s.Segments) != 3 {
+		t.Fatalf("expected three visible target branches, got %+v", s.Segments)
+	}
+	for _, seg := range s.Segments {
+		if seg.LinkState != LinkTerminal {
+			t.Fatalf("external target must stay terminal: %+v", seg)
+		}
+		if seg.Target.NodeID != nil || seg.Target.Managed {
+			t.Fatalf("external target must not attach managed node: %+v", seg.Target)
+		}
+		if seg.Target.ExternalNodeID == "" {
+			t.Fatalf("external target must reference external node: %+v", seg.Target)
+		}
+	}
+	// The rules are only 120 -> 160 and 150 -> 50; 160 -> 150 must not exist.
+	for _, seg := range s.Segments {
+		if seg.Entry.NodeID == 120 && seg.Target.Port != 20001 && seg.Target.Port != 20002 {
+			t.Fatalf("unexpected target branch from 120: %+v", seg.Target)
+		}
+		if seg.Entry.NodeID == 150 && seg.Target.Port != 40001 {
+			t.Fatalf("unexpected target branch from 150: %+v", seg.Target)
+		}
+	}
+}
+
+func TestBuildSnapshotExternalDomainMultiAddressFailureAndPrivateTargets(t *testing.T) {
+	in := Input{
+		ActorID:   1,
+		ActorRole: 0,
+		Now:       1700000000000,
+		Tunnels: map[int64]Tunnel{
+			10: {ID: 10, Name: "hk", Status: 1},
+		},
+		Nodes: map[int64]Node{
+			1: {ID: 1, Name: "HK", Status: 1, ServerIP: "203.0.113.10", ServerIPv4: "203.0.113.10", CountryCode: "HK", CountrySource: "auto"},
+		},
+		Forwards: []Forward{
+			{ID: 1, UserID: 1, Name: "domain multi", TunnelID: 10, TunnelName: "hk", RemoteAddr: "relay.example:22001", Status: 1},
+			{ID: 2, UserID: 1, Name: "unresolved", TunnelID: 10, TunnelName: "hk", RemoteAddr: "missing.example:22002", Status: 1},
+			{ID: 3, UserID: 1, Name: "private", TunnelID: 10, TunnelName: "hk", RemoteAddr: "10.0.0.8:443", Status: 1},
+		},
+		Ports: map[int64][]EntryPort{
+			1: {{ForwardID: 1, NodeID: 1, Port: 31001}},
+			2: {{ForwardID: 2, NodeID: 1, Port: 31002}},
+			3: {{ForwardID: 3, NodeID: 1, Port: 31003}},
+		},
+		Resolve: func(_ context.Context, host string, _ int) ([]string, error) {
+			if host == "relay.example" {
+				return []string{"198.51.100.12", "198.51.100.33"}, nil
+			}
+			return nil, context.DeadlineExceeded
+		},
+		ResolveLocation: func(host string, ownerNodeID int64) GeoLocation {
+			switch host {
+			case "198.51.100.12":
+				return GeoLocation{CountryCode: "JP", CountrySource: "auto", CountryName: "日本"}
+			case "198.51.100.33":
+				return GeoLocation{CountryCode: "US", CountrySource: "auto", CountryName: "美国"}
+			case "10.0.0.8":
+				return GeoLocation{CountrySource: "private", CountryName: "内网"}
+			}
+			return GeoLocation{}
+		},
+	}
+
+	s := BuildSnapshot(in)
+	segs := filterSegmentsByForward(s.Segments, 1)
+	if len(segs) != 2 {
+		t.Fatalf("domain multi-address must keep one segment per resolved IP: %+v", segs)
+	}
+	seenRegions := map[string]bool{}
+	seenExternal := map[string]bool{}
+	for _, seg := range segs {
+		if seg.Target.Host != "relay.example" || seg.Target.Kind != "domain" || seg.Target.ExternalNodeID == "" {
+			t.Fatalf("domain target must preserve host and external node ref: %+v", seg.Target)
+		}
+		seenRegions[seg.Target.CountryCode] = true
+		seenExternal[seg.Target.ExternalNodeID] = true
+	}
+	if !seenRegions["JP"] || !seenRegions["US"] || len(seenExternal) != 2 {
+		t.Fatalf("domain multi-address locations/nodes mismatch: regions=%v external=%v", seenRegions, seenExternal)
+	}
+
+	unresolved := filterSegmentsByForward(s.Segments, 2)
+	if len(unresolved) != 1 || unresolved[0].LinkState != LinkUnresolved || unresolved[0].Target.ExternalNodeID == "" {
+		t.Fatalf("unresolved target must stay visible with external node ref: %+v", unresolved)
+	}
+	private := filterSegmentsByForward(s.Segments, 3)
+	if len(private) != 1 || private[0].Target.CountrySource != "private" || private[0].Target.ExternalNodeID == "" {
+		t.Fatalf("private target must stay visible with private source and external node ref: %+v", private)
+	}
+
+	byKey := map[string]ExternalNode{}
+	for _, n := range s.ExternalNodes {
+		byKey[n.Host+"|"+n.IP] = n
+	}
+	for _, key := range []string{
+		"relay.example|198.51.100.12",
+		"relay.example|198.51.100.33",
+		"missing.example|",
+		"10.0.0.8|10.0.0.8",
+	} {
+		if _, ok := byKey[key]; !ok {
+			t.Fatalf("missing external node %q in %+v", key, s.ExternalNodes)
+		}
+	}
+	if n := byKey["missing.example|"]; n.CountryCode != "" || len(n.Ports) != 1 || n.Ports[0] != 22002 {
+		t.Fatalf("unresolved external node mismatch: %+v", n)
+	}
+	if n := byKey["10.0.0.8|10.0.0.8"]; n.CountryCode != "" || n.CountrySource != "private" || n.CountryName != "内网" {
+		t.Fatalf("private external node mismatch: %+v", n)
+	}
+}
+
+func TestBuildSnapshotExternalNodesFollowReferencesAndVisibleScope(t *testing.T) {
+	in := Input{
+		ActorID:   1,
+		ActorRole: 0,
+		Now:       1700000000000,
+		Tunnels: map[int64]Tunnel{
+			10: {ID: 10, Name: "hk", Status: 1},
+		},
+		Nodes: map[int64]Node{
+			1: {ID: 1, Name: "HK", Status: 1, ServerIP: "203.0.113.10", ServerIPv4: "203.0.113.10"},
+		},
+		Forwards: []Forward{
+			{ID: 1, UserID: 1, Name: "one", TunnelID: 10, RemoteAddr: "198.51.100.12:20001", Status: 1},
+			{ID: 2, UserID: 1, Name: "two", TunnelID: 10, RemoteAddr: "198.51.100.12:20002", Status: 1},
+		},
+		Ports: map[int64][]EntryPort{
+			1: {{ForwardID: 1, NodeID: 1, Port: 10001}},
+			2: {{ForwardID: 2, NodeID: 1, Port: 10002}},
+		},
+		ResolveLocation: func(host string, ownerNodeID int64) GeoLocation {
+			if host == "198.51.100.12" {
+				return GeoLocation{CountryCode: "JP", CountrySource: "auto", CountryName: "日本"}
+			}
+			if host == "198.51.100.33" {
+				return GeoLocation{CountryCode: "US", CountrySource: "auto", CountryName: "美国"}
+			}
+			return GeoLocation{}
+		},
+	}
+
+	both := BuildSnapshot(in)
+	if len(both.ExternalNodes) != 1 || len(both.ExternalNodes[0].Ports) != 2 {
+		t.Fatalf("shared external host must keep one node with both ports: %+v", both.ExternalNodes)
+	}
+	in.Forwards = in.Forwards[1:]
+	in.Ports = map[int64][]EntryPort{2: in.Ports[2]}
+	one := BuildSnapshot(in)
+	if len(one.ExternalNodes) != 1 || len(one.ExternalNodes[0].Ports) != 1 || one.ExternalNodes[0].Ports[0] != 20002 {
+		t.Fatalf("removing one reference must keep shared node with remaining port: %+v", one.ExternalNodes)
+	}
+	in.Forwards = nil
+	in.Ports = nil
+	none := BuildSnapshot(in)
+	if len(none.ExternalNodes) != 0 {
+		t.Fatalf("removing last reference must remove external node: %+v", none.ExternalNodes)
+	}
+	if none.Revision == one.Revision {
+		t.Fatalf("external node reference change must change revision")
+	}
+
+	in.Forwards = []Forward{
+		{ID: 1, UserID: 1, Name: "one", TunnelID: 10, RemoteAddr: "198.51.100.12:20001", Status: 1},
+		{ID: 2, UserID: 1, Name: "two", TunnelID: 10, RemoteAddr: "198.51.100.12:20002", Status: 1},
+		{ID: 3, UserID: 99, Name: "hidden", TunnelID: 10, RemoteAddr: "198.51.100.33:443", Status: 1},
+	}
+	in.Ports = map[int64][]EntryPort{
+		1: {{ForwardID: 1, NodeID: 1, Port: 10001}},
+		2: {{ForwardID: 2, NodeID: 1, Port: 10002}},
+		3: {{ForwardID: 3, NodeID: 1, Port: 10003}},
+	}
+	in.Forwards[0].UserID = 2
+	in.Forwards[1].UserID = 2
+	in.ActorID = 2
+	in.ActorRole = 1
+	visible := BuildSnapshot(in)
+	if len(visible.Nodes) != 1 || visible.Nodes[0].ID != 1 {
+		t.Fatalf("visible scope must keep only own entry node: %+v", visible.Nodes)
+	}
+	if len(visible.ExternalNodes) != 1 || visible.ExternalNodes[0].Host != "198.51.100.12" {
+		t.Fatalf("visible scope must not leak hidden rule external node: %+v", visible.ExternalNodes)
+	}
+	if len(visible.Segments) != 2 {
+		t.Fatalf("visible scope must only contain own rules: %+v", visible.Segments)
+	}
+}
+
+func TestBuildSnapshotSharedManagedTargetStaysManagedNotExternal(t *testing.T) {
+	in := baseInput()
+	in.Nodes = map[int64]Node{
+		1: {ID: 1, Name: "HK", Status: 1, ServerIP: "192.0.2.1", ServerIPv4: "192.0.2.1"},
+		3: {ID: 3, Name: "shared-a", Status: 1, ServerIP: "198.51.100.8", ServerIPv4: "198.51.100.8"},
+		4: {ID: 4, Name: "shared-b", Status: 1, ServerIP: "198.51.100.8", ServerIPv4: "198.51.100.8"},
+	}
+	in.Forwards = []Forward{
+		{ID: 101, UserID: 1, Name: "shared target", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.8:9999", Status: 1},
+	}
+	in.Ports = map[int64][]EntryPort{
+		101: {{ForwardID: 101, NodeID: 1, Port: 31001}},
+	}
+	s := BuildSnapshot(in)
+	if len(s.Segments) != 1 {
+		t.Fatalf("expected one segment, got %+v", s.Segments)
+	}
+	seg := s.Segments[0]
+	if seg.Target.NodeID != nil {
+		t.Fatalf("shared IP must not attach arbitrary managed node id: %+v", seg.Target)
+	}
+	if !seg.Target.Managed || seg.Target.ExternalNodeID != "" {
+		t.Fatalf("shared visible managed IP must not become external node: %+v", seg.Target)
+	}
+	if len(s.ExternalNodes) != 0 {
+		t.Fatalf("shared managed IP must not create external node: %+v", s.ExternalNodes)
+	}
+}

@@ -999,3 +999,117 @@ def test_cross_page_refresh_updates_globe_without_extra_probe(
         page.get_by_test_id("network-globe").locator('[data-globe-line="HK>JP"]')
     ).to_contain_text("33 ms")
     assert requests.count("network/refresh") == 1
+
+
+def test_external_nodes_and_real_lines_render_without_inferred_middle_link(
+    page: Page, frontend_url: str
+):
+    """Issue #13: 120 -> 160 and 150 -> 50 show four regions and two lines."""
+    page.set_viewport_size({"width": 1280, "height": 900})
+    nodes = [
+        node(120, "HK-120", "203.0.113.10", "HK"),
+        node(150, "SG-150", "198.51.100.17", "SG"),
+    ]
+    entry_120 = entry("f1-n120-p10001", 1, 120, "HK-120", "203.0.113.10", 10001)
+    entry_150 = entry("f2-n150-p30001", 2, 150, "SG-150", "198.51.100.17", 30001)
+    seg_120_160 = segment(
+        "seg-120-160",
+        1,
+        "120 -> 160",
+        entry_120,
+        {
+            **target("198.51.100.12", 20001, node_id=None),
+            "countryCode": "JP",
+            "countrySource": "auto",
+            "countryName": "日本",
+            "externalNodeId": "ext:198.51.100.12",
+        },
+        tunnel_id=1,
+    )
+    seg_150_50 = segment(
+        "seg-150-50",
+        2,
+        "150 -> 50",
+        entry_150,
+        {
+            **target("198.51.100.33", 40001, node_id=None),
+            "countryCode": "US",
+            "countrySource": "auto",
+            "countryName": "美国",
+            "externalNodeId": "ext:198.51.100.33",
+        },
+        tunnel_id=2,
+    )
+    snap = snapshot(
+        nodes,
+        [seg_120_160, seg_150_50],
+        {
+            "seg-120-160": {"status": "ok", "latencyMs": 31},
+            "seg-150-50": {"status": "ok", "latencyMs": 57},
+        },
+    )
+    snap["externalNodes"] = [
+        {
+            "id": "ext:198.51.100.12",
+            "host": "198.51.100.12",
+            "ip": "198.51.100.12",
+            "ports": [20001],
+            "countryCode": "JP",
+            "countrySource": "auto",
+            "countryName": "日本",
+        },
+        {
+            "id": "ext:198.51.100.33",
+            "host": "198.51.100.33",
+            "ip": "198.51.100.33",
+            "ports": [40001],
+            "countryCode": "US",
+            "countrySource": "auto",
+            "countryName": "美国",
+        },
+    ]
+    forwards = [
+        forward_item(
+            1,
+            "120 -> 160",
+            tunnel_id=1,
+            in_ip="203.0.113.10",
+            in_port=10001,
+            remote_addr="198.51.100.12:20001",
+        ),
+        forward_item(
+            2,
+            "150 -> 50",
+            tunnel_id=2,
+            in_ip="198.51.100.17",
+            in_port=30001,
+            remote_addr="198.51.100.33:40001",
+        ),
+    ]
+    install_api(
+        page,
+        common_data(
+            snap,
+            forwards=forwards,
+            tunnels=[
+                tunnel_item(1, "tunnel-120", 120),
+                tunnel_item(2, "tunnel-150", 150),
+            ],
+            nodes=nodes,
+        ),
+    )
+    page.goto(f"{frontend_url}/forward")
+    globe = page.get_by_test_id("network-globe")
+    expect(globe).to_be_visible(timeout=10000)
+    expect(globe).to_contain_text("2 台服务器 · 4 个地区")
+    expect(globe.locator('[data-globe-button="region"]')).to_have_count(4)
+    expect(globe.locator('[data-globe-line="HK>JP"]')).to_contain_text("31 ms")
+    expect(globe.locator('[data-globe-line="SG>US"]')).to_contain_text("57 ms")
+    expect(globe.locator('[data-globe-line="JP>SG"]')).to_have_count(0)
+    expect(globe.locator('[data-globe-line="JP>US"]')).to_have_count(0)
+
+    globe.locator('[data-globe-line="HK>JP"]').click()
+    expect(globe.get_by_test_id("globe-filter-chip")).to_be_visible()
+    main = page.locator("main")
+    expect(main).to_contain_text("120 -> 160")
+    expect(main).not_to_contain_text("150 -> 50")

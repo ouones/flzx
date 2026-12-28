@@ -6,19 +6,30 @@ import "context"
 // /api/v1/network/snapshot. It is derived from single-hop forward rules; it is
 // never a second configuration source.
 type Snapshot struct {
-	Revision    string                   `json:"revision"`
-	Scope       string                   `json:"scope"`
-	GeneratedAt int64                    `json:"generatedAt"`
-	Nodes       []NodeRef                `json:"nodes"`
-	Segments    []Segment                `json:"segments"`
-	Links       []Link                   `json:"links"`
-	Results     map[string]SegmentResult `json:"results"`
+	Revision      string                   `json:"revision"`
+	Scope         string                   `json:"scope"`
+	GeneratedAt   int64                    `json:"generatedAt"`
+	Nodes         []NodeRef                `json:"nodes"`
+	ExternalNodes []ExternalNode           `json:"externalNodes"`
+	Segments      []Segment                `json:"segments"`
+	Links         []Link                   `json:"links"`
+	Results       map[string]SegmentResult `json:"results"`
 }
 
 type NodeRef struct {
 	ID            int64  `json:"id"`
 	Name          string `json:"name"`
 	Status        int    `json:"status"`
+	CountryCode   string `json:"countryCode,omitempty"`
+	CountrySource string `json:"countrySource,omitempty"`
+	CountryName   string `json:"countryName,omitempty"`
+}
+
+type ExternalNode struct {
+	ID            string `json:"id"`
+	Host          string `json:"host"`
+	IP            string `json:"ip"`
+	Ports         []int  `json:"ports"`
 	CountryCode   string `json:"countryCode,omitempty"`
 	CountrySource string `json:"countrySource,omitempty"`
 	CountryName   string `json:"countryName,omitempty"`
@@ -49,8 +60,11 @@ type Target struct {
 	Port             int    `json:"port"`
 	Kind             string `json:"kind"`
 	NodeID           *int64 `json:"nodeId,omitempty"`
+	Managed          bool   `json:"managed,omitempty"`
+	ExternalNodeID   string `json:"externalNodeId,omitempty"`
 	CountryCode      string `json:"countryCode,omitempty"`
 	CountrySource    string `json:"countrySource,omitempty"`
+	CountryName      string `json:"countryName,omitempty"`
 	ResolutionSource string `json:"resolutionSource,omitempty"`
 }
 

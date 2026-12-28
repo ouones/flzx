@@ -641,8 +641,9 @@ export default function GlobeView({
           setButton(regionButton, 0, 0, false);
           continue;
         }
-        const r = region.servers.length > 1 ? 11 : 7;
-        const allOffline = region.onlineCount === 0;
+        const r = region.nodeCount > 1 ? 11 : 7;
+        const allOffline =
+          region.servers.length > 0 && region.onlineCount === 0;
         const selected =
           (currentSelection?.kind === "region" &&
             currentSelection.regionCode === region.regionCode) ||
@@ -696,13 +697,13 @@ export default function GlobeView({
           ctx.lineWidth = 1.4;
           ctx.stroke();
         }
-        if (region.servers.length > 1) {
+        if (region.nodeCount > 1) {
           ctx.fillStyle = allOffline ? colors.danger : colors.surface;
           ctx.font = "600 10px system-ui, -apple-system, sans-serif";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillText(
-            region.servers.length > 99 ? "99+" : String(region.servers.length),
+            region.nodeCount > 99 ? "99+" : String(region.nodeCount),
             point.x,
             point.y + 0.5,
           );
@@ -1246,9 +1247,9 @@ export default function GlobeView({
                   if (el) regionButtonsRef.current.set(region.regionCode, el);
                   else regionButtonsRef.current.delete(region.regionCode);
                 }}
-                aria-label={t("选择地区 {name}，{count} 台服务器{offline}", {
+                aria-label={t("选择地区 {name}，{count} 个节点{offline}", {
                   name: region.name,
-                  count: region.servers.length,
+                  count: region.nodeCount,
                   offline: offlineLabel,
                 })}
                 aria-pressed={pressed}
@@ -1372,7 +1373,7 @@ export default function GlobeView({
                   key={region.regionCode}
                   value={`region:${region.regionCode}`}
                 >
-                  {region.name} ({region.servers.length})
+                  {region.name} ({region.nodeCount})
                 </option>
               ))}
               {model.unlocatedServers.length > 0 && (
