@@ -237,6 +237,66 @@ test("multi-target strategy branches count as one rule and preserve candidate br
   assert.equal(group.members[0].isBranching, true);
 });
 
+test("DNS multi-address keeps original domain and each resolved IP without becoming a configured branch", () => {
+  const entry = {
+    id: "f8-n1-p31001",
+    forwardId: 8,
+    nodeId: 1,
+    nodeName: "HK-01",
+    ip: "192.0.2.1",
+    addresses: ["192.0.2.1"],
+    port: 31001,
+    bindIp: "",
+    wildcard: true,
+    protocols: ["tcp", "udp"],
+    tcpSupported: true,
+  };
+  const resolved = [
+    { ip: "198.51.100.8", countryCode: "JP" },
+    { ip: "203.0.113.9", countryCode: "US" },
+  ].map(({ ip, countryCode }) =>
+    segment({
+      id: `f8-n1-p31001-t0-ip:${ip}:22001`,
+      forwardId: 8,
+      forwardName: "domain relay",
+      entry,
+      resolvedCount: 2,
+      target: {
+        index: 0,
+        count: 1,
+        host: "relay.example",
+        raw: "relay.example:22001",
+        ip,
+        port: 22001,
+        kind: "domain",
+        nodeId: null,
+        countryCode,
+        countrySource: "auto",
+      },
+      linkState: "terminal",
+    }),
+  );
+  const model = buildPathModel(snapshot(resolved));
+  const member = model.components[0].levels[0].groups[0].members[0];
+
+  assert.equal(model.totalRules, 1);
+  assert.equal(member.isBranching, false);
+  assert.equal(member.isDNSMulti, true);
+  assert.equal(member.branches.length, 2);
+  assert.deepEqual(
+    member.branches.map((branch) => branch.targetLabel),
+    ["relay.example:22001", "relay.example:22001"],
+  );
+  assert.deepEqual(
+    member.branches.map((branch) => branch.targetAddress),
+    ["198.51.100.8:22001", "203.0.113.9:22001"],
+  );
+  assert.deepEqual(
+    member.branches.map((branch) => branch.segment.target.countryCode),
+    ["JP", "US"],
+  );
+});
+
 test("pure cycle and self-loop are folded but keep every member operable", () => {
   const a = segment({
     forwardId: 1,

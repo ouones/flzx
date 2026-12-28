@@ -130,7 +130,7 @@ func (h *Handler) realmNodeEndpoints(nodeID int64, opts realmRenderOptions) ([]k
 		return nil, nil, err
 	}
 
-	dns := h.realmDNS.forRender(lookupForwardIPs)
+	dns := h.realmDNS.forRender(h.lookupForwardIPs)
 	var endpoints []kernel.RealmEndpoint
 	var ports []map[string]interface{}
 	nowMs := time.Now().UnixMilli()

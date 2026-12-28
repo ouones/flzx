@@ -6,6 +6,7 @@ import (
 	"unicode"
 
 	"go-backend/internal/geo"
+	"go-backend/internal/store/model"
 )
 
 const defaultGeoDBPath = "/app/geo/country.mmdb"
@@ -94,6 +95,36 @@ func (h *Handler) newGeoContext() *geoContext {
 		})
 	}
 	if bindings, bindErr := h.repo.ListNodeBindAddresses(); bindErr == nil {
+		for nodeID, addresses := range bindings {
+			if pos, ok := ownerIndex[nodeID]; ok {
+				owners[pos].Addresses = append(owners[pos].Addresses, addresses...)
+			}
+		}
+	}
+	ctx.index = geo.NewAddressIndex(h.geoDB, owners)
+	return ctx
+}
+
+// newNetworkGeoContext indexes only the nodes included in a network snapshot so
+// ordinary users never inherit manual region overrides from hidden servers.
+func (h *Handler) newNetworkGeoContext(nodes []model.NetworkNode) *geoContext {
+	ctx := &geoContext{
+		index:     geo.NewAddressIndex(h.geoDB, nil),
+		nodesByID: make(map[int64]map[string]interface{}),
+	}
+	owners := make([]geo.Owner, 0, len(nodes))
+	ownerIndex := make(map[int64]int, len(nodes))
+	for _, node := range nodes {
+		addresses := []string{node.ServerIP, node.ServerIPv4, node.ServerIPv6}
+		addresses = append(addresses, splitAddressList(node.ExtraIPs)...)
+		ownerIndex[node.ID] = len(owners)
+		owners = append(owners, geo.Owner{
+			NodeID:    node.ID,
+			Override:  node.CountryOverride,
+			Addresses: addresses,
+		})
+	}
+	if bindings, err := h.repo.ListNodeBindAddresses(); err == nil {
 		for nodeID, addresses := range bindings {
 			if pos, ok := ownerIndex[nodeID]; ok {
 				owners[pos].Addresses = append(owners[pos].Addresses, addresses...)

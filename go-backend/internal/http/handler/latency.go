@@ -838,13 +838,18 @@ func (h *Handler) latencySegmentTargetCurrent(seg latencySegment) (bool, error) 
 		return false, newForwardActionDeniedError("转发所属账号已停用或不存在")
 	}
 	prepared := forward
+	lookup := h.lookupForwardIPs
 	if owner.RoleID != 0 {
-		prepared, err = prepareForwardForRuntimeWithOwner(forward, owner, lookupForwardIPs)
+		dnsLookup := lookup
+		if !DisableSafeRemoteAddrCheckForTesting {
+			dnsLookup = h.realmDNS.forRender(lookup).lookup
+		}
+		prepared, err = prepareForwardForRuntimeWithOwner(forward, owner, dnsLookup)
 		if err != nil {
 			return false, err
 		}
 	}
-	return forwardContainsLatencyTarget(prepared.RemoteAddr, seg.Key, lookupForwardIPs), nil
+	return forwardContainsLatencyTarget(prepared.RemoteAddr, seg.Key, lookup), nil
 }
 
 func (h *Handler) nodeOnlineForLatency(nodeID int64) bool {

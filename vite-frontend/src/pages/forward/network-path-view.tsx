@@ -100,19 +100,31 @@ export function NetworkPathView({
   }, [snapshot.segments]);
 
   const sharedCountByEntry = useMemo(() => {
-    const counts = new Map<string, number>();
-    const segments = new Set<string>();
+    const entryBySegment = new Map<string, string>();
+
+    for (const segment of snapshot.segments ?? []) {
+      entryBySegment.set(segment.id, segment.entry.id);
+    }
+
+    const upstreamByEntry = new Map<string, Set<string>>();
 
     for (const link of snapshot.links ?? []) {
-      const key = `${link.entryId}|${link.upstreamSegmentId}`;
+      const upstreamEntry =
+        entryBySegment.get(link.upstreamSegmentId) ?? link.upstreamSegmentId;
+      const upstream = upstreamByEntry.get(link.entryId) ?? new Set<string>();
 
-      if (segments.has(key)) continue;
-      segments.add(key);
-      counts.set(link.entryId, (counts.get(link.entryId) ?? 0) + 1);
+      upstream.add(upstreamEntry);
+      upstreamByEntry.set(link.entryId, upstream);
+    }
+
+    const counts = new Map<string, number>();
+
+    for (const [entryId, upstream] of upstreamByEntry) {
+      counts.set(entryId, upstream.size);
     }
 
     return counts;
-  }, [snapshot.links]);
+  }, [snapshot.links, snapshot.segments]);
 
   const selection = useMemo<SelectionTrace | null>(() => {
     if (!selectedEntryId) return null;

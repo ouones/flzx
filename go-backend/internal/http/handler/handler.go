@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -54,6 +55,7 @@ type Handler struct {
 	forwardSaveVersion    atomic.Uint64
 	forwardPortMu         sync.Mutex
 	forwardCleanupMu      sync.Mutex
+	forwardLookup         func(string) ([]net.IP, error)
 	realmDNS              realmDNSCache
 	filterReports         sync.Map // node ID -> last protocol filter report
 	agentChecks           sync.Map // at most one pending upgrade health check per node

@@ -85,13 +85,13 @@
 
 ## 完整路径与网络快照
 
-`POST /api/v1/network/snapshot` 返回当前登录身份可见的完整路径快照，请求体为 `{}` 或 `{"knownRevision":"..."}`。管理员返回 `scope: "full"`，普通用户只基于自己的规则构图并返回 `scope: "visible"`（页面统一展示「可见路径」），不返回未授权节点、隐藏规则或隐藏上下游。
+`POST /api/v1/network/snapshot` 返回当前登录身份可见的完整路径快照，请求体为 `{}` 或 `{"knownRevision":"..."}`。管理员返回 `scope: "full"`，普通用户只基于自己的规则构图并返回 `scope: "visible"`（页面统一展示「可见路径」），不返回未授权节点、隐藏规则、隐藏上下游或隐藏服务器的手动地区。域名解析沿用规则所属账号的地址校验与解析数量上限：管理员保留原有宽松目标语义，普通用户须解析为允许的公网地址且单规则解析结果不超过 64 个。解析复用运行时已验证的 DNS 快照，临时解析故障最多沿用 1 分钟内有效结果；域名不存在、解析变为不允许地址或超过宽限期会立即撤销过期关联。查询快照不会改写原规则。
 
 响应 `data` 包含：
 
 - `revision`：授权范围、规则、入口地址、目标解析、地区及状态计算出的版本。配置、端口、解析或授权变化都会改变版本；延迟结果不参与版本。
 - `nodes`：可见受管服务器引用，只含 `id`、`name`、`status` 和可选地区字段 `countryCode`/`countrySource`/`countryName`，不含密钥、备注或管理地址。地区按主地址自动识别或管理员手动指定计算。
-- `segments`：链路段，按「规则入口 × 配置目标 × 实际解析 IP」标识。`entry.id` 形如 `f<规则ID>-n<节点ID>-p<端口>`，`segment.id` 形如 `<entryId>-t<目标序号>-ip:<目标IP>:<目标端口>`（未解析域名使用 `host:<域名>:<端口>`）。字段包含规则/隧道引用、入口地址与协议 `protocols`/`tcpSupported`、原域名 `target.host` 与实际目标 `target.ip`、可选唯一归属 `target.nodeId`、`linkState`（`linked`/`terminal`/`ambiguous`/`unresolved`）和暂停状态。`entry` 与 `target` 都带 `countryCode`/`countrySource`：入口按实际监听地址并优先使用所属服务器的手动地区；目标唯一命中下游入口时继承该入口地区，否则只在 IP 唯一归属一台服务器时继承手动地区，共享 IP 不扩散手动修正，内网和未知分别返回 `private`/`unknown`。
+- `segments`：链路段，按「规则入口 × 配置目标 × 实际解析 IP」标识。`entry.id` 形如 `f<规则ID>-n<节点ID>-p<端口>`，`segment.id` 形如 `<entryId>-t<目标序号>-ip:<目标IP>:<目标端口>`（未解析域名使用 `host:<域名>:<端口>`）。字段包含规则/隧道引用、入口地址与协议 `protocols`/`tcpSupported`、原域名 `target.host` 与实际目标 `target.ip`、可选唯一归属 `target.nodeId`、`linkState`（`linked`/`terminal`/`ambiguous`/`unresolved`）和暂停状态。`entry` 与 `target` 都带 `countryCode`/`countrySource`：入口按实际监听地址并优先使用所属服务器的手动地区；目标按每个实际 IP 定位，仅在唯一命中一个带手动地区的下游入口，或 IP 唯一归属一台可见服务器时继承手动地区，共享 IP 不扩散手动修正，内网和未知分别返回 `private`/`unknown`。`target.host`/`target.raw` 保留原域名和端口，DNS 多地址以同一目标序号的多个实际 IP 段表示并带 `resolvedCount`，与配置的多目标分支（不同 `target.index`/`target.count`）区分。
 - `links`：仅将上游 `upstreamSegmentId` 指向唯一命中的下游入口 `entryId`；多入口或域名歧义、协议不兼容时不建立关联。
 - `results`：以段引用为键的当前状态（`untested`/`ok`/`timeout`/`failed`/`busy`/`expired`/`paused`/`offline`/`unsupported`）、可空 `latencyMs` 和时间戳。
 
