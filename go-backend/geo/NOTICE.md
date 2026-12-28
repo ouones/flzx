@@ -6,7 +6,7 @@
 - 格式说明：https://db-ip.com/db/format/ip-to-country-lite/mmdb.html
 - 许可：Creative Commons Attribution 4.0 International（CC BY 4.0）
   https://creativecommons.org/licenses/by/4.0/
-- 署名链接：https://db-ip.com
+- 署名：IP Geolocation by DB-IP（https://db-ip.com）
 
 面板随镜像分发从上述来源取得的 `dbip-country-lite-2026-12.mmdb.gz`，构建时校验：
 

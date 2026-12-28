@@ -41,6 +41,7 @@ export default defineConfig({
         items: [
           { text: "版本升级与数据恢复", link: "/guide/upgrade" },
           { text: "登录与接口权限", link: "/ai-skill" },
+          { text: "验收报告", link: "/guide/acceptance" },
           { text: "常见问题", link: "/guide/faq" },
           { text: "更新日志", link: "/changelog" },
         ],
