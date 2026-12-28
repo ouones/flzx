@@ -124,7 +124,10 @@ func allowsNonAdmin(path string) bool {
 		"/api/v1/forward/batch-redeploy",
 		"/api/v1/forward/batch-change-tunnel",
 		"/api/v1/network/snapshot",
-		"/api/v1/network/refresh":
+		"/api/v1/network/refresh",
+		"/api/v1/network/port-link/candidates",
+		"/api/v1/network/port-link/create",
+		"/api/v1/network/port-link/delete":
 		return true
 	default:
 		return false

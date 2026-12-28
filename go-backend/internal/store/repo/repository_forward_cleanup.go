@@ -115,6 +115,9 @@ func deleteForwardRowsTx(tx, query *gorm.DB) error {
 	)`).Delete(&model.NftCounterState{}).Error; err != nil {
 		return err
 	}
+	if err := tx.Where("upstream_forward_id IN (?) OR downstream_forward_id IN (?)", ids, ids).Delete(&model.ForwardPortLink{}).Error; err != nil {
+		return err
+	}
 	if err := tx.Where("forward_id IN (?)", ids).Delete(&model.ForwardPort{}).Error; err != nil {
 		return err
 	}

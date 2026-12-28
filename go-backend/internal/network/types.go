@@ -89,9 +89,14 @@ type Segment struct {
 }
 
 type Link struct {
-	UpstreamSegmentID string `json:"upstreamSegmentId"`
-	EntryID           string `json:"entryId"`
-	ForwardID         int64  `json:"forwardId"`
+	UpstreamSegmentID   string `json:"upstreamSegmentId"`
+	EntryID             string `json:"entryId"`
+	ForwardID           int64  `json:"forwardId"`
+	Source              string `json:"source,omitempty"`
+	MarkerID            int64  `json:"markerId,omitempty"`
+	UpstreamForwardID   int64  `json:"upstreamForwardId,omitempty"`
+	UpstreamTargetIndex *int   `json:"upstreamTargetIndex,omitempty"`
+	UpstreamTarget      string `json:"upstreamTarget,omitempty"`
 }
 
 type SegmentResult struct {
@@ -111,10 +116,11 @@ type Input struct {
 	ScopeKey  string
 	Now       int64
 
-	Forwards []Forward
-	Ports    map[int64][]EntryPort
-	Nodes    map[int64]Node
-	Tunnels  map[int64]Tunnel
+	Forwards  []Forward
+	Ports     map[int64][]EntryPort
+	Nodes     map[int64]Node
+	Tunnels   map[int64]Tunnel
+	PortLinks []PortLink
 
 	Resolve Resolver
 	// ResolveFor resolves a target name for one rule. When set it takes
@@ -150,6 +156,17 @@ type Forward struct {
 	ResumePending int
 	Inx           int
 	SavePending   bool
+}
+
+type PortLink struct {
+	ID                  int64
+	UpstreamForwardID   int64
+	UpstreamTargetIndex int
+	UpstreamHost        string
+	UpstreamPort        int
+	DownstreamForwardID int64
+	DownstreamNodeID    int64
+	DownstreamPort      int
 }
 
 type EntryPort struct {

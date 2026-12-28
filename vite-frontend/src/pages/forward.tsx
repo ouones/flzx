@@ -6,6 +6,7 @@ import toast from "react-hot-toast";
 import { GitBranch, List, Table2 } from "lucide-react";
 
 import {
+  deletePortLink,
   getForwardList,
   getNodeList,
   getTunnelList,
@@ -59,6 +60,14 @@ import {
 import { mapForwardApiItems } from "@/pages/forward/grouping";
 import { withNetworkLatency } from "@/pages/forward/network-latency-context";
 import { NetworkPathView } from "@/pages/forward/network-path-view";
+import {
+  buildPortLinkMarkers,
+  type PortLinkMarkerInfo,
+} from "@/pages/forward/port-link";
+import {
+  PortLinkModal,
+  UnmarkPortLinkModal,
+} from "@/pages/forward/port-link-modals";
 import { ExportModal, ImportModal } from "@/pages/forward/import-export";
 import { buildForwardOrder, FORWARD_ORDER_KEY } from "@/pages/forward/order";
 import { useForwardBatchActions } from "@/pages/forward/use-forward-batch-actions";
@@ -161,6 +170,9 @@ export default function ForwardPage() {
     [],
   );
   const [sheetForwardId, setSheetForwardId] = useState<number | null>(null);
+  const [markForward, setMarkForward] = useState<Forward | null>(null);
+  const [pendingUnmarkMarker, setPendingUnmarkMarker] =
+    useState<PortLinkMarkerInfo | null>(null);
 
   const applyForwardList = useCallback(
     (items: Forward[]) => {
@@ -476,6 +488,30 @@ export default function ForwardPage() {
     () => forwards.find((f) => f.id === sheetForwardId) ?? null,
     [forwards, sheetForwardId],
   );
+  const sheetPortLinks = useMemo(
+    () => buildPortLinkMarkers(networkSnapshot, sheetForwardId),
+    [networkSnapshot, sheetForwardId],
+  );
+  const handleMarkPortLink = (forward: Forward) => {
+    setSheetForwardId(null);
+    setMarkForward(forward);
+  };
+  const handleRequestUnmarkPortLink = (marker: PortLinkMarkerInfo) => {
+    setSheetForwardId(null);
+    setPendingUnmarkMarker(marker);
+  };
+  const handleConfirmUnmarkPortLink = async (marker: PortLinkMarkerInfo) => {
+    const res = await deletePortLink({ id: marker.id });
+
+    if (res.code !== 0) {
+      toast.error(res.msg || "解除标记失败");
+
+      return;
+    }
+    toast.success("已解除端口互联标记");
+    setPendingUnmarkMarker(null);
+    await reloadNetworkSnapshot();
+  };
 
   const addAction = { key: "add", label: tr("新建规则"), onPress: handleAdd };
   const filterCount = activeFilterCount - (searchParams.name.trim() ? 1 : 0);
@@ -650,6 +686,7 @@ export default function ForwardPage() {
               filterForwardIds={pathFilterIds}
               snapshot={networkSnapshot}
               onOpenSheet={setSheetForwardId}
+              onUnmarkPortLink={handleRequestUnmarkPortLink}
             />
           ) : (
             <>
@@ -709,14 +746,29 @@ export default function ForwardPage() {
 
       <ForwardActionSheet
         forward={sheetForward}
+        portLinks={sheetPortLinks}
         onClose={() => setSheetForwardId(null)}
         onCopyToClipboard={copyToClipboard}
         onDelete={handleDelete}
         onDiagnose={handleDiagnose}
         onEdit={handleEdit}
+        onMarkPortLink={handleMarkPortLink}
         onResetFlow={handleResetFlow}
         onShowAddressModal={showAddressModal}
         onToggleService={handleServiceToggle}
+        onUnmarkPortLink={handleRequestUnmarkPortLink}
+      />
+
+      <PortLinkModal
+        forward={markForward}
+        onClose={() => setMarkForward(null)}
+        onMarked={() => reloadNetworkSnapshot()}
+      />
+
+      <UnmarkPortLinkModal
+        marker={pendingUnmarkMarker}
+        onClose={() => setPendingUnmarkMarker(null)}
+        onConfirm={handleConfirmUnmarkPortLink}
       />
 
       {/* 新增/编辑模态框 */}

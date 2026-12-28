@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { Forward } from "@/pages/forward/types";
+import type { PortLinkMarkerInfo } from "@/pages/forward/port-link";
 
 import { ActionSheet } from "@/components/action-sheet";
 import { formatDate } from "@/components/page-kit";
@@ -29,6 +30,9 @@ export interface ForwardActionSheetProps {
   onCopyToClipboard: (text: string, label?: string) => Promise<void>;
   onResetFlow: (forward: Forward) => void;
   onDelete: (forward: Forward) => void;
+  onMarkPortLink?: (forward: Forward) => void;
+  portLinks?: PortLinkMarkerInfo[];
+  onUnmarkPortLink?: (marker: PortLinkMarkerInfo) => void;
 }
 
 /** Detail drawer and per-rule action sheet for a single forward rule. */
@@ -42,6 +46,9 @@ export function ForwardActionSheet({
   onCopyToClipboard,
   onResetFlow,
   onDelete,
+  onMarkPortLink,
+  portLinks = [],
+  onUnmarkPortLink,
 }: ForwardActionSheetProps) {
   const rows: Array<[string, ReactNode]> = forward
     ? ([
@@ -103,6 +110,15 @@ export function ForwardActionSheet({
                 label: "诊断",
                 onPress: () => onDiagnose(forward),
               },
+              ...(onMarkPortLink
+                ? [
+                    {
+                      key: "mark-port-link",
+                      label: "标记端口已互联",
+                      onPress: () => onMarkPortLink(forward),
+                    },
+                  ]
+                : []),
               {
                 key: "copy-in",
                 label: "复制入口",
@@ -162,6 +178,38 @@ export function ForwardActionSheet({
             </div>
           ))}
           <ForwardLatencyDetails forwardId={forward.id} />
+          {portLinks.length > 0 && (
+            <div
+              className="mt-3 space-y-2 rounded-lg border border-dashed border-primary/40 bg-primary/5 p-2"
+              data-testid="forward-port-links"
+            >
+              <div className="text-xs font-medium">端口互联标记</div>
+              {portLinks.map((marker) => (
+                <div
+                  key={marker.id}
+                  className="flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="font-medium text-foreground">
+                      端口已互联
+                    </div>
+                    <div className="break-all font-mono text-[0.7rem] text-muted-data">
+                      {marker.upstreamTarget} → {marker.downstreamAddress}
+                    </div>
+                  </div>
+                  {onUnmarkPortLink && (
+                    <button
+                      className="shrink-0 rounded-md border border-danger/40 px-2 py-0.5 text-[0.7rem] text-danger hover:bg-danger/5"
+                      type="button"
+                      onClick={() => onUnmarkPortLink(marker)}
+                    >
+                      解除标记
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </ActionSheet>

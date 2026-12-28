@@ -195,6 +195,28 @@ func (h *Handler) buildNetworkSnapshotContext(ctx context.Context, userID int64,
 			return network.Snapshot{}, err
 		}
 	}
+	var linkRows []model.ForwardPortLink
+	if roleID == 0 {
+		linkRows, err = h.repo.ListNetworkForwardPortLinks(nil)
+	} else {
+		linkRows, err = h.repo.ListNetworkForwardPortLinks(forwardIDs)
+	}
+	if err != nil {
+		return network.Snapshot{}, err
+	}
+	portLinks := make([]network.PortLink, 0, len(linkRows))
+	for _, row := range linkRows {
+		portLinks = append(portLinks, network.PortLink{
+			ID:                  row.ID,
+			UpstreamForwardID:   row.UpstreamForwardID,
+			UpstreamTargetIndex: row.UpstreamTargetIndex,
+			UpstreamHost:        row.UpstreamHost,
+			UpstreamPort:        row.UpstreamPort,
+			DownstreamForwardID: row.DownstreamForwardID,
+			DownstreamNodeID:    row.DownstreamNodeID,
+			DownstreamPort:      row.DownstreamPort,
+		})
+	}
 	domainResolver, err := h.newNetworkResolver(forwards)
 	if err != nil {
 		return network.Snapshot{}, err
@@ -208,6 +230,7 @@ func (h *Handler) buildNetworkSnapshotContext(ctx context.Context, userID int64,
 		Ports:      networkPorts,
 		Nodes:      nodeMap,
 		Tunnels:    tunnelMap,
+		PortLinks:  portLinks,
 		ResolveFor: domainResolver.resolve,
 		ResolveLocation: func(host string, ownerNodeID int64) network.GeoLocation {
 			var location geo.Location

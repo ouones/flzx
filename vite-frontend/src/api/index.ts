@@ -16,6 +16,7 @@ import type {
   UserTunnelPermissionApiItem,
   UserTunnelUpdatePayload,
   NodeMutationPayload,
+  NetworkPortLinkCandidatesApiData,
   NetworkRefreshApiData,
   NetworkSnapshotApiData,
   TunnelMutationPayload,
@@ -221,6 +222,25 @@ export const refreshNetworkSegment = (data: {
   Network.post<NetworkRefreshApiData>("/network/refresh", data, {
     timeout: 30_000,
   });
+export const getPortLinkCandidates = (data: {
+  upstreamForwardId: number;
+  upstreamTargetIndex?: number;
+}) =>
+  Network.post<NetworkPortLinkCandidatesApiData>(
+    "/network/port-link/candidates",
+    data,
+    { timeout: 60_000 },
+  );
+export const createPortLink = (data: {
+  upstreamForwardId: number;
+  upstreamTargetIndex: number;
+  downstreamEntryId: string;
+}) =>
+  Network.post<{ id: number }>("/network/port-link/create", data, {
+    timeout: 60_000,
+  });
+export const deletePortLink = (data: { id: number }) =>
+  Network.post("/network/port-link/delete", data);
 export const updateForward = (data: ForwardMutationPayload) =>
   Network.post("/forward/update", data, forwardWriteOptions());
 export const deleteForward = (id: number) =>
