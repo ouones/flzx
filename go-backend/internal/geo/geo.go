@@ -320,3 +320,16 @@ func (idx *AddressIndex) NodeOverride(nodeID int64) string {
 	}
 	return idx.overrideByNode[nodeID]
 }
+
+// DisplayName returns the Chinese region name, or 内网 / 未知地区.
+func DisplayName(location Location) string {
+	if location.CountrySource == SourcePrivate {
+		return "内网"
+	}
+	if code := strings.ToUpper(strings.TrimSpace(location.CountryCode)); code != "" {
+		if name, ok := countryNames[code]; ok {
+			return name
+		}
+	}
+	return "未知地区"
+}

@@ -134,6 +134,191 @@ function shiftTimes(v: unknown, recordedAt: number, delta: number): unknown {
   return v;
 }
 
+function buildDemoNetworkSnapshot(
+  role: DemoRole,
+  book: Record<string, Entry[]>,
+) {
+  const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
+    id: number;
+    name: string;
+    userId?: number;
+    userName?: string;
+    tunnelId: number;
+    tunnelName?: string;
+    inIp?: string;
+    inPort?: number;
+    listenIp?: string;
+    remoteAddr?: string;
+    strategy?: string;
+    status?: number;
+    addressGeo?: Record<
+      string,
+      { countryCode?: string; countrySource?: string }
+    >;
+  }>;
+  const tunnels = (book["tunnel/list"]?.[0]?.res.data ?? []) as Array<{
+    id: number;
+    name?: string;
+    inNodeId?: Array<{ nodeId: number }>;
+  }>;
+  const nodes = (book["node/list"]?.[0]?.res.data ?? []) as Array<{
+    id: number;
+    name: string;
+    status: number;
+    serverIp?: string;
+    countryCode?: string;
+    countrySource?: string;
+  }>;
+  const visibleForwards =
+    role === "user" ? forwards.filter((item) => item.userId === 2) : forwards;
+  const entryNodeByTunnel = new Map<number, number>();
+
+  for (const tunnel of tunnels) {
+    const nodeId = tunnel.inNodeId?.[0]?.nodeId;
+
+    if (nodeId) entryNodeByTunnel.set(tunnel.id, nodeId);
+  }
+  const nodeById = new Map(nodes.map((node) => [node.id, node]));
+  const visibleNodeIds = new Set<number>();
+
+  for (const forward of visibleForwards) {
+    const nodeId = entryNodeByTunnel.get(forward.tunnelId);
+
+    if (nodeId) visibleNodeIds.add(nodeId);
+  }
+  const segments = visibleForwards.map((forward) => {
+    const nodeId = entryNodeByTunnel.get(forward.tunnelId) ?? 0;
+    const node = nodeById.get(nodeId);
+    const port = forward.inPort ?? 0;
+    const entryIp =
+      (forward.inIp || "").split(",")[0]?.replace(/:\d+$/, "").trim() ||
+      node?.serverIp ||
+      "";
+    const entryId = `f${forward.id}-n${nodeId}-p${port}`;
+    const rawTarget = (forward.remoteAddr || "").split(",")[0]?.trim() || "";
+    const match = /^\[?([^\]]+)\]?:(\d+)$/.exec(rawTarget);
+    const host = match?.[1] ?? rawTarget;
+    const targetPort = match ? Number(match[2]) : 0;
+    const ipv6 = host.includes(":");
+    const isIp = /^[\d.:a-fA-F]+$/.test(host) && (ipv6 || host.includes("."));
+    const targetIp = isIp ? host : "";
+    const segmentId = `${entryId}-t0-${targetIp ? `ip:${targetIp}:${targetPort}` : `host:${host.toLowerCase()}:${targetPort}`}`;
+    const targetNodeId = nodes.find((item) => item.serverIp === targetIp)?.id;
+    const entryNode = node;
+    const entryGeo = forward.addressGeo?.[entryIp];
+    const targetGeo = forward.addressGeo?.[targetIp];
+
+    return {
+      id: segmentId,
+      forwardId: forward.id,
+      forwardName: forward.name,
+      tunnelId: forward.tunnelId,
+      tunnelName: forward.tunnelName || "",
+      userId: forward.userId,
+      userName: forward.userName,
+      strategy: forward.strategy || "round",
+      status: forward.status ?? 1,
+      paused: (forward.status ?? 1) !== 1,
+      entry: {
+        id: entryId,
+        forwardId: forward.id,
+        nodeId,
+        nodeName: entryNode?.name || `node_${nodeId}`,
+        ip: entryIp,
+        addresses: entryIp ? [entryIp] : [],
+        port,
+        bindIp: forward.listenIp || "",
+        wildcard: !forward.listenIp,
+        protocols: ["tcp", "udp"],
+        tcpSupported: true,
+        countryCode: entryGeo?.countryCode || entryNode?.countryCode,
+        countrySource: entryGeo?.countrySource || entryNode?.countrySource,
+      },
+      target: {
+        index: 0,
+        count: 1,
+        host,
+        raw: rawTarget,
+        ip: targetIp,
+        port: targetPort,
+        kind: isIp ? "ip" : "domain",
+        nodeId:
+          targetNodeId && visibleNodeIds.has(targetNodeId)
+            ? targetNodeId
+            : null,
+        resolutionSource: "panel",
+        countryCode: targetGeo?.countryCode,
+        countrySource: targetGeo?.countrySource,
+      },
+      linkState: "terminal",
+      resolvedCount: isIp ? 1 : 0,
+      protocols: ["tcp", "udp"],
+      tcpSupported: true,
+    };
+  });
+  const links: Array<Record<string, unknown>> = [];
+  const entryByAddress = new Map<string, string>();
+
+  for (const segment of segments) {
+    const entry = segment.entry as {
+      id: string;
+      ip: string;
+      port: number;
+    };
+
+    if (entry.ip && entry.port) {
+      entryByAddress.set(`${entry.ip}:${entry.port}`, entry.id);
+    }
+  }
+  const linkedSegments = segments.map((segment) => {
+    const target = segment.target as {
+      ip: string;
+      port: number;
+      kind: string;
+    };
+
+    if (!target.ip) return segment;
+    const downstream = entryByAddress.get(`${target.ip}:${target.port}`);
+
+    if (!downstream || downstream === segment.entry.id) return segment;
+    const downstreamForward = segments.find(
+      (item) => item.entry.id === downstream,
+    );
+
+    links.push({
+      upstreamSegmentId: segment.id,
+      entryId: downstream,
+      forwardId: downstreamForward?.forwardId ?? 0,
+    });
+
+    return { ...segment, linkState: "linked" };
+  });
+  const visibleNodes = nodes
+    .filter((node) => role === "admin" || visibleNodeIds.has(node.id))
+    .map((node) => ({
+      id: node.id,
+      name: node.name,
+      status: node.status,
+      countryCode: node.countryCode,
+      countrySource: node.countrySource,
+    }));
+  const results: Record<string, { status: string; latencyMs: null }> = {};
+
+  for (const segment of linkedSegments) {
+    results[segment.id] = { status: "untested", latencyMs: null };
+  }
+
+  return {
+    revision: `demo-${role}-${fixtures?.recordedAt ?? 0}`,
+    scope: role === "admin" ? "full" : "visible",
+    generatedAt: Date.now(),
+    nodes: visibleNodes,
+    segments: linkedSegments,
+    links,
+    results,
+  };
+}
+
 let fixtures: Fixtures | null = null;
 
 // The check is inline so other builds drop the recording entirely.
@@ -270,6 +455,15 @@ async function answer(config: InternalAxiosRequestConfig) {
     };
   if (bare.startsWith("session/"))
     return { code: -1, msg: "演示环境不修改登录设备", ts: Date.now() };
+  if (bare === "network/snapshot") {
+    return {
+      code: 0,
+      msg: "操作成功",
+      data: buildDemoNetworkSnapshot(role, book),
+      ts: Date.now(),
+    };
+  }
+
   if (bare === "flow/statistics") {
     return {
       code: 0,

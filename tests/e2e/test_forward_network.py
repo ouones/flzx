@@ -1,0 +1,499 @@
+"""Forward page complete-path view: shared downstream, cycles, ports, mobile."""
+
+from playwright.sync_api import Page, expect
+
+
+def entry(entry_id: str, forward_id: int, node_id: int, node_name: str, ip: str, port: int):
+    return {
+        "id": entry_id,
+        "forwardId": forward_id,
+        "nodeId": node_id,
+        "nodeName": node_name,
+        "ip": ip,
+        "addresses": [ip],
+        "port": port,
+        "bindIp": "",
+        "wildcard": True,
+        "protocols": ["tcp", "udp"],
+        "tcpSupported": True,
+    }
+
+
+def target(ip: str, port: int, raw: str, count: int = 1, index: int = 0, node_id=None):
+    return {
+        "index": index,
+        "count": count,
+        "host": ip,
+        "raw": raw,
+        "ip": ip,
+        "port": port,
+        "kind": "ip",
+        "nodeId": node_id,
+    }
+
+
+def segment(
+    seg_id: str,
+    forward_id: int,
+    forward_name: str,
+    entry_data: dict,
+    target_data: dict,
+    link_state: str,
+    paused: bool = False,
+    strategy: str = "round",
+):
+    return {
+        "id": seg_id,
+        "forwardId": forward_id,
+        "forwardName": forward_name,
+        "tunnelId": 1,
+        "tunnelName": "tunnel",
+        "userId": 1,
+        "userName": "admin_user",
+        "strategy": strategy,
+        "status": 0 if paused else 1,
+        "paused": paused,
+        "entry": entry_data,
+        "target": target_data,
+        "linkState": link_state,
+        "resolvedCount": 1,
+        "protocols": ["tcp", "udp"],
+        "tcpSupported": True,
+    }
+
+
+def merged_snapshot(scope: str = "full"):
+    a_entry = entry("f101-n1-p31001", 101, 1, "HK-01", "192.0.2.1", 31001)
+    b_entry = entry("f102-n2-p31002", 102, 2, "HK-02", "192.0.2.2", 31002)
+    shared_entry = entry("f103-n3-p22001", 103, 3, "JP-01", "198.51.100.8", 22001)
+    a = segment(
+        "f101-n1-p31001-t0-ip:198.51.100.8:22001",
+        101,
+        "HK A -> JP",
+        a_entry,
+        target("198.51.100.8", 22001, "198.51.100.8:22001", node_id=3),
+        "linked",
+    )
+    b = segment(
+        "f102-n2-p31002-t0-ip:198.51.100.8:22001",
+        102,
+        "HK B -> JP",
+        b_entry,
+        target("198.51.100.8", 22001, "198.51.100.8:22001", node_id=3),
+        "linked",
+    )
+    shared = segment(
+        "f103-n3-p22001-t0-ip:203.0.113.9:443",
+        103,
+        "JP -> US shared",
+        shared_entry,
+        target("203.0.113.9", 443, "203.0.113.9:443", node_id=4),
+        "terminal",
+    )
+    if scope == "visible":
+        b = {**b, "forwardName": "HK B -> JP", "userId": 2, "userName": "xiaoming"}
+        return {
+            "revision": "visible-1",
+            "scope": "visible",
+            "generatedAt": 1,
+            "nodes": [{"id": 1, "name": "HK-01", "status": 1}],
+            "segments": [a],
+            "links": [],
+            "results": {"f101-n1-p31001-t0-ip:198.51.100.8:22001": {"status": "ok", "latencyMs": 42}},
+        }
+    return {
+        "revision": "full-1",
+        "scope": "full",
+        "generatedAt": 1,
+        "nodes": [
+            {"id": 1, "name": "HK-01", "status": 1},
+            {"id": 2, "name": "HK-02", "status": 1},
+            {"id": 3, "name": "JP-01", "status": 1},
+            {"id": 4, "name": "US-01", "status": 1},
+        ],
+        "segments": [a, b, shared],
+        "links": [
+            {"upstreamSegmentId": a["id"], "entryId": shared_entry["id"], "forwardId": 103},
+            {"upstreamSegmentId": b["id"], "entryId": shared_entry["id"], "forwardId": 103},
+        ],
+        "results": {
+            a["id"]: {"status": "ok", "latencyMs": 42},
+            b["id"]: {"status": "ok", "latencyMs": 48},
+            shared["id"]: {"status": "ok", "latencyMs": 82},
+        },
+    }
+
+
+def multi_entry_snapshot():
+    first = entry("f201-n1-p31001", 201, 1, "HK-01", "192.0.2.41", 31001)
+    second = entry("f201-n2-p31002", 201, 2, "HK-02", "192.0.2.42", 31002)
+    up_entry = entry("f202-n3-p31002", 202, 2, "HK-02", "192.0.2.42", 31002)
+    down_a = segment(
+        "f201-n1-p31001-t0-ip:203.0.113.50:443",
+        201,
+        "two entries",
+        first,
+        target("203.0.113.50", 443, "203.0.113.50:443"),
+        "terminal",
+    )
+    down_b = segment(
+        "f201-n2-p31002-t0-ip:203.0.113.50:443",
+        201,
+        "two entries",
+        second,
+        target("203.0.113.50", 443, "203.0.113.50:443"),
+        "terminal",
+    )
+    up = segment(
+        "f202-n3-p31002-t0-ip:192.0.2.42:31002",
+        202,
+        "upstream only second",
+        up_entry,
+        target("192.0.2.42", 31002, "192.0.2.42:31002"),
+        "linked",
+    )
+    return {
+        "revision": "multi-1",
+        "scope": "full",
+        "generatedAt": 1,
+        "nodes": [
+            {"id": 1, "name": "HK-01", "status": 1},
+            {"id": 2, "name": "HK-02", "status": 1},
+        ],
+        "segments": [down_a, down_b, up],
+        "links": [
+            {"upstreamSegmentId": up["id"], "entryId": "f201-n2-p31002", "forwardId": 201},
+        ],
+        "results": {},
+    }
+
+
+def forward_list():
+    base = {
+        "userId": 1,
+        "userName": "admin_user",
+        "tunnelId": 1,
+        "tunnelName": "tunnel",
+        "strategy": "round",
+        "status": 1,
+        "inx": 0,
+        "createdTime": 1,
+        "updatedTime": 1,
+        "inFlow": 0,
+        "outFlow": 0,
+        "rawInFlow": 0,
+        "rawOutFlow": 0,
+        "proxyProtocol": 0,
+        "proxyProtocolReceive": 0,
+        "proxyProtocolSend": 0,
+        "tunnelTrafficRatio": 1,
+        "listenIp": "",
+    }
+    return [
+        {**base, "id": 101, "name": "HK A -> JP", "inIp": "192.0.2.1:31001", "inPort": 31001, "remoteAddr": "198.51.100.8:22001"},
+        {**base, "id": 102, "name": "HK B -> JP", "inIp": "192.0.2.2:31002", "inPort": 31002, "remoteAddr": "198.51.100.8:22001"},
+        {**base, "id": 103, "name": "JP -> US shared", "inIp": "198.51.100.8:22001", "inPort": 22001, "remoteAddr": "203.0.113.9:443"},
+        {**base, "id": 201, "name": "two entries", "inIp": "192.0.2.41:31001", "inPort": 31001, "remoteAddr": "203.0.113.50:443"},
+        {**base, "id": 202, "name": "upstream only second", "inIp": "192.0.2.42:31002", "inPort": 31002, "remoteAddr": "192.0.2.42:31002"},
+    ]
+
+
+def install_mocks(page: Page, snapshot_data: dict, forwards=None):
+    data = {
+        "session/current": {
+            "userId": 1,
+            "role_id": 0,
+            "name": "admin_user",
+            "expiresAt": 4102444800000,
+        },
+        "network/snapshot": snapshot_data,
+        "forward/list": forward_list() if forwards is None else forwards,
+        "tunnel/user/tunnel": [
+            {"id": 1, "name": "tunnel", "portRangeMin": 30000, "portRangeMax": 39999, "portRanges": [{"min": 30000, "max": 39999}], "type": 1}
+        ],
+        "tunnel/list": [
+            {"id": 1, "name": "tunnel", "type": 1, "status": 1, "inNodeId": [{"chainType": 1, "inx": 1, "nodeId": 1, "strategy": "round"}]}
+        ],
+        "node/list": [
+            {"id": 1, "name": "HK-01", "status": 1, "serverIp": "192.0.2.1", "serverIpV4": "192.0.2.1", "serverIpV6": ""},
+            {"id": 2, "name": "HK-02", "status": 1, "serverIp": "192.0.2.2", "serverIpV4": "192.0.2.2", "serverIpV6": ""},
+            {"id": 3, "name": "JP-01", "status": 1, "serverIp": "198.51.100.8", "serverIpV4": "198.51.100.8", "serverIpV6": ""},
+            {"id": 4, "name": "US-01", "status": 1, "serverIp": "203.0.113.9", "serverIpV4": "203.0.113.9", "serverIpV6": ""},
+        ],
+    }
+
+    def handle(route):
+        path = route.request.url.split("/api/v1/")[1].split("?")[0]
+        payload = data.get(path, [])
+        route.fulfill(json={"code": 0, "msg": "", "data": payload})
+
+    page.route("**/api/v1/**", handle)
+
+
+def open_forward(page: Page, frontend_url: str, snapshot_data: dict):
+    install_mocks(page, snapshot_data)
+    page.goto(f"{frontend_url}/forward")
+    expect(page.get_by_test_id("network-path-view")).to_be_visible(timeout=10000)
+
+
+def test_desktop_full_path_shared_rule_impact_and_actions(page: Page, frontend_url: str):
+    page.set_viewport_size({"width": 1280, "height": 900})
+    open_forward(page, frontend_url, merged_snapshot())
+    view = page.get_by_test_id("network-path-view")
+    expect(view).to_contain_text("完整路径")
+    expect(view).to_contain_text("3 条规则")
+    cards = page.get_by_test_id("network-rule-card")
+    expect(cards).to_have_count(3)
+    expect(view).to_contain_text("42 ms")
+    expect(view).to_contain_text("48 ms")
+    expect(view).to_contain_text("82 ms")
+    expect(cards.filter(has_text="JP -> US shared")).to_have_count(1)
+    # Desktop lays out levels left to right.
+    hk_box = cards.filter(has_text="HK A -> JP").bounding_box()
+    shared_box = cards.filter(has_text="JP -> US shared").bounding_box()
+    assert hk_box and shared_box and shared_box["x"] > hk_box["x"] + 40
+
+    shared_card = cards.filter(has_text="JP -> US shared")
+    shared_card.get_by_role("button", name="追踪入口 JP-01 198.51.100.8:22001").click()
+    impact = shared_card.get_by_test_id("network-impact-panel")
+    expect(impact).to_be_visible()
+    expect(impact).to_contain_text("2 条上游入口")
+    expect(impact).to_contain_text("HK-01")
+    expect(impact).to_contain_text("HK-02")
+
+    # Open the original rule detail/action sheet from the tree.
+    shared_card.get_by_role("button", name="打开规则 JP -> US shared").click()
+    expect(page.get_by_text("诊断", exact=True)).to_be_visible()
+    expect(page.get_by_text("编辑", exact=True)).to_be_visible()
+    page.keyboard.press("Escape")
+
+
+def test_mobile_full_path_stacks_vertical_and_stays_readable(page: Page, frontend_url: str):
+    page.set_viewport_size({"width": 390, "height": 844})
+    open_forward(page, frontend_url, merged_snapshot())
+    view = page.get_by_test_id("network-path-view")
+    expect(view).to_contain_text("42 ms")
+    expect(view).to_contain_text("82 ms")
+    cards = page.get_by_test_id("network-rule-card")
+    hk_box = cards.filter(has_text="HK A -> JP").bounding_box()
+    shared_box = cards.filter(has_text="JP -> US shared").bounding_box()
+    assert hk_box and shared_box and shared_box["y"] > hk_box["y"] + 40
+    overflow = page.evaluate(
+        "() => document.documentElement.scrollWidth - document.documentElement.clientWidth"
+    )
+    assert overflow <= 1
+
+
+def test_normal_user_sees_visible_path_label(page: Page, frontend_url: str):
+    snapshot_data = merged_snapshot(scope="visible")
+    user_forward = {
+        **forward_list()[0],
+        "id": 101,
+        "userId": 2,
+        "userName": "xiaoming",
+    }
+    install_mocks(page, snapshot_data, forwards=[user_forward])
+    page.route(
+        "**/api/v1/session/current",
+        lambda route: route.fulfill(
+            json={
+                "code": 0,
+                "msg": "",
+                "data": {"userId": 2, "role_id": 1, "name": "xiaoming", "expiresAt": 4102444800000},
+            }
+        ),
+    )
+    page.route(
+        "**/api/v1/user/package",
+        lambda route: route.fulfill(
+            json={
+                "code": 0,
+                "msg": "",
+                "data": {
+                    "userInfo": {
+                        "id": 2,
+                        "name": "xiaoming",
+                        "user": "xiaoming",
+                        "status": 1,
+                        "expTime": 4102444800000,
+                        "flow": 100,
+                        "flowMiB": 102400,
+                        "flowLimitBytes": 100 * 1024**3,
+                        "inFlow": 0,
+                        "outFlow": 0,
+                        "flowResetTime": 1,
+                        "num": 10,
+                        "forwardCount": 1,
+                        "overQuota": False,
+                        "expired": False,
+                    },
+                    "tunnels": [],
+                },
+            }
+        ),
+    )
+    page.goto(f"{frontend_url}/forward")
+    view = page.get_by_test_id("network-path-view")
+    expect(view).to_contain_text("可见路径")
+    expect(view).not_to_contain_text("JP -> US shared")
+
+
+def test_multi_entry_rule_only_second_port_is_linked(page: Page, frontend_url: str):
+    page.set_viewport_size({"width": 1280, "height": 900})
+    open_forward(page, frontend_url, multi_entry_snapshot())
+    cards = page.get_by_test_id("network-rule-card")
+    expect(cards.filter(has_text="two entries")).to_have_count(2)
+    expect(cards.filter(has_text="192.0.2.41:31001")).to_have_count(1)
+    second = cards.filter(has_text="192.0.2.42:31002").filter(has_text="two entries")
+    expect(second).to_have_count(1)
+    second.get_by_role("button", name="追踪入口 HK-02 192.0.2.42:31002").click()
+    expect(second.get_by_test_id("network-impact-panel")).to_contain_text("1 条上游入口")
+    first = cards.filter(has_text="192.0.2.41:31001")
+    first.get_by_role("button", name="追踪入口 HK-01 192.0.2.41:31001").click()
+    expect(first.get_by_test_id("network-impact-panel")).to_contain_text("无可见上游")
+
+
+def states_snapshot():
+    nodes = [
+        {"id": 1, "name": "E", "status": 1},
+        {"id": 2, "name": "A", "status": 1},
+        {"id": 3, "name": "B", "status": 1},
+        {"id": 4, "name": "AMB", "status": 1},
+        {"id": 5, "name": "PAUSED", "status": 1},
+        {"id": 6, "name": "OFFLINE", "status": 0},
+    ]
+    e_entry = entry("f301-n1-p3000", 301, 1, "E", "192.0.2.1", 3000)
+    branches = []
+    results = {}
+    for idx, (ip, port, status, latency) in enumerate(
+        [
+            ("198.51.100.1", 80, "ok", 11),
+            ("198.51.100.2", 80, "timeout", None),
+            ("198.51.100.3", 80, "untested", None),
+        ]
+    ):
+        seg_id = f"f301-n1-p3000-t{idx}-ip:{ip}:{port}"
+        branches.append(
+            segment(
+                seg_id,
+                301,
+                "three-target rule",
+                e_entry,
+                target(ip, port, f"{ip}:{port}", count=3, index=idx, node_id=None),
+                "terminal",
+                strategy="hash",
+            )
+        )
+        results[seg_id] = {"status": status, "latencyMs": latency}
+    a_entry = entry("f302-n2-p1000", 302, 2, "A", "192.0.2.10", 1000)
+    b_entry = entry("f303-n3-p2000", 303, 3, "B", "192.0.2.11", 2000)
+    a = segment(
+        "f302-n2-p1000-t0-ip:192.0.2.11:2000",
+        302,
+        "cycle A->B",
+        a_entry,
+        target("192.0.2.11", 2000, "192.0.2.11:2000", node_id=3),
+        "linked",
+    )
+    b = segment(
+        "f303-n3-p2000-t0-ip:192.0.2.10:1000",
+        303,
+        "cycle B->A",
+        b_entry,
+        target("192.0.2.10", 1000, "192.0.2.10:1000", node_id=2),
+        "linked",
+    )
+    amb = segment(
+        "f304-n4-p4000-t0-ip:192.0.2.30:80",
+        304,
+        "ambiguous rule",
+        entry("f304-n4-p4000", 304, 4, "AMB", "192.0.2.20", 4000),
+        target("192.0.2.30", 80, "192.0.2.30:80", node_id=None),
+        "ambiguous",
+    )
+    paused = segment(
+        "f305-n5-p4001-t0-ip:192.0.2.31:81",
+        305,
+        "paused rule",
+        entry("f305-n5-p4001", 305, 5, "PAUSED", "192.0.2.21", 4001),
+        target("192.0.2.31", 81, "192.0.2.31:81", node_id=None),
+        "terminal",
+        paused=True,
+    )
+    offline = segment(
+        "f306-n6-p4002-t0-ip:192.0.2.32:82",
+        306,
+        "offline rule",
+        entry("f306-n6-p4002", 306, 6, "OFFLINE", "192.0.2.22", 4002),
+        target("192.0.2.32", 82, "192.0.2.32:82", node_id=None),
+        "terminal",
+    )
+    udp_only = segment(
+        "f307-n2-p4003-t0-ip:192.0.2.33:83",
+        307,
+        "udp only rule",
+        entry("f307-n2-p4003", 307, 2, "A", "192.0.2.23", 4003),
+        target("192.0.2.33", 83, "192.0.2.33:83", node_id=None),
+        "terminal",
+    )
+    udp_only["protocols"] = ["udp"]
+    udp_only["tcpSupported"] = False
+    return {
+        "revision": "states-1",
+        "scope": "full",
+        "generatedAt": 1,
+        "nodes": nodes,
+        "segments": branches + [a, b, amb, paused, offline, udp_only],
+        "links": [
+            {"upstreamSegmentId": a["id"], "entryId": b_entry["id"], "forwardId": 303},
+            {"upstreamSegmentId": b["id"], "entryId": a_entry["id"], "forwardId": 302},
+        ],
+        "results": results,
+    }
+
+
+def states_forward_list():
+    base = forward_list()[0]
+    return [
+        {**base, "id": 301, "name": "three-target rule", "remoteAddr": "198.51.100.1:80,198.51.100.2:80,198.51.100.3:80", "strategy": "hash"},
+        {**base, "id": 302, "name": "cycle A->B", "remoteAddr": "192.0.2.11:2000"},
+        {**base, "id": 303, "name": "cycle B->A", "remoteAddr": "192.0.2.10:1000"},
+        {**base, "id": 304, "name": "ambiguous rule", "remoteAddr": "192.0.2.30:80"},
+        {**base, "id": 305, "name": "paused rule", "remoteAddr": "192.0.2.31:81", "status": 0},
+        {**base, "id": 306, "name": "offline rule", "remoteAddr": "192.0.2.32:82"},
+        {**base, "id": 307, "name": "udp only rule", "remoteAddr": "192.0.2.33:83"},
+    ]
+
+
+def test_browser_states_branches_cycle_ambiguity_paused_offline(page: Page, frontend_url: str):
+    page.set_viewport_size({"width": 1280, "height": 900})
+    install_mocks(page, states_snapshot(), forwards=states_forward_list())
+    page.goto(f"{frontend_url}/forward")
+    view = page.get_by_test_id("network-path-view")
+    expect(view).to_be_visible(timeout=10000)
+
+    # Three target branches keep one rule and show strategy/candidates.
+    multi_card = page.get_by_test_id("network-rule-card").filter(has_text="three-target rule")
+    expect(multi_card).to_have_count(1)
+    expect(multi_card).to_contain_text("IP 哈希")
+    expect(multi_card).to_contain_text("3 个候选去向")
+    expect(multi_card.get_by_test_id("network-branch")).to_have_count(3)
+    expect(multi_card).to_contain_text("11 ms")
+    expect(multi_card).to_contain_text("超时")
+
+    # Pure cycle is folded into one warning group and remains operable.
+    cycle = page.get_by_test_id("network-cycle-group")
+    expect(cycle).to_have_count(1)
+    expect(cycle).to_contain_text("检测到循环")
+    expect(cycle.get_by_test_id("network-rule-card")).to_have_count(2)
+    cycle.get_by_role("button", name="打开规则 cycle A->B").click()
+    expect(page.get_by_text("诊断", exact=True)).to_be_visible()
+    page.keyboard.press("Escape")
+
+    # Ambiguous / paused / offline / UDP-only states are distinguishable.
+    expect(view).to_contain_text("待确认")
+    expect(page.get_by_test_id("network-rule-card").filter(has_text="paused rule")).to_contain_text("暂停")
+    expect(page.get_by_test_id("network-rule-card").filter(has_text="offline rule")).to_contain_text("离线")
+    udp_card = page.get_by_test_id("network-rule-card").filter(has_text="udp only rule")
+    expect(udp_card).to_contain_text("仅 UDP")
+    expect(udp_card).to_contain_text("不支持 TCP 检测")

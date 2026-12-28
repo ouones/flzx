@@ -47,17 +47,75 @@ func nodeItemAddresses(item map[string]interface{}) []string {
 	return addresses
 }
 
+func (h *Handler) nodeLocation(item map[string]interface{}) geo.Location {
+	return geo.ResolveNode(h.geoDB, mapString(item["countryOverride"]), geo.NodeAddresses{
+		IPv4:    mapString(item["serverIpV4"]),
+		IPv6:    mapString(item["serverIpV6"]),
+		Generic: mapString(item["serverIp"]),
+	})
+}
+
 func (h *Handler) applyNodeGeo(items []map[string]interface{}) {
 	for _, item := range items {
-		override := mapString(item["countryOverride"])
-		location := geo.ResolveNode(h.geoDB, override, geo.NodeAddresses{
-			IPv4:    mapString(item["serverIpV4"]),
-			IPv6:    mapString(item["serverIpV6"]),
-			Generic: mapString(item["serverIp"]),
-		})
+		location := h.nodeLocation(item)
 		item["countryCode"] = location.CountryCode
 		item["countrySource"] = string(location.CountrySource)
+		item["countryName"] = geo.DisplayName(location)
 	}
+}
+
+type geoContext struct {
+	index     *geo.AddressIndex
+	nodesByID map[int64]map[string]interface{}
+}
+
+func (h *Handler) newGeoContext() *geoContext {
+	ctx := &geoContext{
+		index:     geo.NewAddressIndex(h.geoDB, nil),
+		nodesByID: make(map[int64]map[string]interface{}),
+	}
+	nodes, err := h.repo.ListNodes()
+	if err != nil {
+		return ctx
+	}
+	owners := make([]geo.Owner, 0, len(nodes))
+	ownerIndex := make(map[int64]int, len(nodes))
+	for _, node := range nodes {
+		id := asInt64(node["id"], 0)
+		if id == 0 {
+			continue
+		}
+		ctx.nodesByID[id] = node
+		ownerIndex[id] = len(owners)
+		owners = append(owners, geo.Owner{
+			NodeID:    id,
+			Override:  mapString(node["countryOverride"]),
+			Addresses: nodeItemAddresses(node),
+		})
+	}
+	if bindings, bindErr := h.repo.ListNodeBindAddresses(); bindErr == nil {
+		for nodeID, addresses := range bindings {
+			if pos, ok := ownerIndex[nodeID]; ok {
+				owners[pos].Addresses = append(owners[pos].Addresses, addresses...)
+			}
+		}
+	}
+	ctx.index = geo.NewAddressIndex(h.geoDB, owners)
+	return ctx
+}
+
+func (ctx *geoContext) resolveEntry(host string, nodeID int64) geo.Location {
+	if ctx == nil || ctx.index == nil {
+		return geo.UnknownLocation()
+	}
+	return ctx.index.ResolveEntry(host, nodeID)
+}
+
+func (ctx *geoContext) resolveHost(host string) geo.Location {
+	if ctx == nil || ctx.index == nil {
+		return geo.UnknownLocation()
+	}
+	return ctx.index.ResolveHost(host)
 }
 
 func nodeOwnsHost(node map[string]interface{}, bindIP, host string) bool {
@@ -80,34 +138,12 @@ func (h *Handler) applyForwardGeo(items []map[string]interface{}) {
 	if len(items) == 0 {
 		return
 	}
-	nodes, err := h.repo.ListNodes()
-	if err != nil {
+	ctx := h.newGeoContext()
+	if len(ctx.nodesByID) == 0 {
 		return
 	}
-	nodesByID := make(map[int64]map[string]interface{}, len(nodes))
-	owners := make([]geo.Owner, 0, len(nodes))
-	ownerIndex := make(map[int64]int, len(nodes))
-	for _, node := range nodes {
-		id := asInt64(node["id"], 0)
-		if id == 0 {
-			continue
-		}
-		nodesByID[id] = node
-		ownerIndex[id] = len(owners)
-		owners = append(owners, geo.Owner{
-			NodeID:    id,
-			Override:  mapString(node["countryOverride"]),
-			Addresses: nodeItemAddresses(node),
-		})
-	}
-	if bindings, bindErr := h.repo.ListNodeBindAddresses(); bindErr == nil {
-		for nodeID, addresses := range bindings {
-			if pos, ok := ownerIndex[nodeID]; ok {
-				owners[pos].Addresses = append(owners[pos].Addresses, addresses...)
-			}
-		}
-	}
-	index := geo.NewAddressIndex(h.geoDB, owners)
+	index := ctx.index
+	nodesByID := ctx.nodesByID
 
 	ids := make([]int64, 0, len(items))
 	for _, item := range items {
