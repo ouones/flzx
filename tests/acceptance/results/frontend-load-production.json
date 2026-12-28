@@ -1,0 +1,140 @@
+[
+  {
+    "n": 100,
+    "mode": "concentrated",
+    "render_s": 2.584,
+    "dom": 3892,
+    "cards": 100,
+    "components": 100,
+    "heap": 11900000,
+    "limitNotice": false,
+    "rows": 100,
+    "table_ms": 439.3,
+    "search_fill_ms": 173.8,
+    "globe_drag": {
+      "frames": 56,
+      "p50": 16.6,
+      "p95": 26.1
+    },
+    "list_drag": {
+      "frames": 43,
+      "p50": 16.4,
+      "p95": 28.2
+    }
+  },
+  {
+    "n": 100,
+    "mode": "dispersed",
+    "render_s": 1.423,
+    "dom": 3892,
+    "cards": 100,
+    "components": 100,
+    "heap": 11900000,
+    "limitNotice": false,
+    "rows": 100,
+    "table_ms": 400.5,
+    "search_fill_ms": 162.4,
+    "globe_drag": {
+      "frames": 51,
+      "p50": 16.7,
+      "p95": 24.3
+    },
+    "list_drag": {
+      "frames": 42,
+      "p50": 16.5,
+      "p95": 25.8
+    }
+  },
+  {
+    "n": 1000,
+    "mode": "concentrated",
+    "render_s": 2.667,
+    "dom": 7401,
+    "cards": 200,
+    "components": 200,
+    "heap": 18200000,
+    "limitNotice": true,
+    "rows": 200,
+    "table_ms": 813.7,
+    "search_fill_ms": 191.4,
+    "globe_drag": {
+      "frames": 49,
+      "p50": 16.8,
+      "p95": 24.1
+    },
+    "list_drag": {
+      "frames": 49,
+      "p50": 17.2,
+      "p95": 42.5
+    }
+  },
+  {
+    "n": 1000,
+    "mode": "dispersed",
+    "render_s": 1.788,
+    "dom": 7393,
+    "cards": 200,
+    "components": 200,
+    "heap": 18200000,
+    "limitNotice": true,
+    "rows": 200,
+    "table_ms": 848.3,
+    "search_fill_ms": 191.3,
+    "globe_drag": {
+      "frames": 54,
+      "p50": 16.8,
+      "p95": 23.7
+    },
+    "list_drag": {
+      "frames": 56,
+      "p50": 16.6,
+      "p95": 35.3
+    }
+  },
+  {
+    "n": 10000,
+    "mode": "concentrated",
+    "render_s": 5.251,
+    "dom": 7401,
+    "cards": 200,
+    "components": 200,
+    "heap": 42100000,
+    "limitNotice": true,
+    "rows": 200,
+    "table_ms": 435.8,
+    "search_fill_ms": 163.9,
+    "globe_drag": {
+      "frames": 27,
+      "p50": 16.7,
+      "p95": 40
+    },
+    "list_drag": {
+      "frames": 27,
+      "p50": 16.8,
+      "p95": 20.5
+    }
+  },
+  {
+    "n": 10000,
+    "mode": "dispersed",
+    "render_s": 2.154,
+    "dom": 7401,
+    "cards": 200,
+    "components": 200,
+    "heap": 39600000,
+    "limitNotice": true,
+    "rows": 200,
+    "table_ms": 352.8,
+    "search_fill_ms": 213.0,
+    "globe_drag": {
+      "frames": 27,
+      "p50": 16.7,
+      "p95": 17.4
+    },
+    "list_drag": {
+      "frames": 26,
+      "p50": 16.8,
+      "p95": 20.6
+    }
+  }
+]
