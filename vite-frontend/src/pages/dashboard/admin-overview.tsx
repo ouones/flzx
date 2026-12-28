@@ -5,7 +5,7 @@ import type {
   TunnelApiItem,
 } from "@/api/types";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
@@ -24,6 +24,13 @@ import {
   MoreLink,
 } from "./overview-parts";
 
+import { NetworkGlobe } from "@/components/globe/network-globe";
+import {
+  selectionMatchesForward,
+  selectionMatchesServer,
+  selectionMatchesTunnelIds,
+} from "@/components/globe/model";
+import { usePageGlobe } from "@/components/globe/use-page-globe";
 import { useVisiblePolling } from "@/hooks/use-visible-polling";
 import {
   getFlowStatistics,
@@ -85,6 +92,7 @@ function MetricCell({
   footTone,
   footRight,
   onPress,
+  testId,
 }: {
   icon: React.ReactNode;
   label: string;
@@ -94,6 +102,7 @@ function MetricCell({
   footTone?: "danger" | "warning" | "success";
   footRight?: string;
   onPress: () => void;
+  testId?: string;
 }) {
   const dotTone =
     footTone === "danger"
@@ -107,6 +116,7 @@ function MetricCell({
   return (
     <button
       className="group flex min-w-0 flex-col gap-1 border-l border-border px-2.5 py-3 text-left transition-colors first:border-l-0 hover:bg-content1 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring active:bg-default-100 min-[360px]:px-3.5 sm:gap-1.5 sm:px-5 sm:py-4"
+      data-testid={testId}
       type="button"
       onClick={onPress}
     >
@@ -171,6 +181,36 @@ export function AdminOverview() {
     StatisticsFlowApiItem[]
   >(PAGE, "statisticsFlows", []);
 
+  const { networkSnapshot, globeModel, globeSelection, setGlobeSelection } =
+    usePageGlobe();
+  const globeForwardIds = useMemo(
+    () =>
+      globeSelection
+        ? selectionMatchesForward(globeModel, globeSelection)
+        : null,
+    [globeModel, globeSelection],
+  );
+  const globeTunnelIds = useMemo(
+    () =>
+      globeSelection
+        ? selectionMatchesTunnelIds(globeModel, globeSelection)
+        : null,
+    [globeModel, globeSelection],
+  );
+  const globeServerIds = useMemo(
+    () =>
+      globeSelection
+        ? new Set(
+            globeModel.servers
+              .filter((server) =>
+                selectionMatchesServer(globeModel, globeSelection, server.id),
+              )
+              .map((server) => server.id),
+          )
+        : null,
+    [globeModel, globeSelection],
+  );
+
   const loadPending = useRef(0);
   const trafficRef = useRef<HTMLDivElement>(null);
 
@@ -210,13 +250,23 @@ export function AdminOverview() {
 
   if (loading) return <PageLoadingState message="正在加载..." />;
 
+  const hasGlobeFilter = Boolean(globeSelection);
+  const visibleNodes = globeServerIds
+    ? nodes.filter((node) => globeServerIds.has(node.id))
+    : nodes;
+  const visibleForwards = globeForwardIds
+    ? forwards.filter((forward) => globeForwardIds.has(forward.id))
+    : forwards;
+  const visibleTunnels = globeTunnelIds
+    ? tunnels.filter((tunnel) => globeTunnelIds.has(tunnel.id))
+    : tunnels;
   const now = Date.now();
-  const online = nodes.filter((n) => n.status === 1).length;
-  const activeForwards = forwards.filter((f) => f.status === 1);
-  const pausedForwards = forwards.length - activeForwards.length;
+  const online = visibleNodes.filter((n) => n.status === 1).length;
+  const activeForwards = visibleForwards.filter((f) => f.status === 1);
+  const pausedForwards = visibleForwards.length - activeForwards.length;
   const tunnelCountByNode = new Map<number, number>();
 
-  for (const tun of tunnels) {
+  for (const tun of visibleTunnels) {
     const seen = new Set<number>();
 
     if (tun.entryNodeId) seen.add(tun.entryNodeId);
@@ -269,9 +319,15 @@ export function AdminOverview() {
     .filter((g) => g.items.length > 0)
     .sort((a, b) => (a.level === b.level ? 0 : a.level === "danger" ? -1 : 1));
 
-  const forwardIn = forwards.reduce((acc, f) => acc + (f.inFlow ?? 0), 0);
-  const forwardOut = forwards.reduce((acc, f) => acc + (f.outFlow ?? 0), 0);
-  const topForwards = [...forwards]
+  const forwardIn = visibleForwards.reduce(
+    (acc, f) => acc + (f.inFlow ?? 0),
+    0,
+  );
+  const forwardOut = visibleForwards.reduce(
+    (acc, f) => acc + (f.outFlow ?? 0),
+    0,
+  );
+  const topForwards = [...visibleForwards]
     .filter((f) => (f.inFlow ?? 0) + (f.outFlow ?? 0) > 0)
     .sort(
       (a, b) =>
@@ -284,7 +340,9 @@ export function AdminOverview() {
     ? (topForwards[0].inFlow ?? 0) + (topForwards[0].outFlow ?? 0)
     : 1;
 
-  const shownNodes = [...nodes].sort((a, b) => a.status - b.status).slice(0, 8);
+  const shownNodes = [...visibleNodes]
+    .sort((a, b) => a.status - b.status)
+    .slice(0, 8);
 
   return (
     <div className="space-y-4 px-4 py-6 lg:px-10 lg:py-8">
@@ -304,6 +362,15 @@ export function AdminOverview() {
         beforeRefresh={<ExpiryReminders reminders={reminders} />}
         refreshing={refreshing}
         onRefresh={() => void load()}
+      />
+
+      <NetworkGlobe
+        model={globeModel}
+        pageKey="overview"
+        scope={networkSnapshot?.scope}
+        selection={globeSelection}
+        size="large"
+        onSelectionChange={setGlobeSelection}
       />
 
       {groups.length > 0 && (
@@ -356,44 +423,58 @@ export function AdminOverview() {
       <div className="phone-card phone-card-fill grid grid-cols-3 overflow-hidden rounded-xl">
         <MetricCell
           foot={
-            nodes.length === 0
-              ? t("暂无服务器")
-              : online === nodes.length
+            visibleNodes.length === 0
+              ? hasGlobeFilter
+                ? t("没有匹配的服务器")
+                : t("暂无服务器")
+              : online === visibleNodes.length
                 ? t("100% 在线")
-                : t("{count} 个离线", { count: nodes.length - online })
+                : t("{count} 个离线", {
+                    count: visibleNodes.length - online,
+                  })
           }
           footRight={
-            online < nodes.length
+            online < visibleNodes.length
               ? t("{rate}% 在线", {
-                  rate: Math.round((online / nodes.length) * 100),
+                  rate: Math.round((online / visibleNodes.length) * 100),
                 })
               : undefined
           }
           footTone={
-            nodes.length > online
+            visibleNodes.length > online
               ? "danger"
-              : nodes.length
+              : visibleNodes.length
                 ? "success"
                 : undefined
           }
           icon={<Server className="h-3.5 w-3.5" />}
           label={t("服务器")}
-          total={nodes.length}
+          testId="overview-metric-servers"
+          total={visibleNodes.length}
           value={online}
           onPress={() => navigate("/node")}
         />
         <MetricCell
-          foot={tunnels.length === 0 ? t("暂无隧道") : t("全部运行中")}
-          footTone={tunnels.length > 0 ? "success" : undefined}
+          foot={
+            visibleTunnels.length === 0
+              ? hasGlobeFilter
+                ? t("没有匹配的隧道")
+                : t("暂无隧道")
+              : t("全部运行中")
+          }
+          footTone={visibleTunnels.length > 0 ? "success" : undefined}
           icon={<GitBranch className="h-3.5 w-3.5" />}
           label={t("隧道")}
-          value={tunnels.length}
+          testId="overview-metric-tunnels"
+          value={visibleTunnels.length}
           onPress={() => navigate("/tunnel")}
         />
         <MetricCell
           foot={
-            forwards.length === 0
-              ? t("暂无规则")
+            visibleForwards.length === 0
+              ? hasGlobeFilter
+                ? t("没有匹配的规则")
+                : t("暂无规则")
               : pausedForwards === 0
                 ? t("全部正常")
                 : t("{count} 条已暂停", { count: pausedForwards })
@@ -401,13 +482,14 @@ export function AdminOverview() {
           footTone={
             pausedForwards > 0
               ? "warning"
-              : forwards.length > 0
+              : visibleForwards.length > 0
                 ? "success"
                 : undefined
           }
           icon={<Link2 className="h-3.5 w-3.5" />}
           label={t("转发规则")}
-          total={forwards.length || undefined}
+          testId="overview-metric-forwards"
+          total={visibleForwards.length || undefined}
           value={activeForwards.length}
           onPress={() => navigate("/forward")}
         />
@@ -438,14 +520,14 @@ export function AdminOverview() {
             action={<MoreLink onPress={() => navigate("/node")} />}
             badge={
               <span className="text-xs tabular-nums text-muted-data">
-                {online}/{nodes.length}
+                {online}/{visibleNodes.length}
               </span>
             }
             title={t("服务器")}
           >
-            {nodes.length === 0 ? (
+            {visibleNodes.length === 0 ? (
               <p className="py-4 text-center text-sm text-muted-data">
-                {t("还没有服务器")}
+                {hasGlobeFilter ? t("没有匹配的服务器") : t("还没有服务器")}
               </p>
             ) : (
               <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-x-6">
@@ -514,7 +596,10 @@ export function AdminOverview() {
           {/* Forwards Snapshot */}
           <ForwardSummary
             activeCount={activeForwards.length}
-            forwards={forwards}
+            emptyText={
+              hasGlobeFilter ? t("没有匹配的规则") : t("还没有转发规则")
+            }
+            forwards={visibleForwards}
             title={t("转发规则")}
           />
         </div>
@@ -553,7 +638,9 @@ export function AdminOverview() {
 
             {topForwards.length === 0 ? (
               <p className="py-3 text-center text-sm text-muted-data">
-                {t("还没有转发流量数据")}
+                {hasGlobeFilter
+                  ? t("没有匹配的转发规则")
+                  : t("还没有转发流量数据")}
               </p>
             ) : (
               <div className="-my-1.5">

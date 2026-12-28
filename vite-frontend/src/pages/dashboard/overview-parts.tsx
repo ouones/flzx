@@ -111,10 +111,12 @@ export function ForwardSummary({
   title,
   forwards,
   activeCount,
+  emptyText,
 }: {
   title: string;
   forwards: ForwardApiItem[];
   activeCount: number;
+  emptyText?: string;
 }) {
   const navigate = useNavigate();
   const { t } = useI18n();
@@ -136,7 +138,7 @@ export function ForwardSummary({
     >
       {shownForwards.length === 0 ? (
         <p className="py-4 text-center text-sm text-muted-data">
-          {t("还没有转发规则")}
+          {emptyText ?? t("还没有转发规则")}
         </p>
       ) : (
         <div className="@container">

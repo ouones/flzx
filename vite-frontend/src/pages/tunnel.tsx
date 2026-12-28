@@ -28,6 +28,13 @@ import { GripVertical, LayoutGrid, List, Table2 } from "lucide-react";
 
 import { validTunnelPreview, validTunnelPreviews } from "@/api/batches";
 import { BatchActionResultModal } from "@/components/batch-action-result-modal";
+import { NetworkGlobe } from "@/components/globe/network-globe";
+import {
+  buildGlobeModel,
+  selectionMatchesTunnelIds,
+  type GlobeSelection,
+} from "@/components/globe/model";
+import { useNetworkSnapshot } from "@/hooks/use-network-snapshot";
 import { Checkbox } from "@/shadcn-bridge/heroui/checkbox";
 import { Chip } from "@/shadcn-bridge/heroui/chip";
 import { Alert } from "@/shadcn-bridge/heroui/alert";
@@ -76,6 +83,7 @@ import {
 } from "@/pages/tunnel/form";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
 import { loadStoredOrder, saveOrder } from "@/utils/order-storage";
+import { getRoleId, getUserId } from "@/utils/session";
 import {
   applyDiagnosisFallbackFailure,
   applyDiagnosisFallbackSuccess,
@@ -121,6 +129,12 @@ export default function TunnelPage() {
   const { t: tr } = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
+  const { snapshot: networkSnapshot } = useNetworkSnapshot();
+  const tokenUserId = getUserId();
+  const tokenRoleId = getRoleId();
+  const [globeSelection, setGlobeSelection] = useState<GlobeSelection | null>(
+    null,
+  );
   const [loading, setLoading] = useState(true);
   const [tunnels, setTunnels] = useCachedState<Tunnel[]>(PAGE, "tunnels", []);
   const [tunnelOrder, setTunnelOrder] = useCachedState<number[]>(
@@ -153,6 +167,55 @@ export default function TunnelPage() {
       navigate(location.pathname, { replace: true });
     }
   }, [location.pathname, location.state, navigate, setSearchKeyword]);
+
+  const globeModel = useMemo(
+    () =>
+      buildGlobeModel({
+        servers: (networkSnapshot?.nodes ?? []).map((node) => ({
+          id: node.id,
+          name: node.name,
+          status: node.status,
+          countryCode: node.countryCode,
+          countrySource: node.countrySource,
+        })),
+        segments: networkSnapshot?.segments ?? [],
+        results: networkSnapshot?.results ?? {},
+      }),
+    [networkSnapshot],
+  );
+  const globeTunnelIds = useMemo(
+    () =>
+      globeSelection
+        ? selectionMatchesTunnelIds(globeModel, globeSelection)
+        : null,
+    [globeModel, globeSelection],
+  );
+
+  useEffect(() => {
+    setGlobeSelection(null);
+  }, [tokenUserId, tokenRoleId]);
+
+  useEffect(() => {
+    if (!globeSelection || !networkSnapshot) return;
+    const valid =
+      globeSelection.kind === "region"
+        ? globeModel.regions.some(
+            (region) => region.regionCode === globeSelection.regionCode,
+          )
+        : globeSelection.kind === "server"
+          ? globeModel.servers.some(
+              (server) => server.id === globeSelection.serverId,
+            )
+          : globeSelection.kind === "line"
+            ? globeModel.lines.some(
+                (line) =>
+                  line.from === globeSelection.from &&
+                  line.to === globeSelection.to,
+              )
+            : globeModel.unlocatedServers.length > 0;
+
+    if (!valid) setGlobeSelection(null);
+  }, [globeModel, globeSelection, networkSnapshot]);
 
   // 模态框状态
   const [modalOpen, setModalOpen] = useState(false);
@@ -1015,6 +1078,10 @@ export default function TunnelPage() {
     const nameLookup = new Map(nodes.map((n) => [n.id, n.name] as const));
     let filteredTunnels = tunnels;
 
+    if (globeTunnelIds) {
+      filteredTunnels = filteredTunnels.filter((t) => globeTunnelIds.has(t.id));
+    }
+
     if (statusFilter !== "all") {
       filteredTunnels = filteredTunnels.filter((t) =>
         statusFilter === "ok" ? t.status === 1 : t.status !== 1,
@@ -1067,7 +1134,14 @@ export default function TunnelPage() {
     }
 
     return sortedByDb;
-  }, [tunnels, tunnelOrder, searchKeyword, statusFilter, nodes]);
+  }, [
+    tunnels,
+    tunnelOrder,
+    searchKeyword,
+    statusFilter,
+    nodes,
+    globeTunnelIds,
+  ]);
 
   const sortableTunnelIds = useMemo(
     () => sortedTunnels.map((t) => t.id),
@@ -1285,7 +1359,8 @@ export default function TunnelPage() {
   const isSearching =
     searchKeyword.trim() !== "" ||
     statusFilter !== "all" ||
-    groupMode !== "none";
+    groupMode !== "none" ||
+    globeSelection !== null;
   const addAction = { key: "add", label: tr("新建隧道"), onPress: handleAdd };
   const sheetTunnel = tunnels.find((t) => t.id === sheetTunnelId) ?? null;
 
@@ -1333,6 +1408,8 @@ export default function TunnelPage() {
             ? "border-foreground bg-default-100"
             : "border-divider bg-content1 hover:border-default-400"
         }`}
+        data-testid="tunnel-card"
+        data-tunnel-name={tunnel.name}
         role="button"
         tabIndex={0}
         onClick={activate}
@@ -1542,6 +1619,15 @@ export default function TunnelPage() {
           onChange={setStatusFilter}
         />
       )}
+
+      <NetworkGlobe
+        className="mb-3"
+        model={globeModel}
+        pageKey="tunnel"
+        scope={networkSnapshot?.scope}
+        selection={globeSelection}
+        onSelectionChange={setGlobeSelection}
+      />
 
       {batchProgress.active && (
         <div className="mb-3">

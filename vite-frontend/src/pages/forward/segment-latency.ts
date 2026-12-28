@@ -61,18 +61,34 @@ function normalizeProbeIP(raw: string | undefined): string {
   return mapped ? mapped[1] : value;
 }
 
-/** Same probe identity the server uses to reuse one result across rules. */
-export function segmentProbeKey(segment: NetworkSegmentApiItem): string {
-  const protocols = (segment.protocols ?? []).map((protocol) =>
+export function probeKeyForParts(
+  sourceNodeId: number,
+  targetIP: string | undefined,
+  targetPort: number | undefined,
+  protocolsInput: string[] | undefined,
+  tcpSupported: boolean | undefined,
+): string {
+  const protocols = (protocolsInput ?? []).map((protocol) =>
     protocol.toLowerCase(),
   );
-  const protocol = segment.tcpSupported
+  const protocol = tcpSupported
     ? "tcp"
     : protocols.length === 1
       ? protocols[0]
       : "udp";
 
-  return `${segment.entry.nodeId}|${normalizeProbeIP(segment.target?.ip)}|${segment.target?.port ?? 0}|${protocol}`;
+  return `${sourceNodeId}|${normalizeProbeIP(targetIP)}|${targetPort ?? 0}|${protocol}`;
+}
+
+/** Same probe identity the server uses to reuse one result across rules. */
+export function segmentProbeKey(segment: NetworkSegmentApiItem): string {
+  return probeKeyForParts(
+    segment.entry.nodeId,
+    segment.target?.ip,
+    segment.target?.port,
+    segment.protocols,
+    segment.tcpSupported,
+  );
 }
 
 export function buildSegmentLatencyItem(

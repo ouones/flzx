@@ -16,6 +16,12 @@ import {
 
 import { OverviewCard, OverviewHeader, ForwardSummary } from "./overview-parts";
 
+import { NetworkGlobe } from "@/components/globe/network-globe";
+import {
+  selectionMatchesForward,
+  selectionMatchesTunnelIds,
+} from "@/components/globe/model";
+import { usePageGlobe } from "@/components/globe/use-page-globe";
 import { getForwardList, getUserPackage } from "@/api";
 import { HourlyFlowChart } from "@/components/hourly-flow-chart";
 import { PageLoadingState } from "@/components/page-state";
@@ -95,6 +101,8 @@ export function UserOverview() {
     [],
   );
 
+  const { networkSnapshot, globeModel, globeSelection, setGlobeSelection } =
+    usePageGlobe();
   const loadPending = useRef(0);
 
   const load = useCallback(
@@ -141,8 +149,26 @@ export function UserOverview() {
   if (loading) return <PageLoadingState message="正在加载..." />;
 
   const userInfo = pkg?.userInfo;
-  const tunnels = pkg?.tunnels ?? [];
-  const tunnelPermissions = pkg?.tunnelPermissions ?? [];
+  const hasGlobeFilter = Boolean(globeSelection);
+  const globeForwardIds = globeSelection
+    ? selectionMatchesForward(globeModel, globeSelection)
+    : null;
+  const globeTunnelIds = globeSelection
+    ? selectionMatchesTunnelIds(globeModel, globeSelection)
+    : null;
+  const allTunnels = pkg?.tunnels ?? [];
+  const allTunnelPermissions = pkg?.tunnelPermissions ?? [];
+  const visibleForwards = globeForwardIds
+    ? forwards.filter((forward) => globeForwardIds.has(forward.id))
+    : forwards;
+  const tunnels = globeTunnelIds
+    ? allTunnels.filter((tunnel) =>
+        globeTunnelIds.has(tunnel.tunnelId ?? tunnel.id),
+      )
+    : allTunnels;
+  const tunnelPermissions = globeTunnelIds
+    ? allTunnelPermissions.filter((perm) => globeTunnelIds.has(perm.tunnelId))
+    : allTunnelPermissions;
   const statisticsFlows = pkg?.statisticsFlows ?? [];
 
   const inFlow = userInfo?.inFlow ?? 0;
@@ -156,9 +182,11 @@ export function UserOverview() {
 
   const forwardQuota = userInfo?.num ?? 0;
   const unlimitedForwards = forwardQuota <= 0 || forwardQuota === 99999;
-  const forwardCount = forwards.length || userInfo?.forwardCount || 0;
-  const activeForwards = forwards.filter((f) => f.status === 1);
-  const pausedForwards = forwards.length - activeForwards.length;
+  const forwardCount = hasGlobeFilter
+    ? visibleForwards.length
+    : forwards.length || userInfo?.forwardCount || 0;
+  const activeForwards = visibleForwards.filter((f) => f.status === 1);
+  const pausedForwards = visibleForwards.length - activeForwards.length;
   const forwardPct = unlimitedForwards
     ? 0
     : Math.min(100, Math.round((forwardCount / forwardQuota) * 100));
@@ -226,7 +254,7 @@ export function UserOverview() {
   );
   const forwardCountByTunnel = new Map<number, number>();
 
-  for (const f of forwards) {
+  for (const f of visibleForwards) {
     if (f.tunnelId) {
       forwardCountByTunnel.set(
         f.tunnelId,
@@ -270,6 +298,15 @@ export function UserOverview() {
           </div>
         </section>
       )}
+
+      <NetworkGlobe
+        model={globeModel}
+        pageKey="overview"
+        scope={networkSnapshot?.scope}
+        selection={globeSelection}
+        size="large"
+        onSelectionChange={setGlobeSelection}
+      />
 
       {/* Package KPI Bar */}
       <div className="phone-card grid grid-cols-2 gap-px overflow-hidden rounded-xl bg-divider shadow-panel lg:grid-cols-4">
@@ -350,8 +387,10 @@ export function UserOverview() {
               </div>
             )}
             <div className="text-xs text-muted-data">
-              {forwards.length === 0
-                ? t("还没有转发规则")
+              {visibleForwards.length === 0
+                ? hasGlobeFilter
+                  ? t("没有匹配的规则")
+                  : t("还没有转发规则")
                 : pausedForwards > 0
                   ? t("{count} 条已暂停", { count: pausedForwards })
                   : t("全部正常")}
@@ -408,7 +447,10 @@ export function UserOverview() {
 
           <ForwardSummary
             activeCount={activeForwards.length}
-            forwards={forwards}
+            emptyText={
+              hasGlobeFilter ? t("没有匹配的规则") : t("还没有转发规则")
+            }
+            forwards={visibleForwards}
             title={t("我的转发")}
           />
         </div>
@@ -527,7 +569,7 @@ export function UserOverview() {
               </div>
             ) : tunnels.length === 0 ? (
               <p className="py-4 text-center text-xs text-muted-data">
-                {t("暂未分配可用隧道")}
+                {hasGlobeFilter ? t("没有匹配的隧道") : t("暂未分配可用隧道")}
               </p>
             ) : (
               <div className="space-y-2">

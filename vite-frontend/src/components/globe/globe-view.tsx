@@ -6,6 +6,10 @@ import { geoDistance, geoInterpolate, geoOrthographic } from "d3-geo";
 
 import { LAND_DOTS } from "./land-dots.ts";
 import {
+  formatGlobeGroupResult,
+  formatGlobeLineSummary,
+  globeLineSummary,
+  globeMemberResultLabel,
   sameGlobeSelection,
   segmentMatchesSelection,
   selectionLabel,
@@ -1039,6 +1043,9 @@ export default function GlobeView({
     } else if (event.key === "Home" || event.key === "0") {
       event.preventDefault();
       resetView();
+    } else if (event.key === "Escape" && selectionRef.current) {
+      event.preventDefault();
+      onSelectionChangeRef.current(null);
     }
   };
 
@@ -1064,22 +1071,17 @@ export default function GlobeView({
         )
       : undefined;
 
-  const memberStatusText = (member: (typeof model.segments)[number]) => {
-    if (member.paused) return t("暂停");
-    if (member.offline) return t("离线");
-    if (member.status === "ok" && member.latencyMs != null) {
-      return member.latencyMs < 1
-        ? t("小于 1 ms")
-        : `${Math.round(member.latencyMs)} ms`;
-    }
-    if (member.status === "timeout") return t("超时");
-    if (member.status === "failed") return t("检测失败");
-    if (member.status === "busy") return t("检测繁忙");
-    if (member.status === "expired") return t("已过期");
-    if (member.status === "unsupported") return t("不支持 TCP 检测");
-
-    return "—";
-  };
+  const memberStatusText = (member: (typeof model.segments)[number]) =>
+    globeMemberResultLabel(member);
+  const serverName = (serverId: number) =>
+    model.servers.find((server) => server.id === serverId)?.name ??
+    `#${serverId}`;
+  const selectedLineSummary = selectedLine
+    ? globeLineSummary(selectedLine)
+    : null;
+  const selectedLineSummaryText = selectedLineSummary
+    ? formatGlobeLineSummary(selectedLineSummary)
+    : "";
 
   const serverButton = (server: (typeof model.servers)[number]) => (
     <button
@@ -1171,6 +1173,15 @@ export default function GlobeView({
               selection?.kind === "line" &&
               selection.from === line.from &&
               selection.to === line.to;
+            const summary = globeLineSummary(line, selection);
+            const summaryText = formatGlobeLineSummary(summary);
+            const active =
+              !selection ||
+              pressed ||
+              (selection.kind !== "line" &&
+                line.members.some((member) =>
+                  segmentMatchesSelection(member, selection),
+                ));
 
             return (
               <button
@@ -1180,19 +1191,27 @@ export default function GlobeView({
                   else lineButtonsRef.current.delete(line.key);
                 }}
                 aria-label={t(
-                  "选择线路 {from} 到 {to}，{count} 条规则{paused}{offline}",
+                  "选择线路 {from} 到 {to}，{summary}，{count} 条规则{paused}{offline}",
                   {
                     from: fromName,
                     to: toName,
+                    summary: summaryText,
                     count: line.members.length,
                     paused: line.paused ? `，${t("暂停")}` : "",
                     offline: line.offline ? `，${t("离线")}` : "",
                   },
                 )}
                 aria-pressed={pressed}
-                className="pointer-events-none absolute left-0 top-0 h-5 w-5 rounded-full bg-transparent opacity-0 transition-opacity focus-visible:bg-primary/15 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className={`pointer-events-none absolute left-0 top-0 inline-flex h-5 max-w-[9rem] items-center gap-0.5 whitespace-nowrap rounded-md border px-1.5 text-[0.6rem] tabular-nums shadow-sm transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  pressed
+                    ? "border-primary bg-primary/15 font-medium text-foreground"
+                    : "border-divider bg-content1/90 text-default-700"
+                } ${active ? "opacity-100" : "opacity-35"}`}
                 data-globe-button="line"
                 data-globe-line={line.key}
+                data-globe-line-latency={summaryText}
+                data-globe-line-results={summary.independentCount}
+                data-globe-line-rules={line.members.length}
                 style={{
                   transform: "translate(-9999px, -9999px)",
                   visibility: "hidden",
@@ -1204,7 +1223,9 @@ export default function GlobeView({
                   event.stopPropagation();
                   select({ kind: "line", from: line.from, to: line.to });
                 }}
-              />
+              >
+                <span className="truncate">{summaryText}</span>
+              </button>
             );
           })}
         </div>
@@ -1274,7 +1295,8 @@ export default function GlobeView({
                       from: line.from,
                       to: line.to,
                     })}{" "}
-                    ({line.members.length})
+                    ({formatGlobeLineSummary(globeLineSummary(line))} ·{" "}
+                    {t("{count} 条规则", { count: line.members.length })})
                   </option>
                 ))}
               </optgroup>
@@ -1341,7 +1363,7 @@ export default function GlobeView({
           </div>
         )}
 
-        {selectedLine && (
+        {selectedLine && selectedLineSummary && (
           <div className="space-y-1.5" data-testid="globe-line-details">
             <div className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
               <CountryFlag code={selectedLine.from} />
@@ -1370,18 +1392,68 @@ export default function GlobeView({
                 </span>
               )}
             </div>
+            <div
+              className="flex flex-wrap items-center gap-1.5 rounded-md bg-default-50 px-2 py-1"
+              data-testid="globe-line-latency-summary"
+            >
+              <span className="rounded bg-content1 px-1.5 py-0.5 font-medium tabular-nums text-foreground">
+                {selectedLineSummaryText}
+              </span>
+              <span className="text-[0.65rem] text-muted-data">
+                {t("{independent} 个独立结果 · {rules} 条规则", {
+                  independent: selectedLineSummary.independentCount,
+                  rules: selectedLineSummary.memberCount,
+                })}
+              </span>
+            </div>
             <ul className="space-y-1">
-              {selectedLine.members.map((member) => (
+              {selectedLineSummary.groups.map((group) => (
                 <li
-                  key={member.segmentId}
-                  className="flex items-center justify-between gap-2 rounded-md bg-default-50 px-2 py-1"
+                  key={group.probeKey}
+                  className="rounded-md bg-default-50 px-2 py-1"
+                  data-globe-line-result={group.probeKey}
+                  data-globe-result-count={group.members.length}
+                  data-testid="globe-line-result"
                 >
-                  <span className="min-w-0 truncate text-foreground">
-                    {member.forwardName}
-                  </span>
-                  <span className="shrink-0 whitespace-nowrap text-[0.65rem] tabular-nums text-muted-data">
-                    {memberStatusText(member)}
-                  </span>
+                  <div className="flex items-center justify-between gap-2 text-[0.7rem]">
+                    <span className="font-medium tabular-nums text-foreground">
+                      {formatGlobeGroupResult(group)}
+                    </span>
+                    <span className="shrink-0 text-[0.65rem] text-muted-data">
+                      {t("{count} 条规则", { count: group.members.length })}
+                    </span>
+                  </div>
+                  <ul className="mt-1 space-y-0.5 border-t border-divider/70 pt-1">
+                    {group.members.map((member) => (
+                      <li
+                        key={member.segmentId}
+                        className="flex items-center justify-between gap-2"
+                        data-segment-id={member.segmentId}
+                        data-testid="globe-line-member"
+                      >
+                        <button
+                          aria-label={t("选择服务器 {name} 重新聚合", {
+                            name: serverName(member.sourceServerId),
+                          })}
+                          className="min-w-0 truncate text-left text-[0.68rem] text-default-700 hover:underline"
+                          title={`${member.forwardName} · ${serverName(member.sourceServerId)}`}
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onSelectionChange({
+                              kind: "server",
+                              serverId: member.sourceServerId,
+                            });
+                          }}
+                        >
+                          {member.forwardName}
+                        </button>
+                        <span className="shrink-0 whitespace-nowrap text-[0.65rem] tabular-nums text-muted-data">
+                          {memberStatusText(member)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
                 </li>
               ))}
             </ul>

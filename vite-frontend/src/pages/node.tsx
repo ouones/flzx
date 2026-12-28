@@ -77,6 +77,7 @@ import { useVisiblePolling } from "@/hooks/use-visible-polling";
 import { useNetworkSnapshot } from "@/hooks/use-network-snapshot";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
 import { loadStoredOrder, saveOrder } from "@/utils/order-storage";
+import { getRoleId, getUserId } from "@/utils/session";
 import { Node, NodeForm, NodeFilterMode } from "@/pages/node/types";
 import {
   getNodeReminderEnabled,
@@ -144,6 +145,8 @@ export default function NodePage({
 }) {
   const { t: tr } = useI18n();
   const { snapshot: networkSnapshot } = useNetworkSnapshot();
+  const tokenUserId = getUserId();
+  const tokenRoleId = getRoleId();
   const [globeSelection, setGlobeSelection] = useState<GlobeSelection | null>(
     null,
   );
@@ -1010,6 +1013,10 @@ export default function NodePage({
       }),
     [localNodes, networkSnapshot?.segments, networkSnapshot?.results],
   );
+
+  useEffect(() => {
+    setGlobeSelection(null);
+  }, [tokenUserId, tokenRoleId]);
 
   useEffect(() => {
     if (!globeSelection) return;

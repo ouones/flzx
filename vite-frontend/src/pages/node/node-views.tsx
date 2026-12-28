@@ -112,6 +112,8 @@ const NodeCardBody = memo(function NodeCardBody({
           ? "border-foreground bg-default-100"
           : "border-transparent bg-content1 hover:border-default-300"
       }`}
+      data-node-id={node.id}
+      data-testid="node-card"
       role="button"
       tabIndex={0}
       onClick={activate}

@@ -3,7 +3,12 @@ import type { ReactNode } from "react";
 
 import { Component, lazy, Suspense, useMemo, useState } from "react";
 
-import { selectionLabel, toggleGlobeSelection } from "./model.ts";
+import {
+  formatGlobeLineSummary,
+  globeLineSummary,
+  selectionLabel,
+  toggleGlobeSelection,
+} from "./model.ts";
 import { useGlobeCollapsed } from "./use-globe-collapsed";
 
 import { CountryFlag } from "@/components/country";
@@ -115,6 +120,9 @@ function GlobeFallbackList({
                     : "border-divider text-default-700 hover:bg-default-100"
                 }`}
                 data-globe-fallback-line={line.key}
+                data-globe-line-latency={formatGlobeLineSummary(
+                  globeLineSummary(line, selection),
+                )}
                 type="button"
                 onClick={() =>
                   pick({ kind: "line", from: line.from, to: line.to })
@@ -125,7 +133,8 @@ function GlobeFallbackList({
                   from: line.from,
                   to: line.to,
                 })}{" "}
-                · {line.members.length}
+                · {formatGlobeLineSummary(globeLineSummary(line, selection))} ·{" "}
+                {line.members.length}
               </button>
             );
           })}
@@ -200,6 +209,8 @@ export function NetworkGlobe({
     <section
       className={`overflow-hidden rounded-xl border border-divider bg-content1 shadow-panel ${className}`}
       data-globe-collapsed={collapsed ? "true" : "false"}
+      data-globe-page={pageKey}
+      data-globe-size={size}
       data-testid="network-globe"
     >
       <div className="flex min-h-11 flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 sm:px-4">
@@ -207,7 +218,7 @@ export function NetworkGlobe({
           <span className="text-sm font-medium text-foreground">{heading}</span>
           {scope === "visible" && (
             <span className="rounded bg-warning/10 px-1.5 py-0.5 text-[0.65rem] text-warning">
-              {t("可见范围")}
+              {t("可见路径")}
             </span>
           )}
           <span className="text-xs tabular-nums text-muted-data">

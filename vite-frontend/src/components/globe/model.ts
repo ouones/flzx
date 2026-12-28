@@ -5,6 +5,8 @@ import {
   REGION_NAMES,
   regionName,
 } from "../../lib/regions.ts";
+import { formatLatencyText } from "../../pages/forward/path-view.ts";
+import { probeKeyForParts } from "../../pages/forward/segment-latency.ts";
 
 import { REGION_COORDINATES } from "./region-coordinates.ts";
 
@@ -24,9 +26,19 @@ export interface GlobeSegmentInput {
   tunnelName?: string;
   paused?: boolean;
   linkState?: string;
+  protocols?: string[];
+  tcpSupported?: boolean;
+  probeKey?: string;
   entry: {
     id?: string;
     nodeId: number;
+    ip?: string;
+    addresses?: string[];
+    port?: number;
+    bindIp?: string;
+    wildcard?: boolean;
+    protocols?: string[];
+    tcpSupported?: boolean;
     countryCode?: string | null;
     countrySource?: string | null;
   };
@@ -35,6 +47,12 @@ export interface GlobeSegmentInput {
     countryCode?: string | null;
     countrySource?: string | null;
     count?: number;
+    index?: number;
+    ip?: string;
+    port?: number;
+    host?: string;
+    raw?: string;
+    kind?: string;
   };
 }
 
@@ -68,11 +86,16 @@ export interface GlobeSegmentRecord {
   segmentId: string;
   forwardId: number;
   forwardName: string;
+  tunnelId: number;
+  tunnelName: string;
+  probeKey: string;
   sourceServerId: number;
   sourceRegion: string | null;
   targetServerId: number | null;
   targetManaged: boolean;
   targetRegion: string | null;
+  targetIP: string;
+  targetPort: number;
   linkState: string;
   paused: boolean;
   offline: boolean;
@@ -95,10 +118,172 @@ export interface GlobeLine {
   segmentIds: string[];
   forwardIds: number[];
   serverIds: number[];
+  tunnelIds: number[];
   paused: boolean;
   hasPaused: boolean;
   offline: boolean;
   hasOffline: boolean;
+}
+
+export interface GlobeLineResultGroup {
+  probeKey: string;
+  status: string;
+  latencyMs: number | null;
+  paused: boolean;
+  offline: boolean;
+  members: GlobeLineMember[];
+  segmentIds: string[];
+  forwardIds: number[];
+  serverIds: number[];
+}
+
+export interface GlobeLineSummary {
+  groups: GlobeLineResultGroup[];
+  independentCount: number;
+  memberCount: number;
+  status: string;
+  latencyMs: number | null;
+}
+
+const GLOBE_STATUS_LABELS: Record<string, string> = {
+  untested: "—",
+  ok: "—",
+  timeout: "超时",
+  failed: "检测失败",
+  busy: "检测繁忙",
+  expired: "已过期",
+  paused: "暂停",
+  offline: "离线",
+  unsupported: "不支持 TCP 检测",
+};
+
+export function globeMemberEffectiveStatus(
+  member: Pick<GlobeSegmentRecord, "paused" | "offline" | "status">,
+): string {
+  if (member.paused || member.status === "paused") return "paused";
+  if (member.offline || member.status === "offline") return "offline";
+  if (member.status === "unsupported") return "unsupported";
+
+  return member.status || "untested";
+}
+
+export function globeMemberResultLabel(
+  member: Pick<
+    GlobeSegmentRecord,
+    "paused" | "offline" | "status" | "latencyMs"
+  >,
+): string {
+  const status = globeMemberEffectiveStatus(member);
+
+  if (status === "ok") {
+    return typeof member.latencyMs === "number"
+      ? formatLatencyText(member.latencyMs)
+      : "—";
+  }
+
+  return GLOBE_STATUS_LABELS[status] ?? "—";
+}
+
+function selectionMembers(
+  members: GlobeLineMember[],
+  selection?: GlobeSelection | null,
+): GlobeLineMember[] {
+  if (!selection || selection.kind !== "server") return members;
+
+  return members.filter(
+    (member) =>
+      member.sourceServerId === selection.serverId ||
+      (member.targetManaged && member.targetServerId === selection.serverId),
+  );
+}
+
+export function globeLineSummary(
+  input: GlobeLine | GlobeLineMember[],
+  selection?: GlobeSelection | null,
+): GlobeLineSummary {
+  const members = selectionMembers(
+    Array.isArray(input) ? input : input.members,
+    selection,
+  );
+  const groups: GlobeLineResultGroup[] = [];
+  const byKey = new Map<string, GlobeLineResultGroup>();
+
+  for (const member of members) {
+    let group = byKey.get(member.probeKey);
+
+    if (!group) {
+      group = {
+        probeKey: member.probeKey,
+        status: "untested",
+        latencyMs: null,
+        paused: false,
+        offline: false,
+        members: [],
+        segmentIds: [],
+        forwardIds: [],
+        serverIds: [],
+      };
+      byKey.set(member.probeKey, group);
+      groups.push(group);
+    }
+    group.members.push(member);
+    group.segmentIds.push(member.segmentId);
+    if (!group.forwardIds.includes(member.forwardId)) {
+      group.forwardIds.push(member.forwardId);
+    }
+    for (const serverId of [
+      member.sourceServerId,
+      ...(member.targetServerId != null ? [member.targetServerId] : []),
+    ]) {
+      if (!group.serverIds.includes(serverId)) group.serverIds.push(serverId);
+    }
+  }
+
+  for (const group of groups) {
+    const representative =
+      group.members.find((member) => !member.paused) ?? group.members[0];
+    const status = globeMemberEffectiveStatus(representative);
+
+    group.status = status;
+    group.latencyMs =
+      status === "ok" && typeof representative.latencyMs === "number"
+        ? representative.latencyMs
+        : null;
+    group.paused = status === "paused";
+    group.offline = status === "offline";
+  }
+
+  const single = groups.length === 1 ? groups[0] : null;
+
+  return {
+    groups,
+    independentCount: groups.length,
+    memberCount: members.length,
+    status: single ? single.status : groups.length > 1 ? "multiple" : "empty",
+    latencyMs: single?.latencyMs ?? null,
+  };
+}
+
+export function formatGlobeLineSummary(summary: GlobeLineSummary): string {
+  if (summary.independentCount === 0) return "—";
+  if (summary.independentCount > 1) {
+    return `${summary.independentCount} 条线路`;
+  }
+  const group = summary.groups[0];
+
+  if (group.status === "ok" && typeof group.latencyMs === "number") {
+    return formatLatencyText(group.latencyMs);
+  }
+
+  return GLOBE_STATUS_LABELS[group.status] ?? "—";
+}
+
+export function formatGlobeGroupResult(group: GlobeLineResultGroup): string {
+  if (group.status === "ok" && typeof group.latencyMs === "number") {
+    return formatLatencyText(group.latencyMs);
+  }
+
+  return GLOBE_STATUS_LABELS[group.status] ?? "—";
 }
 
 export type GlobeSelection =
@@ -224,15 +409,33 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
       sourceServer.offline ||
       Boolean(targetServer?.offline) ||
       resultStatus === "offline";
+    const hasProbeFields =
+      segment.target?.ip !== undefined || segment.target?.port !== undefined;
+    const probeKey =
+      segment.probeKey ??
+      (hasProbeFields
+        ? probeKeyForParts(
+            segment.entry.nodeId,
+            segment.target?.ip,
+            segment.target?.port,
+            segment.protocols,
+            segment.tcpSupported,
+          )
+        : `segment:${segment.id}`);
     const record: GlobeSegmentRecord = {
       segmentId: segment.id,
       forwardId: segment.forwardId,
       forwardName: segment.forwardName,
+      tunnelId: segment.tunnelId ?? 0,
+      tunnelName: segment.tunnelName ?? "",
+      probeKey,
       sourceServerId: sourceServer.id,
       sourceRegion: sourceServer.regionCode,
       targetServerId: targetServer ? targetServer.id : null,
       targetManaged,
       targetRegion: targetServer?.regionCode ?? null,
+      targetIP: segment.target?.ip ?? "",
+      targetPort: segment.target?.port ?? 0,
       linkState: segment.linkState ?? "terminal",
       paused,
       offline,
@@ -274,6 +477,13 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
             member.sourceServerId,
             ...(member.targetServerId != null ? [member.targetServerId] : []),
           ]),
+        ),
+      ),
+      tunnelIds: Array.from(
+        new Set(
+          members
+            .map((member) => member.tunnelId)
+            .filter((tunnelId) => tunnelId > 0),
         ),
       ),
       paused: members.length > 0 && members.every((member) => member.paused),
@@ -356,6 +566,21 @@ export function selectionMatchesForward(
   }
 
   return forwardIds;
+}
+
+export function selectionMatchesTunnelIds(
+  model: GlobeModel,
+  selection: GlobeSelection,
+): Set<number> {
+  const tunnelIds = new Set<number>();
+
+  for (const segment of model.segments) {
+    if (segmentMatchesSelection(segment, selection) && segment.tunnelId > 0) {
+      tunnelIds.add(segment.tunnelId);
+    }
+  }
+
+  return tunnelIds;
 }
 
 export function selectionLabel(

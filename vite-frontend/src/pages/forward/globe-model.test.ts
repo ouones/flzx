@@ -10,8 +10,11 @@ import { REGION_NAMES } from "../../lib/regions.ts";
 import { REGION_COORDINATES } from "../../components/globe/region-coordinates.ts";
 import {
   buildGlobeModel,
+  formatGlobeLineSummary,
+  globeLineSummary,
   selectionMatchesForward,
   selectionMatchesServer,
+  selectionMatchesTunnelIds,
 } from "../../components/globe/model.ts";
 
 const servers: GlobeServerInput[] = [
@@ -234,4 +237,212 @@ test("server selection filters by region, exact server, line endpoints and unloc
   assert.deepEqual(idsFor({ kind: "line", from: "JP", to: "US" }), [3, 4]);
   assert.deepEqual(idsFor({ kind: "line", from: "SG", to: "SG" }), [7]);
   assert.deepEqual(idsFor({ kind: "unlocated" }), [5, 6]);
+});
+
+function probeSegment(
+  id: string,
+  forwardId: number,
+  sourceNodeId: number,
+  targetNodeId: number,
+  options: {
+    targetIp?: string;
+    targetPort?: number;
+    protocols?: string[];
+    tcpSupported?: boolean;
+    tunnelId?: number;
+    forwardName?: string;
+  } = {},
+): GlobeSegmentInput {
+  return {
+    id,
+    forwardId,
+    forwardName: options.forwardName ?? `rule-${forwardId}`,
+    tunnelId: options.tunnelId ?? 1,
+    tunnelName: `tunnel-${options.tunnelId ?? 1}`,
+    paused: false,
+    linkState: "terminal",
+    protocols: options.protocols ?? ["tcp", "udp"],
+    tcpSupported: options.tcpSupported ?? true,
+    entry: {
+      id: `entry-${id}`,
+      nodeId: sourceNodeId,
+      ip: `192.0.2.${sourceNodeId}`,
+      port: 30000 + forwardId,
+      addresses: [`192.0.2.${sourceNodeId}`],
+      bindIp: "",
+      wildcard: true,
+      protocols: options.protocols ?? ["tcp", "udp"],
+      tcpSupported: options.tcpSupported ?? true,
+    },
+    target: {
+      nodeId: targetNodeId,
+      ip: options.targetIp ?? "198.51.100.8",
+      port: options.targetPort ?? 22001,
+      host: options.targetIp ?? "198.51.100.8",
+      raw: `${options.targetIp ?? "198.51.100.8"}:${options.targetPort ?? 22001}`,
+      count: 1,
+      index: 0,
+      kind: "ip",
+    },
+  };
+}
+
+test("30 shared-probe rules show one latency while independent equal results show a count", () => {
+  const shared = Array.from({ length: 30 }, (_, index) =>
+    probeSegment(
+      `shared-${index + 1}`,
+      index + 1,
+      1,
+      3,
+      index === 1
+        ? { targetIp: "[::ffff:198.51.100.8]", targetPort: 22001 }
+        : {},
+    ),
+  );
+  const independent = probeSegment("independent", 31, 1, 3, {
+    targetIp: "198.51.100.8",
+    targetPort: 22002,
+  });
+  const results = Object.fromEntries(
+    [...shared, independent].map((item) => [
+      item.id,
+      { status: "ok", latencyMs: 42 },
+    ]),
+  );
+  const model = buildGlobeModel({
+    servers,
+    segments: [...shared, independent],
+    results,
+  });
+  const line = model.lines.find((item) => item.key === "HK>JP");
+
+  assert.ok(line);
+  const sharedOnly = buildGlobeModel({
+    servers,
+    segments: shared,
+    results,
+  }).lines.find((item) => item.key === "HK>JP");
+
+  assert.ok(sharedOnly);
+  const sharedSummary = globeLineSummary(sharedOnly);
+
+  assert.equal(sharedSummary.independentCount, 1);
+  assert.equal(sharedSummary.memberCount, 30);
+  assert.equal(sharedSummary.groups[0].members.length, 30);
+  assert.equal(sharedSummary.groups[0].forwardIds.length, 30);
+  assert.equal(formatGlobeLineSummary(sharedSummary), "42 ms");
+
+  const independentSummary = globeLineSummary(line);
+
+  assert.equal(independentSummary.independentCount, 2);
+  assert.equal(formatGlobeLineSummary(independentSummary), "2 条线路");
+  assert.deepEqual(
+    independentSummary.groups.map((group) => group.members.length),
+    [30, 1],
+  );
+});
+
+test("selecting a single server re-aggregates results without averaging", () => {
+  const segments = [
+    probeSegment("a", 1, 1, 3, { targetPort: 22001 }),
+    probeSegment("b", 2, 2, 3, { targetPort: 22001 }),
+  ];
+  const model = buildGlobeModel({
+    servers,
+    segments,
+    results: {
+      a: { status: "ok", latencyMs: 42 },
+      b: { status: "ok", latencyMs: 48 },
+    },
+  });
+  const line = model.lines.find((item) => item.key === "HK>JP");
+
+  assert.ok(line);
+  assert.equal(formatGlobeLineSummary(globeLineSummary(line)), "2 条线路");
+  const first = globeLineSummary(line, { kind: "server", serverId: 1 });
+  const second = globeLineSummary(line, { kind: "server", serverId: 2 });
+
+  assert.equal(first.independentCount, 1);
+  assert.equal(formatGlobeLineSummary(first), "42 ms");
+  assert.equal(second.independentCount, 1);
+  assert.equal(formatGlobeLineSummary(second), "48 ms");
+  assert.notEqual(formatGlobeLineSummary(first), "45 ms");
+});
+
+test("untested and failed line summaries keep distinguishishable status labels", () => {
+  const untested = buildGlobeModel({
+    servers,
+    segments: [probeSegment("u", 1, 1, 3)],
+    results: { u: { status: "untested", latencyMs: null } },
+  }).lines[0];
+
+  assert.equal(formatGlobeLineSummary(globeLineSummary(untested)), "—");
+  assert.equal(globeLineSummary(untested).status, "untested");
+
+  const failed = buildGlobeModel({
+    servers,
+    segments: [probeSegment("f", 1, 1, 3)],
+    results: { f: { status: "failed", latencyMs: null, message: "拒绝" } },
+  }).lines[0];
+
+  assert.equal(formatGlobeLineSummary(globeLineSummary(failed)), "检测失败");
+  assert.equal(globeLineSummary(failed).status, "failed");
+
+  const mixed = buildGlobeModel({
+    servers,
+    segments: [
+      probeSegment("mix-a", 1, 1, 3, { targetPort: 22001 }),
+      probeSegment("mix-b", 2, 2, 3, { targetPort: 22001 }),
+    ],
+    results: {
+      "mix-a": { status: "untested", latencyMs: null },
+      "mix-b": { status: "failed", latencyMs: null },
+    },
+  }).lines.find((item) => item.key === "HK>JP");
+
+  assert.ok(mixed);
+  assert.equal(formatGlobeLineSummary(globeLineSummary(mixed)), "2 条线路");
+});
+
+test("globe selection maps to tunnels carrying the matched rules", () => {
+  const segments = [
+    probeSegment("t1", 1, 1, 3, {
+      tunnelId: 101,
+      targetPort: 22001,
+    }),
+    probeSegment("t2", 2, 2, 3, {
+      tunnelId: 102,
+      targetPort: 22001,
+    }),
+    probeSegment("t3", 3, 3, 7, {
+      tunnelId: 103,
+      targetPort: 443,
+    }),
+  ];
+  const model = buildGlobeModel({ servers, segments });
+  const lineIds = selectionMatchesTunnelIds(model, {
+    kind: "line",
+    from: "HK",
+    to: "JP",
+  });
+
+  assert.deepEqual([...lineIds].sort(), [101, 102]);
+  assert.deepEqual(
+    [
+      ...selectionMatchesTunnelIds(model, {
+        kind: "server",
+        serverId: 3,
+      }),
+    ].sort(),
+    [101, 102, 103],
+  );
+  assert.deepEqual(
+    [
+      ...selectionMatchesTunnelIds(model, {
+        kind: "region",
+        regionCode: "HK",
+      }),
+    ].sort(),
+    [101, 102],
+  );
 });
