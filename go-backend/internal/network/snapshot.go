@@ -55,6 +55,49 @@ type entryState struct {
 	paused  bool
 }
 
+type targetKey struct {
+	forwardID int64
+	index     int
+}
+
+type TargetSpec struct {
+	Index int
+	Raw   string
+	Host  string
+	Port  int
+}
+
+// ParseTargetSpecs exposes the same target splitting and parsing rules used by
+// the snapshot builder so write validation and lifecycle cleanup stay aligned.
+func ParseTargetSpecs(raw string) []TargetSpec {
+	raws := splitTargets(raw)
+	out := make([]TargetSpec, 0, len(raws))
+	for i, item := range raws {
+		host, port, err := parseTarget(item)
+		if err != nil || port <= 0 {
+			port = 0
+		}
+		out = append(out, TargetSpec{Index: i, Raw: item, Host: host, Port: port})
+	}
+	return out
+}
+
+func NormalizeTargetHost(host string) string {
+	host = strings.Trim(strings.TrimSpace(host), "[]")
+	if ip, ok := normalizeIP(host); ok {
+		return ip
+	}
+	return strings.ToLower(host)
+}
+
+func FormatHostPort(host string, port int) string {
+	host = strings.Trim(strings.TrimSpace(host), "[]")
+	if host == "" {
+		return ""
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port))
+}
+
 type resolvedTarget struct {
 	index int
 	raw   string
@@ -262,6 +305,9 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 	results := make(map[string]SegmentResult)
 	segments := make([]Segment, 0)
 	var links []Link
+	targetByForward := make(map[int64][]resolvedTarget)
+	segmentsByTarget := make(map[targetKey][]string)
+	autoLinkedSegments := make(map[string]bool)
 
 	for _, f := range forwards {
 		if err := ctx.Err(); err != nil {
@@ -297,6 +343,7 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 			}
 			parsedTargets = append(parsedTargets, rt)
 		}
+		targetByForward[f.ID] = parsedTargets
 
 		for _, es := range entriesByForward[f.ID] {
 			if es == nil {
@@ -314,6 +361,7 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 					seg := buildSegment(f, tunnelName, es, rt, len(parsedTargets), 0, "unresolved", entry.Protocols, nil, visibleNodes, nodeByAddress, in.ResolveLocation)
 					seg.ID = fmt.Sprintf("%s-t%d-host:%s:%d", entry.ID, rt.index, strings.ToLower(rt.host), rt.port)
 					segments = append(segments, seg)
+					segmentsByTarget[targetKey{f.ID, rt.index}] = append(segmentsByTarget[targetKey{f.ID, rt.index}], seg.ID)
 					continue
 				}
 				for ipIdx, ip := range rt.ips {
@@ -335,11 +383,56 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 								UpstreamSegmentID: seg.ID,
 								EntryID:           downstreamID,
 								ForwardID:         downstream.forward.ID,
+								Source:            "auto",
 							})
+							autoLinkedSegments[seg.ID] = true
 						}
 					}
 					segments = append(segments, seg)
+					segmentsByTarget[targetKey{f.ID, rt.index}] = append(segmentsByTarget[targetKey{f.ID, rt.index}], seg.ID)
 				}
+			}
+		}
+	}
+
+	if len(in.PortLinks) > 0 {
+		orderedLinks := append([]PortLink(nil), in.PortLinks...)
+		sort.SliceStable(orderedLinks, func(i, j int) bool { return orderedLinks[i].ID < orderedLinks[j].ID })
+		for _, pl := range orderedLinks {
+			if err := ctx.Err(); err != nil {
+				return Snapshot{}, err
+			}
+			if pl.UpstreamTargetIndex < 0 || pl.DownstreamForwardID == pl.UpstreamForwardID {
+				continue
+			}
+			targets := targetByForward[pl.UpstreamForwardID]
+			if pl.UpstreamTargetIndex >= len(targets) {
+				continue
+			}
+			rt := targets[pl.UpstreamTargetIndex]
+			if NormalizeTargetHost(rt.host) != pl.UpstreamHost || rt.port != pl.UpstreamPort {
+				continue
+			}
+			downstreamID := fmt.Sprintf("f%d-n%d-p%d", pl.DownstreamForwardID, pl.DownstreamNodeID, pl.DownstreamPort)
+			downstream, ok := entryByID[downstreamID]
+			if !ok || downstream == nil {
+				continue
+			}
+			for _, segID := range segmentsByTarget[targetKey{pl.UpstreamForwardID, pl.UpstreamTargetIndex}] {
+				if autoLinkedSegments[segID] {
+					continue
+				}
+				index := pl.UpstreamTargetIndex
+				links = append(links, Link{
+					UpstreamSegmentID:   segID,
+					EntryID:             downstreamID,
+					ForwardID:           downstream.forward.ID,
+					Source:              "manual",
+					MarkerID:            pl.ID,
+					UpstreamForwardID:   pl.UpstreamForwardID,
+					UpstreamTargetIndex: &index,
+					UpstreamTarget:      FormatHostPort(rt.host, rt.port),
+				})
 			}
 		}
 	}
@@ -353,7 +446,13 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 		if links[i].EntryID != links[j].EntryID {
 			return links[i].EntryID < links[j].EntryID
 		}
-		return links[i].ForwardID < links[j].ForwardID
+		if links[i].ForwardID != links[j].ForwardID {
+			return links[i].ForwardID < links[j].ForwardID
+		}
+		if links[i].Source != links[j].Source {
+			return links[i].Source < links[j].Source
+		}
+		return links[i].MarkerID < links[j].MarkerID
 	})
 
 	nodes := make([]NodeRef, 0, len(visibleNodes))
@@ -786,7 +885,13 @@ func computeRevision(scope string, in Input, nodes []NodeRef, segments []Segment
 		if canonicalLinks[i].UpstreamSegmentID != canonicalLinks[j].UpstreamSegmentID {
 			return canonicalLinks[i].UpstreamSegmentID < canonicalLinks[j].UpstreamSegmentID
 		}
-		return canonicalLinks[i].EntryID < canonicalLinks[j].EntryID
+		if canonicalLinks[i].EntryID != canonicalLinks[j].EntryID {
+			return canonicalLinks[i].EntryID < canonicalLinks[j].EntryID
+		}
+		if canonicalLinks[i].Source != canonicalLinks[j].Source {
+			return canonicalLinks[i].Source < canonicalLinks[j].Source
+		}
+		return canonicalLinks[i].MarkerID < canonicalLinks[j].MarkerID
 	})
 	payload := hashPayload{
 		Scope:     scope,

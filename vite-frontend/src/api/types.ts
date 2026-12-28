@@ -352,6 +352,37 @@ export interface NetworkLinkApiItem {
   upstreamSegmentId: string;
   entryId: string;
   forwardId: number;
+  source?: "auto" | "manual";
+  markerId?: number;
+  upstreamForwardId?: number;
+  upstreamTargetIndex?: number;
+  upstreamTarget?: string;
+}
+
+export interface NetworkPortLinkTargetApiItem {
+  index: number;
+  raw: string;
+  host: string;
+  port: number;
+}
+
+export interface NetworkPortLinkCandidateApiItem {
+  entryId: string;
+  forwardId: number;
+  forwardName: string;
+  nodeId: number;
+  nodeName: string;
+  ip: string;
+  addresses: string[];
+  port: number;
+  protocols: string[];
+  tcpSupported: boolean;
+  remoteAddr?: string;
+}
+
+export interface NetworkPortLinkCandidatesApiData {
+  targets: NetworkPortLinkTargetApiItem[];
+  candidates: NetworkPortLinkCandidateApiItem[];
 }
 
 export interface NetworkSegmentResultApiItem {

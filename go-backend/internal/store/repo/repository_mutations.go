@@ -858,18 +858,23 @@ func (r *Repository) UpdateForward(id int64, name string, tunnelID int64, remote
 		return err
 	}
 	_, proxyProtocolSend = NormalizeForwardProxyProtocol(proxyProtocol, proxyProtocolReceive, proxyProtocolSend)
-	return r.db.Model(&model.Forward{}).
-		Where("id = ?", id).
-		Updates(map[string]interface{}{
-			"name":                   name,
-			"tunnel_id":              tunnelID,
-			"remote_addr":            remoteAddr,
-			"strategy":               strategy,
-			"proxy_protocol":         proxyProtocol,
-			"proxy_protocol_receive": proxyProtocolReceive,
-			"proxy_protocol_send":    proxyProtocolSend,
-			"updated_time":           now,
-		}).Error
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&model.Forward{}).
+			Where("id = ?", id).
+			Updates(map[string]interface{}{
+				"name":                   name,
+				"tunnel_id":              tunnelID,
+				"remote_addr":            remoteAddr,
+				"strategy":               strategy,
+				"proxy_protocol":         proxyProtocol,
+				"proxy_protocol_receive": proxyProtocolReceive,
+				"proxy_protocol_send":    proxyProtocolSend,
+				"updated_time":           now,
+			}).Error; err != nil {
+			return err
+		}
+		return reconcileForwardPortLinksUpstreamTx(tx, id, remoteAddr)
+	})
 }
 
 func (r *Repository) UpdateForwardTunnel(forwardID, tunnelID int64, now int64) error {
@@ -924,19 +929,21 @@ func (r *Repository) ReplaceForwardPorts(forwardID int64, entries []struct {
 		if err := tx.Where("forward_id = ?", forwardID).Delete(&model.ForwardPort{}).Error; err != nil {
 			return err
 		}
-		if len(entries) == 0 {
-			return nil
+		if len(entries) > 0 {
+			rows := make([]model.ForwardPort, 0, len(entries))
+			for _, e := range entries {
+				rows = append(rows, model.ForwardPort{
+					ForwardID: forwardID,
+					NodeID:    e.NodeID,
+					Port:      e.Port,
+					InIP:      sql.NullString{String: e.InIP, Valid: e.InIP != ""},
+				})
+			}
+			if err := tx.Create(&rows).Error; err != nil {
+				return err
+			}
 		}
-		rows := make([]model.ForwardPort, 0, len(entries))
-		for _, e := range entries {
-			rows = append(rows, model.ForwardPort{
-				ForwardID: forwardID,
-				NodeID:    e.NodeID,
-				Port:      e.Port,
-				InIP:      sql.NullString{String: e.InIP, Valid: e.InIP != ""},
-			})
-		}
-		return tx.Create(&rows).Error
+		return reconcileForwardPortLinksDownstreamTx(tx, forwardID)
 	})
 }
 

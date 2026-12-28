@@ -3,8 +3,10 @@ import type {
   NetworkSnapshotApiData,
 } from "@/api/types";
 import type { PathNodeGroup, PathRuleEntry } from "@/pages/forward/path-view";
+import type { PortLinkMarkerInfo } from "@/pages/forward/port-link";
 
 import { useMemo, useState } from "react";
+import { Link2 } from "lucide-react";
 
 import { CountryFlag } from "@/components/country";
 import { useI18n } from "@/i18n";
@@ -24,13 +26,97 @@ interface NetworkPathViewProps {
   snapshot: NetworkSnapshotApiData;
   onOpenSheet: (forwardId: number) => void;
   filterForwardIds?: Set<number>;
+  onUnmarkPortLink?: (marker: PortLinkMarkerInfo) => void;
 }
 
 interface EntryLabelInfo {
   entryId: string;
+  forwardId: number;
   nodeName: string;
   address: string;
   forwardName: string;
+}
+
+interface ManualLinkIndicatorProps {
+  marker: PortLinkMarkerInfo;
+  upstreamAddress: string;
+  downstreamAddress: string;
+  onUnmark?: (marker: PortLinkMarkerInfo) => void;
+}
+
+function ManualLinkIndicator({
+  marker,
+  upstreamAddress,
+  downstreamAddress,
+  onUnmark,
+}: ManualLinkIndicatorProps) {
+  const [hovered, setHovered] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const open = hovered || pinned;
+  const direction = `${upstreamAddress || marker.upstreamTarget || "-"} → ${downstreamAddress || marker.downstreamAddress || "-"}`;
+
+  return (
+    <div
+      className="mt-2"
+      data-testid="network-manual-connector"
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+    >
+      <div className="flex items-center gap-1.5 text-[0.7rem] text-primary">
+        <span
+          aria-hidden="true"
+          className="h-px min-w-4 flex-1 border-t border-dashed border-primary/60"
+        />
+        <button
+          aria-expanded={open}
+          aria-label={`端口已互联 ${direction}`}
+          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-dashed border-primary/60 bg-primary/5 px-1.5 py-0.5 text-[0.7rem] font-medium text-primary transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          data-testid="network-manual-link"
+          type="button"
+          onBlur={() => setHovered(false)}
+          onClick={(event) => {
+            event.stopPropagation();
+            setPinned(true);
+          }}
+          onFocus={() => setHovered(true)}
+        >
+          <Link2 aria-hidden="true" className="h-3.5 w-3.5" />
+          <span>端口已互联</span>
+        </button>
+        <span
+          aria-hidden="true"
+          className="h-px min-w-4 flex-1 border-t border-dashed border-primary/60"
+        />
+      </div>
+      {open && (
+        <div
+          className="mt-1.5 rounded-lg border border-dashed border-primary/40 bg-primary/5 px-2.5 py-2 text-[0.7rem] text-default-700"
+          data-testid="network-manual-link-detail"
+          role="tooltip"
+        >
+          <div className="font-medium text-foreground">端口已互联</div>
+          <div className="mt-0.5 break-all font-mono text-[0.6875rem]">
+            {direction}
+          </div>
+          <div className="mt-0.5 text-muted-data">
+            此段转发由外部服务提供，已手动标记。
+          </div>
+          {onUnmark && (
+            <button
+              className="mt-1.5 rounded-md border border-danger/40 px-2 py-0.5 text-[0.6875rem] text-danger hover:bg-danger/5"
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onUnmark(marker);
+              }}
+            >
+              解除标记
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 interface SelectionTrace {
@@ -69,6 +155,7 @@ export function NetworkPathView({
   snapshot,
   onOpenSheet,
   filterForwardIds,
+  onUnmarkPortLink,
 }: NetworkPathViewProps) {
   const { t: tr } = useI18n();
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
@@ -106,6 +193,7 @@ export function NetworkPathView({
       if (!map.has(seg.entry.id)) {
         map.set(seg.entry.id, {
           entryId: seg.entry.id,
+          forwardId: seg.forwardId,
           nodeName: seg.entry.nodeName,
           address: entryAddress(seg),
           forwardName: seg.forwardName,
@@ -417,6 +505,40 @@ export function NetworkPathView({
                     <SegmentLatencyControl compact item={latencyItem} />
                   </div>
                 </div>
+                {branch.manual &&
+                  branch.markerId != null &&
+                  branch.downstreamEntryId &&
+                  (() => {
+                    const downstreamInfo = entryInfoById.get(
+                      branch.downstreamEntryId,
+                    );
+                    const upstreamAddress =
+                      branch.upstreamTarget ||
+                      branch.targetAddress ||
+                      branch.targetLabel;
+                    const downstreamAddress =
+                      downstreamInfo?.address || branch.downstreamEntryId;
+                    const marker: PortLinkMarkerInfo = {
+                      id: branch.markerId,
+                      upstreamForwardId:
+                        branch.upstreamForwardId ?? member.forwardId,
+                      downstreamForwardId: downstreamInfo?.forwardId ?? 0,
+                      upstreamForwardName: member.forwardName,
+                      downstreamForwardName: downstreamInfo?.forwardName,
+                      upstreamTarget: upstreamAddress,
+                      downstreamEntryId: branch.downstreamEntryId,
+                      downstreamAddress,
+                    };
+
+                    return (
+                      <ManualLinkIndicator
+                        downstreamAddress={downstreamAddress}
+                        marker={marker}
+                        upstreamAddress={upstreamAddress}
+                        onUnmark={onUnmarkPortLink}
+                      />
+                    );
+                  })()}
               </div>
             );
           })}

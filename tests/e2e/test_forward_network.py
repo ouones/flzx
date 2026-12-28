@@ -670,3 +670,298 @@ def test_large_snapshot_renders_bounded_and_remains_operable(page: Page, fronten
     rows = page.locator("main .list-row")
     expect(rows).to_have_count(1)
     expect(rows.first).to_contain_text("Rule 9999")
+
+
+def markable_snapshot():
+    up_entry = entry("f101-n1-p31001", 101, 1, "HK-01", "192.0.2.120", 10001)
+    down_entry = entry("f102-n2-p30001", 102, 2, "JP-01", "192.0.2.150", 30001)
+    up = segment(
+        "f101-n1-p31001-t0-ip:198.51.100.160:20001",
+        101,
+        "120 -> 160",
+        up_entry,
+        target("198.51.100.160", 20001, "198.51.100.160:20001"),
+        "terminal",
+    )
+    down = segment(
+        "f102-n2-p30001-t0-ip:198.51.100.50:40001",
+        102,
+        "150 -> 50",
+        down_entry,
+        target("198.51.100.50", 40001, "198.51.100.50:40001"),
+        "terminal",
+    )
+    return {
+        "revision": "mark-0",
+        "scope": "full",
+        "generatedAt": 1,
+        "nodes": [
+            {"id": 1, "name": "HK-01", "status": 1},
+            {"id": 2, "name": "JP-01", "status": 1},
+        ],
+        "segments": [up, down],
+        "links": [],
+        "results": {
+            up["id"]: {"status": "ok", "latencyMs": 42},
+            down["id"]: {"status": "ok", "latencyMs": 82},
+        },
+    }
+
+
+def markable_forward_list():
+    base = forward_list()[0]
+    return [
+        {
+            **base,
+            "id": 101,
+            "name": "120 -> 160",
+            "inIp": "192.0.2.120:10001",
+            "inPort": 10001,
+            "remoteAddr": "198.51.100.160:20001",
+        },
+        {
+            **base,
+            "id": 102,
+            "name": "150 -> 50",
+            "inIp": "192.0.2.150:30001",
+            "inPort": 30001,
+            "remoteAddr": "198.51.100.50:40001",
+        },
+    ]
+
+
+def install_markable_mocks(page: Page):
+    state = {"snapshot": markable_snapshot(), "nextMarker": 77}
+
+    def candidates_for(body):
+        return {
+            "targets": [
+                {
+                    "index": 0,
+                    "raw": "198.51.100.160:20001",
+                    "host": "198.51.100.160",
+                    "port": 20001,
+                }
+            ],
+            "candidates": [
+                {
+                    "entryId": "f102-n2-p30001",
+                    "forwardId": 102,
+                    "forwardName": "150 -> 50",
+                    "nodeId": 2,
+                    "nodeName": "JP-01",
+                    "ip": "192.0.2.150",
+                    "addresses": ["192.0.2.150"],
+                    "port": 30001,
+                    "protocols": ["tcp", "udp"],
+                    "tcpSupported": True,
+                    "remoteAddr": "198.51.100.50:40001",
+                }
+            ],
+        }
+
+    data = {
+        "session/current": {
+            "userId": 1,
+            "role_id": 0,
+            "name": "admin_user",
+            "expiresAt": 4102444800000,
+        },
+        "forward/list": markable_forward_list(),
+        "tunnel/user/tunnel": [
+            {
+                "id": 1,
+                "name": "tunnel",
+                "portRangeMin": 30000,
+                "portRangeMax": 39999,
+                "portRanges": [{"min": 30000, "max": 39999}],
+                "type": 1,
+            }
+        ],
+        "tunnel/list": [
+            {
+                "id": 1,
+                "name": "tunnel",
+                "type": 1,
+                "status": 1,
+                "inNodeId": [
+                    {"chainType": 1, "inx": 1, "nodeId": 1, "strategy": "round"}
+                ],
+            }
+        ],
+        "node/list": [
+            {
+                "id": 1,
+                "name": "HK-01",
+                "status": 1,
+                "serverIp": "192.0.2.120",
+                "serverIpV4": "192.0.2.120",
+                "serverIpV6": "",
+            },
+            {
+                "id": 2,
+                "name": "JP-01",
+                "status": 1,
+                "serverIp": "192.0.2.150",
+                "serverIpV4": "192.0.2.150",
+                "serverIpV6": "",
+            },
+        ],
+    }
+
+    def handle(route):
+        request = route.request
+        path = request.url.split("/api/v1/")[1].split("?")[0]
+        body = {}
+        if request.post_data:
+            try:
+                body = request.post_data_json or {}
+            except Exception:
+                body = {}
+        if path == "network/snapshot":
+            route.fulfill(
+                json={"code": 0, "msg": "", "data": state["snapshot"]}
+            )
+            return
+        if path == "network/port-link/candidates":
+            route.fulfill(
+                json={"code": 0, "msg": "", "data": candidates_for(body)}
+            )
+            return
+        if path == "network/port-link/create":
+            marker_id = state["nextMarker"]
+            state["nextMarker"] += 1
+            assert body["upstreamForwardId"] == 101
+            assert body["upstreamTargetIndex"] == 0
+            assert body["downstreamEntryId"] == "f102-n2-p30001"
+            up = state["snapshot"]["segments"][0]
+            down = state["snapshot"]["segments"][1]
+            state["snapshot"]["links"] = [
+                {
+                    "upstreamSegmentId": up["id"],
+                    "entryId": down["entry"]["id"],
+                    "forwardId": down["forwardId"],
+                    "source": "manual",
+                    "markerId": marker_id,
+                    "upstreamForwardId": up["forwardId"],
+                    "upstreamTargetIndex": 0,
+                    "upstreamTarget": "198.51.100.160:20001",
+                }
+            ]
+            state["snapshot"]["revision"] = f"mark-{marker_id}"
+            route.fulfill(
+                json={
+                    "code": 0,
+                    "msg": "",
+                    "data": {"id": marker_id},
+                }
+            )
+            return
+        if path == "network/port-link/delete":
+            assert body["id"] == 77
+            state["snapshot"]["links"] = []
+            state["snapshot"]["revision"] = "mark-deleted"
+            route.fulfill(json={"code": 0, "msg": "", "data": None})
+            return
+        payload = data.get(path, [])
+        route.fulfill(json={"code": 0, "msg": "", "data": payload})
+
+    page.route("**/api/v1/**", handle)
+    return state
+
+
+def perform_mark(page: Page, frontend_url: str):
+    install_markable_mocks(page)
+    page.goto(f"{frontend_url}/forward")
+    expect(page.get_by_test_id("network-path-view")).to_be_visible(timeout=10000)
+    expect(page.get_by_test_id("network-manual-link")).to_have_count(0)
+    card = page.get_by_test_id("network-rule-card").filter(has_text="120 -> 160")
+    card.get_by_role("button", name="打开规则 120 -> 160").click()
+    page.get_by_role("button", name="标记端口已互联", exact=True).click()
+    modal = page.get_by_test_id("port-link-modal")
+    expect(modal).to_be_visible()
+    expect(modal).to_contain_text(
+        "如果你已在 IX 或第三方转发服务商后台把当前目标端口转发到下一条规则的入口端口，可以在这里标记这两个端口，补全转发链路。"
+    )
+    expect(modal).to_contain_text("仅用于补全链路展示，不会修改实际转发配置。")
+    expect(modal).to_contain_text("198.51.100.160:20001")
+    search = modal.get_by_role("textbox", name="搜索入口端口")
+    search.fill("30001")
+    candidate = modal.get_by_test_id("port-link-candidate")
+    expect(candidate).to_have_count(1)
+    expect(candidate).to_contain_text("150 -> 50")
+    expect(candidate).to_contain_text("192.0.2.150:30001")
+    candidate.click()
+    modal.get_by_role("button", name="确认标记").click()
+    expect(modal).to_be_hidden()
+    expect(page.get_by_test_id("network-manual-link")).to_be_visible()
+
+
+def test_mark_port_link_flow_reload_cancel_and_unmark(page: Page, frontend_url: str):
+    page.set_viewport_size({"width": 1280, "height": 900})
+    perform_mark(page, frontend_url)
+    view = page.get_by_test_id("network-path-view")
+    expect(view).to_contain_text("42 ms")
+    expect(view).to_contain_text("82 ms")
+    expect(page.get_by_test_id("network-rule-card")).to_have_count(2)
+    expect(page.get_by_test_id("network-path-stage")).to_have_text(["入口", "落地"])
+    cards = page.get_by_test_id("network-rule-card")
+    up_box = cards.filter(has_text="120 -> 160").bounding_box()
+    down_box = cards.filter(has_text="150 -> 50").bounding_box()
+    assert up_box and down_box and down_box["x"] > up_box["x"] + 40
+
+    # Manual connector shows endpoints, direction, source and note on click.
+    connector = page.get_by_test_id("network-manual-link")
+    connector.click()
+    detail = page.get_by_test_id("network-manual-link-detail")
+    expect(detail).to_be_visible()
+    expect(detail).to_contain_text("端口已互联")
+    expect(detail).to_contain_text("198.51.100.160:20001 → 192.0.2.150:30001")
+    expect(detail).to_contain_text("此段转发由外部服务提供，已手动标记。")
+
+    # Refresh keeps the saved marker.
+    page.reload()
+    expect(page.get_by_test_id("network-path-view")).to_be_visible(timeout=10000)
+    expect(page.get_by_test_id("network-manual-link")).to_be_visible()
+
+    # Action sheet lists the marker and can start unmarking.
+    page.get_by_test_id("network-rule-card").filter(has_text="120 -> 160").get_by_role(
+        "button", name="打开规则 120 -> 160"
+    ).click()
+    expect(page.get_by_role("dialog")).to_contain_text("端口已互联")
+    page.keyboard.press("Escape")
+
+    # Cancel keeps the marker; confirm removes it and restores two paths.
+    page.get_by_test_id("network-manual-link").click()
+    page.get_by_role("button", name="解除标记").click()
+    confirm = page.get_by_role("dialog")
+    expect(confirm).to_contain_text(
+        "解除端口互联标记？解除后，完整路径将分开展示，不会影响实际转发。"
+    )
+    confirm.get_by_role("button", name="取消").click()
+    expect(page.get_by_test_id("network-manual-link")).to_be_visible()
+    page.get_by_test_id("network-manual-link").click()
+    page.get_by_role("button", name="解除标记").click()
+    page.get_by_role("dialog").get_by_role("button", name="解除标记").click()
+    expect(page.get_by_test_id("network-manual-link")).to_have_count(0)
+    expect(page.get_by_test_id("network-path-stage")).to_have_text(
+        ["入口 → 落地", "入口 → 落地"]
+    )
+
+
+def test_mobile_mark_port_link_search_confirm_and_vertical_layout(
+    page: Page, frontend_url: str
+):
+    page.set_viewport_size({"width": 390, "height": 844})
+    perform_mark(page, frontend_url)
+    view = page.get_by_test_id("network-path-view")
+    expect(view.get_by_test_id("network-path-stage")).to_have_text(["入口", "落地"])
+    cards = page.get_by_test_id("network-rule-card")
+    up_box = cards.filter(has_text="120 -> 160").bounding_box()
+    down_box = cards.filter(has_text="150 -> 50").bounding_box()
+    assert up_box and down_box and down_box["y"] > up_box["y"] + 40
+    expect(page.get_by_test_id("network-manual-link")).to_be_visible()
+    overflow = page.evaluate(
+        "() => document.documentElement.scrollWidth - document.documentElement.clientWidth"
+    )
+    assert overflow <= 1

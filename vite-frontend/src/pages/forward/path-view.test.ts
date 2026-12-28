@@ -799,3 +799,206 @@ test("path render budget prioritizes filtered downstream hit over >200 upstream 
   );
   assert.equal(limited.hiddenRuleCount, 6);
 });
+
+function manualPathSnapshot() {
+  const a = segment({
+    forwardId: 120,
+    forwardName: "120 -> 160",
+    id: "f120-n1-p10001-t0-ip:198.51.100.160:20001",
+    entry: {
+      id: "f120-n1-p10001",
+      forwardId: 120,
+      nodeId: 1,
+      nodeName: "HK-01",
+      ip: "192.0.2.120",
+      addresses: ["192.0.2.120"],
+      port: 10001,
+      bindIp: "",
+      wildcard: true,
+      protocols: ["tcp", "udp"],
+      tcpSupported: true,
+    },
+    target: {
+      index: 0,
+      count: 1,
+      host: "198.51.100.160",
+      raw: "198.51.100.160:20001",
+      ip: "198.51.100.160",
+      port: 20001,
+      kind: "ip",
+      nodeId: null,
+    },
+    linkState: "terminal",
+  });
+  const b = segment({
+    forwardId: 150,
+    forwardName: "150 -> 50",
+    id: "f150-n2-p30001-t0-ip:198.51.100.50:40001",
+    entry: {
+      id: "f150-n2-p30001",
+      forwardId: 150,
+      nodeId: 2,
+      nodeName: "JP-01",
+      ip: "192.0.2.150",
+      addresses: ["192.0.2.150"],
+      port: 30001,
+      bindIp: "",
+      wildcard: true,
+      protocols: ["tcp", "udp"],
+      tcpSupported: true,
+    },
+    target: {
+      index: 0,
+      count: 1,
+      host: "198.51.100.50",
+      raw: "198.51.100.50:40001",
+      ip: "198.51.100.50",
+      port: 40001,
+      kind: "ip",
+      nodeId: null,
+    },
+    linkState: "terminal",
+  });
+  const links: NetworkSnapshotApiData["links"] = [
+    {
+      upstreamSegmentId: a.id,
+      entryId: b.entry.id,
+      forwardId: b.forwardId,
+      source: "manual",
+      markerId: 77,
+      upstreamForwardId: a.forwardId,
+      upstreamTargetIndex: 0,
+      upstreamTarget: "198.51.100.160:20001",
+    },
+  ];
+  const results: NetworkSnapshotApiData["results"] = {
+    [a.id]: { status: "ok", latencyMs: 42 },
+    [b.id]: { status: "ok", latencyMs: 82 },
+  };
+
+  return { a, b, data: snapshot([a, b], links, results) };
+}
+
+test("manual port link joins two terminal segments into one traceable path", () => {
+  const { a, b, data } = manualPathSnapshot();
+  const model = buildPathModel(data);
+
+  assert.equal(model.totalRules, 2);
+  assert.equal(model.components.length, 1);
+  const component = model.components[0];
+
+  assert.equal(component.hasCycle, false);
+  assert.deepEqual(
+    component.levels.map((level) => level.groups.map((group) => group.stage)),
+    [["entry"], ["landing"]],
+  );
+  const upstream = component.levels[0].groups[0].members[0];
+
+  assert.equal(upstream.forwardId, 120);
+  assert.equal(upstream.branches.length, 1);
+  const branch = upstream.branches[0];
+
+  assert.equal(branch.manual, true);
+  assert.equal(branch.markerId, 77);
+  assert.equal(branch.linkSource, "manual");
+  assert.equal(branch.upstreamForwardId, 120);
+  assert.equal(branch.upstreamTargetIndex, 0);
+  assert.equal(branch.upstreamTarget, "198.51.100.160:20001");
+  assert.equal(branch.downstreamEntryId, b.entry.id);
+  assert.equal(branch.downstreamNodeName, "JP-01");
+  assert.equal(branch.pending, false);
+  assert.equal(branch.latencyText, "42 ms");
+  // The manual connector does not fabricate a measurement or rewrite linkState.
+  assert.equal(branch.segment.linkState, "terminal");
+
+  const downstream = component.levels[1].groups[0].members[0];
+
+  assert.equal(downstream.forwardId, 150);
+  assert.equal(downstream.branches[0].latencyText, "82 ms");
+  assert.equal(downstream.branches[0].manual, false);
+
+  const up = traceUpstream(data, b.entry.id);
+  const down = traceDownstream(data, a.entry.id);
+
+  assert.ok(up.entryIds.includes(a.entry.id));
+  assert.ok(up.segmentIds.includes(a.id));
+  assert.ok(down.entryIds.includes(b.entry.id));
+  assert.ok(down.segmentIds.includes(b.id));
+});
+
+test("multiple manual links share one downstream group and remain traceable", () => {
+  const { a, b } = manualPathSnapshot();
+  const c = segment({
+    forwardId: 130,
+    forwardName: "130 -> 170",
+    id: "f130-n3-p10002-t0-ip:198.51.100.170:20001",
+    entry: {
+      id: "f130-n3-p10002",
+      forwardId: 130,
+      nodeId: 3,
+      nodeName: "SG-01",
+      ip: "192.0.2.130",
+      addresses: ["192.0.2.130"],
+      port: 10002,
+      bindIp: "",
+      wildcard: true,
+      protocols: ["tcp", "udp"],
+      tcpSupported: true,
+    },
+    target: {
+      index: 0,
+      count: 1,
+      host: "198.51.100.170",
+      raw: "198.51.100.170:20001",
+      ip: "198.51.100.170",
+      port: 20001,
+      kind: "ip",
+      nodeId: null,
+    },
+    linkState: "terminal",
+  });
+  const sharedData = snapshot(
+    [a, c, b],
+    [
+      {
+        upstreamSegmentId: a.id,
+        entryId: b.entry.id,
+        forwardId: b.forwardId,
+        source: "manual",
+        markerId: 77,
+        upstreamForwardId: a.forwardId,
+        upstreamTargetIndex: 0,
+        upstreamTarget: "198.51.100.160:20001",
+      },
+      {
+        upstreamSegmentId: c.id,
+        entryId: b.entry.id,
+        forwardId: b.forwardId,
+        source: "manual",
+        markerId: 78,
+        upstreamForwardId: c.forwardId,
+        upstreamTargetIndex: 0,
+        upstreamTarget: "198.51.100.170:20001",
+      },
+    ],
+  );
+  const model = buildPathModel(sharedData);
+
+  assert.equal(model.components.length, 1);
+  assert.equal(model.totalRules, 3);
+  const groups = model.components[0].levels.flatMap((level) => level.groups);
+
+  assert.equal(
+    groups.filter((group) => group.forwardIds.includes(150)).length,
+    1,
+  );
+  assert.equal(
+    groups.filter((group) => group.forwardIds.includes(120)).length,
+    1,
+  );
+  assert.equal(
+    groups.filter((group) => group.forwardIds.includes(130)).length,
+    1,
+  );
+  assert.equal(traceUpstream(sharedData, b.entry.id).entryIds.length, 2);
+});

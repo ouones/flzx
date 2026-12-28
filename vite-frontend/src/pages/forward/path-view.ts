@@ -44,6 +44,12 @@ export interface PathBranch {
   targetAddress: string;
   downstreamEntryId?: string;
   downstreamNodeName?: string;
+  manual: boolean;
+  markerId?: number;
+  linkSource?: "auto" | "manual";
+  upstreamForwardId?: number;
+  upstreamTargetIndex?: number;
+  upstreamTarget?: string;
 }
 
 export interface PathRuleEntry {
@@ -104,6 +110,10 @@ interface SnapshotIndex {
   linksBySegment: Map<string, NetworkLinkApiItem>;
   incomingLinksByEntry: Map<string, NetworkLinkApiItem[]>;
   nodesById: Map<number, NetworkNodeApiItem>;
+}
+
+export function isManualLink(link: NetworkLinkApiItem | undefined): boolean {
+  return Boolean(link && (link.source === "manual" || link.markerId != null));
 }
 
 export function formatHostPort(host: string, port: number): string {
@@ -360,8 +370,8 @@ function buildRuleEntry(
     const result = index.snapshot.results?.[segment.id];
     const display = resolveSegmentDisplay(segment, result, nodesById);
     const link = index.linksBySegment.get(segment.id);
-    const downstreamEntryId =
-      segment.linkState === "linked" ? link?.entryId : undefined;
+    const downstreamEntryId = link?.entryId;
+    const manual = isManualLink(link);
     const cycleTarget =
       cycleForEntry &&
       downstreamEntryId !== undefined &&
@@ -380,12 +390,20 @@ function buildRuleEntry(
       dashed: display.dashed,
       offline: display.offline,
       pending:
-        segment.linkState === "ambiguous" || segment.linkState === "unresolved",
+        !downstreamEntryId &&
+        (segment.linkState === "ambiguous" ||
+          segment.linkState === "unresolved"),
       cycleTarget,
       targetLabel: formatTargetLabel(segment),
       targetAddress: formatTargetAddress(segment),
       downstreamEntryId,
       downstreamNodeName: downstreamSegment?.entry.nodeName,
+      manual,
+      markerId: link?.markerId,
+      linkSource: link?.source,
+      upstreamForwardId: link?.upstreamForwardId,
+      upstreamTargetIndex: link?.upstreamTargetIndex,
+      upstreamTarget: link?.upstreamTarget,
     };
   });
   const strategy = (first.strategy || "round").toLowerCase();
@@ -422,7 +440,6 @@ export function buildPathModel(
     const targets: string[] = [];
 
     for (const segment of index.segmentsByEntry.get(entryId) ?? []) {
-      if (segment.linkState !== "linked") continue;
       const link = index.linksBySegment.get(segment.id);
 
       if (!link) continue;
@@ -572,7 +589,9 @@ export function buildPathModel(
       const hasDownstream = sccSucc.get(sccId)!.size > 0;
       const reachesLanding = ruleEntries.some((entry) =>
         entry.branches.some(
-          (branch) => branch.segment.linkState === "terminal",
+          (branch) =>
+            branch.segment.linkState === "terminal" &&
+            !branch.downstreamEntryId,
         ),
       );
       let stage: PathNodeGroup["stage"] = hasUpstream ? "pending" : "entry";
@@ -803,7 +822,6 @@ export function traceDownstream(
         seenSegments.add(segment.id);
         segmentIds.push(segment.id);
       }
-      if (segment.linkState !== "linked") continue;
       const link = index.linksBySegment.get(segment.id);
 
       if (!link) continue;
