@@ -20,9 +20,12 @@ import (
 
 const serviceDir = "/etc/flzx-agent"
 
-func runUpdater() error {
+func runUpdater(ticket string) error {
 	if agent.InContainer() || os.Geteuid() != 0 {
 		return errors.New("仅脚本安装的宿主机服务可运行更新程序")
+	}
+	if ticket != "" {
+		return updater.RunUninstall(ticket)
 	}
 	id, err := serviceID("agent")
 	if err != nil {

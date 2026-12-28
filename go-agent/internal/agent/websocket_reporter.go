@@ -12,8 +12,6 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"os"
-	"os/exec"
 	"runtime"
 	"runtime/debug"
 	"strconv"
@@ -167,6 +165,7 @@ type WebSocketReporter struct {
 	connected      bool
 	connecting     bool
 	connMutex      sync.Mutex
+	uninstallMu    sync.Mutex
 	aesCrypto      *crypto.AESCrypto
 	tcpPingQueue   chan queuedTCPPing
 	readCommandSem chan struct{}
@@ -231,6 +230,13 @@ func (w *WebSocketReporter) Start() {
 
 // Stop 停止WebSocket报告器
 func (w *WebSocketReporter) Stop() {
+	// SIGTERM may arrive while the updater's reply is still in flight.
+	w.uninstallMu.Lock()
+	defer w.uninstallMu.Unlock()
+	w.stopWorkers()
+}
+
+func (w *WebSocketReporter) stopWorkers() {
 	w.cancel()
 	w.connMutex.Lock()
 	if w.conn != nil {
@@ -792,6 +798,7 @@ func (w *WebSocketReporter) routeCommand(ctx context.Context, cmd CommandMessage
 	fmt.Printf("🔔 收到命令: type=%s requestId=%s\n", cmd.Type, cmd.RequestId)
 	var err error
 	var response CommandResponse
+	var uninstallMode string
 	response.RequestId = cmd.RequestId
 
 	switch cmd.Type {
@@ -802,8 +809,20 @@ func (w *WebSocketReporter) routeCommand(ctx context.Context, cmd CommandMessage
 		response.Data = tcpPingResult
 
 	case "UninstallAgent":
-		err = w.handleUninstallAgent()
 		response.Type = "UninstallAgentResponse"
+		if cmd.Data != nil {
+			err = fmt.Errorf("卸载命令不接受参数")
+			break
+		}
+		if !w.uninstallMu.TryLock() {
+			err = fmt.Errorf("节点正在卸载")
+			break
+		}
+		defer w.uninstallMu.Unlock()
+		uninstallMode, err = w.handleUninstallAgent()
+		if err == nil {
+			response.Data = map[string]string{"mode": uninstallMode}
+		}
 
 	case "AgentUpdateStatus", "AgentUpdate", "AgentUpdateConfirm":
 		response.Type = cmd.Type + "Response"
@@ -829,17 +848,9 @@ func (w *WebSocketReporter) routeCommand(ctx context.Context, cmd CommandMessage
 	}
 
 	w.sendResponse(response)
-}
-
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
-func agentRestartCommand(script string) *exec.Cmd {
-	if _, err := os.Stat("/etc/alpine-release"); err == nil {
-		return exec.Command("sh", "-c", "nohup sh -c "+shellQuote(script)+" </dev/null >/dev/null 2>&1 &")
+	if response.Success && uninstallMode != "" {
+		w.runAgentUninstall(uninstallMode)
 	}
-	return exec.Command("systemd-run", "--quiet", "/bin/sh", "-c", script)
 }
 
 func (w *WebSocketReporter) encodeResponse(response CommandResponse) ([]byte, error) {

@@ -44,16 +44,24 @@ func assertNodeGone(t *testing.T, r *repo.Repository, id int64) {
 }
 
 func TestNodeDeleteUninstallsOnlineAgent(t *testing.T) {
+	accepted := func(mode string) func(cleanupAgentCommand) ws.CommandResult {
+		return func(c cleanupAgentCommand) ws.CommandResult {
+			return ws.CommandResult{Success: true, Data: map[string]any{"mode": mode}}
+		}
+	}
 	for _, tc := range []struct {
 		name      string
 		uninstall interface{}
 		reply     func(cleanupAgentCommand) ws.CommandResult
 		want      string
+		warning   string
 		commands  int
 	}{
-		{name: "confirmed", uninstall: true, want: nodeUninstallDone, commands: 1},
-		{name: "string flag", uninstall: "true", want: nodeUninstallDone, commands: 1},
-		{name: "agent too old", uninstall: true, want: nodeUninstallUnsupported, commands: 1,
+		{name: "confirmed", uninstall: true, want: nodeUninstallDone, warning: "未报告卸载方式", commands: 1},
+		{name: "string flag", uninstall: "true", want: nodeUninstallDone, warning: "未报告卸载方式", commands: 1},
+		{name: "scheduled", uninstall: true, reply: accepted("scheduled"), want: nodeUninstallDone, commands: 1},
+		{name: "manual", uninstall: true, reply: accepted("manual"), want: nodeUninstallDone, warning: "仅停用", commands: 1},
+		{name: "agent too old", uninstall: true, want: nodeUninstallUnsupported, warning: "手动卸载", commands: 1,
 			reply: func(c cleanupAgentCommand) ws.CommandResult {
 				if c.Type == "UninstallAgent" {
 					return ws.CommandResult{Message: "未知命令类型: UninstallAgent"}
@@ -75,6 +83,9 @@ func TestNodeDeleteUninstallsOnlineAgent(t *testing.T) {
 			if got.Uninstall != tc.want {
 				t.Fatalf("uninstall=%q want %q (%+v)", got.Uninstall, tc.want, got)
 			}
+			if (tc.warning == "") != (len(got.Warnings) == 0) || !strings.Contains(strings.Join(got.Warnings, " "), tc.warning) {
+				t.Fatalf("warnings=%v want %q", got.Warnings, tc.warning)
+			}
 			if n := len(a.commandsOfType("UninstallAgent")); n != tc.commands {
 				t.Fatalf("UninstallAgent sent %d times", n)
 			}
@@ -83,6 +94,100 @@ func TestNodeDeleteUninstallsOnlineAgent(t *testing.T) {
 				t.Fatalf("an online outcome must not stay pending: %+v %v", pending, err)
 			}
 		})
+	}
+}
+
+func TestAgentRefusalKeepsNodeAndDoesNotQueueUninstall(t *testing.T) {
+	const reason = "无法启动卸载服务"
+	a := newCleanupAgentWithReply(t, func(c cleanupAgentCommand) ws.CommandResult {
+		if c.Type == "UninstallAgent" {
+			return ws.CommandResult{Message: reason}
+		}
+		return ws.CommandResult{Success: true}
+	})
+	h := a.h
+	var got response.R
+	single := postJSONToHandler(t, h.nodeDelete, map[string]any{"id": 1, "uninstall": true})
+	if json.Unmarshal(single.Body.Bytes(), &got) != nil || got.Code == 0 || !strings.Contains(got.Msg, reason) {
+		t.Fatalf("refused single delete: %s", single.Body)
+	}
+	var batch nodeBatchDeleteResult
+	decodeNodeDelete(t, postJSONToHandler(t, h.nodeBatchDelete, map[string]any{"ids": []int{1}, "uninstall": true}), &batch)
+	if batch.Deleted != 0 || batch.Failed != 1 || batch.Pending != 0 || len(batch.Warnings) != 1 || !strings.Contains(batch.Warnings[0], reason) {
+		t.Fatalf("refused batch delete: %+v", batch)
+	}
+	if row, err := h.repo.GetNodeByID(1); err != nil || row == nil {
+		t.Fatalf("lost node after refusal: %+v %v", row, err)
+	}
+	if pending, err := h.repo.GetNodeUninstallBySecret("cleanup-regression-node"); err != nil || pending != nil {
+		t.Fatalf("refused command queued: %+v %v", pending, err)
+	}
+}
+
+func TestUninstallBlockedDuringAgentUpdate(t *testing.T) {
+	h := newOfflineNodeHandler(t)
+	metric := startVersionedMockNode(t, h, 1, "offline-secret-1", "1.0.6 (linux/amd64)", func(c cleanupAgentCommand) ws.CommandResult {
+		t.Errorf("unexpected command during update: %s", c.Type)
+		return ws.CommandResult{}
+	})
+	unlock := h.tryAgentLock(1)
+	_, err := h.deleteNode(1, true)
+	unlock()
+	if err == nil {
+		t.Fatal("accepted concurrent uninstall")
+	}
+	current := ws.AgentUpdateStatus{Mode: "script", Supported: true, Version: "1.0.6", Phase: "downloading"}
+	mustWriteFixture(t, metric(ws.SystemInfo{AgentUpdate: &current}))
+	waitAgentReport(t, h, func(st ws.AgentUpdateStatus) bool { return st == current })
+	if _, err := h.deleteNode(1, true); err == nil || !strings.Contains(err.Error(), "升级") {
+		t.Fatalf("delete during upgrade: %v", err)
+	}
+	if row, err := h.repo.GetNodeByID(1); err != nil || row == nil {
+		t.Fatalf("lost node during upgrade: %+v %v", row, err)
+	}
+}
+
+func TestUninstallReleasesApplyLockBeforeWaitingForPorts(t *testing.T) {
+	dispatched := make(chan struct{})
+	a := newCleanupAgentWithReply(t, func(c cleanupAgentCommand) ws.CommandResult {
+		if c.Type == "UninstallAgent" {
+			close(dispatched)
+		}
+		return ws.CommandResult{Success: true, Data: map[string]any{"mode": "scheduled"}}
+	})
+	h := a.h
+	// A migration can hold this lock while waiting for cleanup to render
+	// the same node. Both the RPC and the render must finish without it.
+	h.forwardPortMu.Lock()
+	done := make(chan error, 1)
+	go func() {
+		_, err := h.deleteNode(1, true)
+		done <- err
+	}()
+	select {
+	case <-dispatched:
+	case <-time.After(3 * time.Second):
+		h.forwardPortMu.Unlock()
+		t.Fatalf("uninstall did not dispatch before port lock: %v", <-done)
+	}
+	rendered := make(chan struct{})
+	go func() {
+		unlock := h.lockKernelApply(1)
+		unlock()
+		close(rendered)
+	}()
+	select {
+	case <-rendered:
+		if lock := h.tryNodeMutationLock(1); lock != nil {
+			lock.Release()
+			t.Error("another node mutation can start before delete commits")
+		}
+	case <-time.After(3 * time.Second):
+		t.Error("uninstall held the render lock while waiting for the port lock")
+	}
+	h.forwardPortMu.Unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -102,6 +207,18 @@ func newOfflineNodeHandler(t *testing.T) *Handler {
 		}
 	}
 	return &Handler{repo: r, wsServer: ws.NewServer(r, "test-jwt-secret")}
+}
+
+func TestFailedDeleteDoesNotLeaveOfflineUninstall(t *testing.T) {
+	h := newOfflineNodeHandler(t)
+	mustWriteFixture(t, h.repo.DB().Exec(`CREATE TRIGGER block_node_delete BEFORE DELETE ON node
+		BEGIN SELECT RAISE(ABORT, 'test delete failure'); END`).Error)
+	if _, err := h.deleteNode(1, true); err == nil {
+		t.Fatal("delete should have failed")
+	}
+	if pending, err := h.repo.GetNodeUninstallBySecret("offline-secret-1"); err != nil || pending != nil {
+		t.Fatalf("pending uninstall left behind: %+v %v", pending, err)
+	}
 }
 
 func TestNodeDeleteRemembersOfflineAgent(t *testing.T) {

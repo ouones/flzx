@@ -23,7 +23,10 @@ import (
 	"go-backend/internal/store/repo"
 )
 
-var errNodeDeleteBusy = errors.New("该服务器存在正在保存或迁移中的转发规则，请稍后重试")
+var (
+	errNodeDeleteBusy = errors.New("该服务器存在正在保存或迁移中的转发规则，请稍后重试")
+	errAgentBusy      = fmt.Errorf("%w，服务器正在处理其他操作，请稍后重试", repo.ErrNodeDeleteBlocked)
+)
 
 const (
 	defaultNodePortSpec   = "1000-65535"
@@ -134,7 +137,17 @@ func (h *Handler) acquireNodeMutationLock(nodeID int64) *nodeMutationLock {
 	return l
 }
 
-// All renderers take applyMu. Only node edits also take mu, always first.
+func (h *Handler) tryNodeMutationLock(nodeID int64) *nodeMutationLock {
+	l := h.retainNodeLock(nodeID)
+	if !l.entry.mu.TryLock() {
+		l.Release()
+		return nil
+	}
+	l.locked = true
+	return l
+}
+
+// All renderers take applyMu. Node edits and Agent operations take mu first.
 // This keeps probes and post-apply error reporting out of the render lock.
 func (h *Handler) lockKernelApply(nodeID int64) func() {
 	l := h.retainNodeLock(nodeID)
@@ -1146,18 +1159,10 @@ func (h *Handler) nodeBatchDelete(w http.ResponseWriter, r *http.Request) {
 	response.WriteJSON(w, response.OK(summary))
 }
 
-func (h *Handler) deleteNodeByID(id int64) error {
-	if err := h.repo.DeleteNodeCascade(id); err != nil {
-		return err
-	}
-	h.filterReports.Delete(id)
-	return nil
-}
-
 // Agent uninstall outcomes reported to the panel when a server is deleted.
 const (
-	nodeUninstallDone        = "done"        // the agent confirmed and is removing itself
-	nodeUninstallPending     = "pending"     // offline: it uninstalls when it reconnects
+	nodeUninstallDone        = "done"        // request accepted, not proof of file removal
+	nodeUninstallPending     = "pending"     // retry on reconnect
 	nodeUninstallUnsupported = "unsupported" // the agent is too old to uninstall itself
 )
 
@@ -1192,53 +1197,102 @@ func (s *nodeBatchDeleteResult) add(r nodeDeleteResult) {
 // deletes the server record while re-checking consistency inside the DB tx.
 func (h *Handler) deleteNode(id int64, uninstall bool) (nodeDeleteResult, error) {
 	var result nodeDeleteResult
-	if h.hasReservedPortsOnNode(id) {
-		return result, errNodeDeleteBusy
-	}
-	if err := h.repo.CheckNodeDeletable(id); err != nil {
-		return result, err
-	}
+	var pending *model.Node
 	if uninstall {
+		lock := h.tryNodeMutationLock(id)
+		if lock == nil {
+			return result, errAgentBusy
+		}
+		defer lock.Release()
 		node, err := h.repo.GetNodeByID(id)
 		if err != nil {
 			return result, err
 		}
 		if node != nil {
-			result = h.uninstallNodeAgent(node)
+			result, err = h.uninstallNodeAgent(node, lock)
+			if err != nil {
+				return result, err
+			}
+			if result.Uninstall == nodeUninstallPending {
+				pending = node
+			}
 		}
 	}
+	// Port migration takes forwardPortMu -> forwardCleanupMu -> applyMu.
+	// Keep the node mutation lock but release applyMu before waiting here.
 	h.forwardPortMu.Lock()
 	defer h.forwardPortMu.Unlock()
 	if h.hasReservedPortsOnNode(id) {
 		return result, errNodeDeleteBusy
 	}
-	return result, h.deleteNodeByID(id)
+	return result, h.deleteNodeByID(id, pending)
 }
 
-func (h *Handler) uninstallNodeAgent(node *model.Node) nodeDeleteResult {
-	var result nodeDeleteResult
-	warn := func(format string, args ...interface{}) {
-		result.Warnings = append(result.Warnings, node.Name+"："+fmt.Sprintf(format, args...))
+func (h *Handler) deleteNodeByID(id int64, pending *model.Node) error {
+	// Never leave a pending destructive command behind after a failed delete.
+	var err error
+	if pending != nil {
+		err = h.repo.Transaction(func(tx *repo.Repository) error {
+			if err := tx.AddNodeUninstall(pending.Secret, pending.Name, time.Now()); err != nil {
+				return fmt.Errorf("%s：%w，无法保存待卸载请求", pending.Name, repo.ErrNodeDeleteBlocked)
+			}
+			return tx.DeleteNodeCascade(id)
+		})
+	} else {
+		err = h.repo.DeleteNodeCascade(id)
 	}
-	if h.wsServer != nil && h.wsServer.IsNodeOnline(node.ID) {
-		_, err := h.wsServer.SendCommand(node.ID, "UninstallAgent", nil, 15*time.Second)
+	if err == nil {
+		h.filterReports.Delete(id)
+	}
+	return err
+}
+
+func (h *Handler) uninstallNodeAgent(node *model.Node, lock *nodeMutationLock) (nodeDeleteResult, error) {
+	var result nodeDeleteResult
+	if !lock.entry.applyMu.TryLock() {
+		return result, errAgentBusy
+	}
+	defer lock.entry.applyMu.Unlock()
+	if h.hasReservedPortsOnNode(node.ID) {
+		return result, errNodeDeleteBusy
+	}
+	if err := h.repo.CheckNodeDeletable(node.ID); err != nil {
+		return result, err
+	}
+	warn := func(message string) {
+		result.Warnings = append(result.Warnings, node.Name+"："+message)
+	}
+	if status, online := h.wsServer.AgentStatus(node.ID); online {
+		if status.Supported && !agentUpdateSettled(status.Phase) {
+			return result, fmt.Errorf("%s：%w，请等待 Agent 升级或回退结束", node.Name, repo.ErrNodeDeleteBlocked)
+		}
+		reply, err := h.wsServer.SendCommand(node.ID, "UninstallAgent", nil, 15*time.Second)
 		if err == nil {
 			result.Uninstall = nodeUninstallDone
-			return result
+			switch reply.Data["mode"] {
+			case "scheduled":
+				// The independent task still needs to stop and remove the services.
+			case "manual":
+				warn("Agent 仅停用。脚本安装请在宿主机运行 install.sh 选 2，Docker 请移除容器和专用数据")
+			default:
+				warn("Agent 未报告卸载方式，请在宿主机检查服务、程序和密钥是否已移除")
+			}
+			return result, nil
 		}
-		if strings.Contains(err.Error(), "未知命令") {
-			warn("agent 版本过旧，不支持自动卸载，请在服务器上手动卸载")
+		if reply.Type == "UnknownCommandResponse" || strings.Contains(err.Error(), "未知命令") {
+			warn("Agent 版本过旧，不支持自动卸载，请在服务器上手动卸载")
 			result.Uninstall = nodeUninstallUnsupported
-			return result
+			return result, nil
 		}
-		warn("卸载命令未确认（%v），将在 agent 重新连接时卸载", err)
-	}
-	if err := h.repo.AddNodeUninstall(node.Secret, node.Name, time.Now()); err != nil {
-		warn("记录待卸载失败：%v，请在服务器上手动卸载", err)
-		return result
+		// A negative reply is final. Only transport failures may be retried
+		// when the node next connects.
+		if reply.Type != "" {
+			return result, fmt.Errorf("%s：%w，Agent 拒绝卸载（%.200s）", node.Name, repo.ErrNodeDeleteBlocked, reply.Message)
+		}
+		warn("卸载请求未确认，将在 Agent 下次连接时重试")
 	}
 	result.Uninstall = nodeUninstallPending
-	return result
+	return result, nil
 }
 
 // normalizeNodeRenewalCycle accepts "month", "quarter", "year" and "<n>m" /

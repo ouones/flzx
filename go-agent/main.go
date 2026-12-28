@@ -24,10 +24,11 @@ func main() {
 	checkConfig := flag.String("check-config", "", "validate a config file and exit without starting services")
 	role := flag.String("role", "", "internal service role")
 	updateService := flag.Bool("updater", false, "run the local script-install update service")
+	uninstallWorker := flag.String("uninstall-worker", "", "internal script-install cleanup task")
 	flag.Parse()
 
-	if *updateService {
-		if err := runUpdater(); err != nil {
+	if *updateService || *uninstallWorker != "" {
+		if err := runUpdater(*uninstallWorker); err != nil {
 			log.Fatal(err)
 		}
 		return
@@ -85,11 +86,10 @@ func main() {
 	}
 	fullVersion := fmt.Sprintf("%s (%s/%s)", version, distro, runtime.GOARCH)
 
-	reporter := agent.StartWebSocketReporter(config.Addr, config.Secret, fullVersion)
-	go kernel.Active().Restore()
-
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
+	reporter := agent.StartWebSocketReporter(config.Addr, config.Secret, fullVersion)
+	go kernel.Active().Restore()
 	<-sig
 
 	stopping.Store(true)

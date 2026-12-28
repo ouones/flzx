@@ -36,11 +36,12 @@ type record struct {
 }
 
 type manager struct {
-	dir       string
-	client    *http.Client
-	restart   func() error
-	preflight func(string, string) error
-	timeout   time.Duration
+	dir           string
+	client        *http.Client
+	restart       func() error
+	preflight     func(string, string) error
+	launchRemoval func(context.Context, string) error
+	timeout       time.Duration
 
 	mu        sync.Mutex
 	state     record
@@ -147,6 +148,9 @@ func (m *manager) load(version string) error {
 func (m *manager) handle(req request) (Status, error) {
 	if req.Command == "AgentUpdateStatus" {
 		return m.status(), nil
+	}
+	if req.Command == uninstallCommand {
+		return m.scheduleRemoval(req)
 	}
 	if !jobPattern.MatchString(req.JobID) {
 		return Status{}, errors.New("任务标识无效")

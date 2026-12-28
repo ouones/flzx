@@ -1,154 +1,160 @@
 package agent
 
 import (
+	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
 
-// fakeInstall points every path the uninstaller touches into a temp dir.
-func fakeInstall(t *testing.T, name string) (root, dir, binary string) {
+// The Agent must never delete protected files itself. The updater's tests
+// cover removal of the installation and services by the independent worker.
+func fakeInstall(t *testing.T) string {
 	t.Helper()
-	root = t.TempDir()
-	dir = filepath.Join(root, name)
-	binary = filepath.Join(dir, name)
-	if err := os.MkdirAll(filepath.Join(dir, "kernels", "realm", "bin", "2.9.6"), 0o700); err != nil {
+	oldDir, oldSchedule := ServiceStateDir, uninstallSchedule
+	oldKernels, oldExit := uninstallKernels, uninstallExit
+	t.Cleanup(func() {
+		ServiceStateDir, uninstallSchedule = oldDir, oldSchedule
+		uninstallKernels, uninstallExit = oldKernels, oldExit
+	})
+	t.Setenv("FLZX_AGENT_CONTAINER", "0")
+	dir := filepath.Join(t.TempDir(), "flzx-agent")
+	ServiceStateDir = dir
+	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{binary, filepath.Join(dir, "config.json"), filepath.Join(dir, ".image_version"), filepath.Join(dir, "kernels", "realm", "bin", "2.9.6", "realm")} {
-		if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
+	for _, name := range []string{"flzx-agent", "config.json", "bin/realm"} {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("protected"), 0600); err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() {
+			if b, err := os.ReadFile(path); err != nil || string(b) != "protected" {
+				t.Errorf("agent modified protected file %s", path)
+			}
+		})
 	}
-	oldSystemd, oldInit := uninstallSystemdDir, uninstallInitDir
-	uninstallSystemdDir, uninstallInitDir = filepath.Join(root, "systemd"), filepath.Join(root, "init.d")
-	t.Cleanup(func() { uninstallSystemdDir, uninstallInitDir = oldSystemd, oldInit })
-	return root, dir, binary
-}
-
-func TestAgentUninstallScriptRemovesServiceAndDirectory(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell script")
-	}
-	root, dir, binary := fakeInstall(t, "flzx-agent")
-	if err := os.MkdirAll(uninstallSystemdDir, 0o755); err != nil {
+	marker := filepath.Join(dir, uninstallMarker)
+	if err := os.WriteFile(marker, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	unit := filepath.Join(uninstallSystemdDir, "flzx-agent.service")
-	if err := os.WriteFile(unit, []byte("[Unit]\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	bin := filepath.Join(root, "bin")
-	log := filepath.Join(root, "calls.log")
-	if err := os.MkdirAll(bin, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\necho \"systemctl $*\" >> "+log+"\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	script, err := buildAgentUninstallScript(binary, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	script = strings.Replace(script, "sleep 1; ", "", 1)
-	cmd := exec.Command("sh", "-c", script)
-	cmd.Env = append(os.Environ(), "PATH="+bin+":/usr/bin:/bin")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("script: %v\n%s", err, out)
-	}
-	calls, _ := os.ReadFile(log)
-	for _, want := range []string{"systemctl stop flzx-agent", "systemctl disable flzx-agent", "systemctl daemon-reload"} {
-		if !strings.Contains(string(calls), want) {
-			t.Errorf("missing %q in:\n%s", want, calls)
-		}
-	}
-	for _, gone := range []string{unit, dir} {
-		if _, err := os.Stat(gone); !os.IsNotExist(err) {
-			t.Errorf("%s still exists", gone)
-		}
-	}
-}
-
-func TestAgentUninstallScriptRejectsForeignDirectories(t *testing.T) {
-	for _, tc := range []struct{ binary, dir string }{
-		{"/usr/local/bin/flzx-agent", "/usr/local/bin"},
-		{"/etc/flzx-agent/flzx-agent", "/etc"},
-		{"/etc/flzx-agent/flzx-agent", "/"},
-		{"/tmp/x/other-binary", "/tmp/x"},
-		{"/etc/flzx-agent/flzx-agent", "relative/flzx-agent"},
-	} {
-		if _, err := buildAgentUninstallScript(tc.binary, tc.dir); err == nil {
-			t.Errorf("%s in %s accepted", tc.binary, tc.dir)
-		}
-	}
-}
-
-func TestContainerUninstallKeepsOnlyMarkerAndBinary(t *testing.T) {
-	_, dir, binary := fakeInstall(t, "flzx-agent")
-	oldKernels, oldExit := uninstallKernels, uninstallExit
-	oldDir, oldBin, oldContainer, oldStart := uninstallDataDir, uninstallBinaryPath, uninstallInContainer, uninstallStartScript
-	t.Cleanup(func() {
-		uninstallKernels, uninstallExit = oldKernels, oldExit
-		uninstallDataDir, uninstallBinaryPath, uninstallInContainer, uninstallStartScript = oldDir, oldBin, oldContainer, oldStart
-	})
-	var steps []string
-	uninstallKernels = func() error { steps = append(steps, "kernels"); return nil }
-	exited := -1
-	uninstallExit = func(code int) { exited = code }
-	uninstallDataDir = func() string { return dir }
-	uninstallBinaryPath = func() string { return binary }
-	uninstallInContainer = func() bool { return true }
-	uninstallStartScript = func(string) error { t.Fatal("container must not run the native uninstaller"); return nil }
-
 	if AgentUninstalled() {
-		t.Fatal("marked before uninstall")
+		t.Fatal("empty marker revoked the node")
 	}
-	runAgentUninstall()
-	if strings.Join(steps, ",") != "kernels" || exited != 0 {
-		t.Fatalf("steps=%v exit=%d", steps, exited)
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var left []string
-	for _, e := range entries {
-		left = append(left, e.Name())
-	}
-	if strings.Join(left, ",") != ".image_version,.uninstalled,flzx-agent" {
-		t.Fatalf("left in data dir: %v", left)
-	}
-	if !AgentUninstalled() {
-		t.Fatal("marker missing")
+	return marker
+}
+
+func TestIsolatedAgentUninstall(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode        string
+		container, worker bool
+	}{
+		{"worker", "scheduled", false, true},
+		{"no-updater", "manual", false, false},
+		{"container", "manual", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			marker := fakeInstall(t)
+			if tc.container {
+				t.Setenv("FLZX_AGENT_CONTAINER", "1")
+			}
+			w, panel := newTCPPingTestReporter(t)
+			w.version = "test"
+			w.startTCPPingWorkers()
+			calls, stopped, exited := 0, false, false
+			uninstallSchedule = func(path, version string) (bool, error) {
+				calls++
+				if tc.container || path != filepath.Dir(marker) || version != w.version {
+					t.Fatal("unexpected host removal request")
+				}
+				if tc.worker {
+					return true, os.WriteFile(marker, []byte("worker"), 0600)
+				}
+				return false, nil
+			}
+			uninstallKernels = func() error {
+				if w.ctx.Err() == nil || !AgentUninstalled() {
+					t.Fatal("kernel cleanup before revocation and disconnection")
+				}
+				if w.uninstallMu.TryLock() {
+					w.uninstallMu.Unlock()
+					t.Fatal("SIGTERM could interrupt kernel cleanup")
+				}
+				stopped = true
+				return nil
+			}
+			uninstallExit = func(code int) {
+				if code != 0 || !stopped {
+					t.Fatal("unexpected exit before kernel cleanup")
+				}
+				exited = true
+			}
+
+			w.routeCommand(w.ctx, CommandMessage{Type: "UninstallAgent", RequestId: "retire"})
+			var response struct {
+				CommandResponse
+				Data map[string]string `json:"data"`
+			}
+			readEncryptedPanelJSON(t, panel, w, &response)
+			if !response.Success || response.Type != "UninstallAgentResponse" || response.RequestId != "retire" || response.Data["mode"] != tc.mode {
+				t.Fatalf("unexpected uninstall reply: %+v", response)
+			}
+			if !stopped || exited == tc.worker {
+				t.Fatalf("stopped %v, exited %v", stopped, exited)
+			}
+			if !w.uninstallMu.TryLock() {
+				t.Fatal("shutdown still blocked after cleanup")
+			}
+			w.uninstallMu.Unlock()
+			if b, _ := os.ReadFile(marker); tc.worker && string(b) != "worker" {
+				t.Fatal("agent replaced worker's marker")
+			}
+			if _, err := w.handleUninstallAgent(); err == nil || calls > 1 || (!tc.container && calls == 0) {
+				t.Fatalf("duplicate uninstall err=%v, updater requests=%d", err, calls)
+			}
+		})
 	}
 }
 
-func TestNativeUninstallStartsScriptAfterCleanup(t *testing.T) {
-	_, dir, binary := fakeInstall(t, "flzx-agent")
-	oldKernels, oldExit := uninstallKernels, uninstallExit
-	oldDir, oldBin, oldContainer, oldStart := uninstallDataDir, uninstallBinaryPath, uninstallInContainer, uninstallStartScript
-	t.Cleanup(func() {
-		uninstallKernels, uninstallExit = oldKernels, oldExit
-		uninstallDataDir, uninstallBinaryPath, uninstallInContainer, uninstallStartScript = oldDir, oldBin, oldContainer, oldStart
-	})
-	var steps []string
-	uninstallKernels = func() error { steps = append(steps, "kernels"); return nil }
-	uninstallExit = func(int) { t.Fatal("native agent must be stopped by its service manager") }
-	uninstallDataDir = func() string { return dir }
-	uninstallBinaryPath = func() string { return binary }
-	uninstallInContainer = func() bool { return false }
-	uninstallStartScript = func(script string) error {
-		steps = append(steps, "script")
-		if !strings.Contains(script, "rm -rf '"+dir+"'") {
-			t.Errorf("script does not remove %s: %s", dir, script)
-		}
-		return nil
-	}
-	runAgentUninstall()
-	if strings.Join(steps, ",") != "kernels,script" {
-		t.Fatalf("steps=%v", steps)
+func TestAgentUninstallRejected(t *testing.T) {
+	for _, tc := range []struct {
+		name, wantError string
+		data            any
+	}{
+		{"foreign-directory", "不接受参数", map[string]string{"dir": "/etc"}},
+		{"unsupported", "不支持自动卸载", nil},
+		{"upgrade-in-progress", "busy", nil},
+		{"marker-write-failed", "保存节点停用标记失败", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			marker := fakeInstall(t)
+			switch tc.name {
+			case "unsupported":
+				ServiceStateDir = ""
+			case "marker-write-failed":
+				t.Setenv("FLZX_AGENT_CONTAINER", "1")
+				ServiceStateDir = filepath.Join(ServiceStateDir, "missing")
+			}
+			uninstallSchedule = func(string, string) (bool, error) {
+				if tc.name != "upgrade-in-progress" {
+					t.Fatal("unexpected updater request")
+				}
+				return false, errors.New("busy")
+			}
+			uninstallKernels = func() error { t.Fatal("stopped a working node"); return nil }
+			uninstallExit = func(int) { t.Fatal("exited after rejecting uninstall") }
+			w, panel := newTCPPingTestReporter(t)
+			w.routeCommand(w.ctx, CommandMessage{Type: "UninstallAgent", Data: tc.data})
+			var response CommandResponse
+			readEncryptedPanelJSON(t, panel, w, &response)
+			if response.Success || !strings.Contains(response.Message, tc.wantError) {
+				t.Fatalf("unexpected uninstall reply: %+v", response)
+			}
+			if b, err := os.ReadFile(marker); err != nil || len(b) != 0 || w.ctx.Err() != nil || !w.uninstallMu.TryLock() {
+				t.Fatal("failed request disabled node or blocked retries")
+			}
+			w.uninstallMu.Unlock()
+		})
 	}
 }

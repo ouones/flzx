@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -16,6 +17,30 @@ import (
 )
 
 const socket = ".update.sock"
+const uninstallCommand = "UninstallAgent"
+
+// Only installations without a local updater may fall back to revocation.
+// A failed connection or a rejected request must not retire a working node.
+func ScheduleUninstall(dir, version string) (bool, error) {
+	if _, err := os.Lstat(filepath.Join(dir, socket)); os.IsNotExist(err) {
+		// The agent may connect before the updater on boot. Leave the
+		// request pending for a retry if the service is installed.
+		_, unitErr := os.Lstat("/etc/systemd/system/flzx-updater.service")
+		_, initErr := os.Lstat("/etc/init.d/flzx-updater")
+		if os.IsNotExist(unitErr) && os.IsNotExist(initErr) {
+			return false, nil
+		}
+		return false, errors.New("升级服务尚未就绪，请检查 flzx-updater 后重试")
+	}
+	st, err := Query(dir, version, false, uninstallCommand, nil)
+	if err != nil {
+		return false, err
+	}
+	if st.Phase != "uninstalling" {
+		return false, errors.New("本机升级服务未确认卸载任务")
+	}
+	return true, nil
+}
 
 type Status struct {
 	Mode            string `json:"mode"`
@@ -82,7 +107,11 @@ func Query(dir, version string, container bool, command string, data any) (Statu
 		c, err := net.DialTimeout("unix", filepath.Join(dir, socket), time.Second)
 		if err == nil {
 			defer c.Close()
-			_ = c.SetDeadline(time.Now().Add(3 * time.Second))
+			timeout := 3 * time.Second
+			if command == uninstallCommand {
+				timeout = 7 * time.Second
+			}
+			_ = c.SetDeadline(time.Now().Add(timeout))
 			var res reply
 			if json.NewEncoder(c).Encode(req) != nil || json.NewDecoder(io.LimitReader(c, 4096)).Decode(&res) != nil {
 				return status, errors.New("未收到本机更新服务的答复")
@@ -92,6 +121,9 @@ func Query(dir, version string, container bool, command string, data any) (Statu
 			}
 			res.Status.Version = version
 			return res.Status, nil
+		}
+		if command == uninstallCommand {
+			return status, errors.New("无法连接本机升级服务，请检查 flzx-updater 后重试")
 		}
 	}
 	if command != "AgentUpdateStatus" {

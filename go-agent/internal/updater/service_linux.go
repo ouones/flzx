@@ -35,7 +35,7 @@ func preflight(path, version string) error {
 func restartAgent() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	if _, err := os.Stat("/run/systemd/system"); err == nil {
+	if systemdHost() {
 		return exec.CommandContext(ctx, "systemctl", "restart", "flzx-agent.service").Run()
 	}
 	return exec.CommandContext(ctx, "rc-service", "flzx-agent", "restart").Run()
@@ -67,6 +67,9 @@ func (m *manager) serveOne(c *net.UnixConn, uid uint32) bool {
 	if err != nil {
 		return false
 	}
+	if req.Command == uninstallCommand {
+		_ = c.SetDeadline(time.Now().Add(6 * time.Second))
+	}
 	st, err := m.handle(req)
 	resp := reply{Status: st}
 	if err != nil {
@@ -93,15 +96,11 @@ func (m *manager) listen(gid uint32) (*net.UnixListener, error) {
 }
 
 func Run(version string, uid, gid uint32) error {
-	for _, path := range []string{installDir, filepath.Join(installDir, binary)} {
-		fi, err := os.Lstat(path)
-		if err != nil || fi.Sys().(*syscall.Stat_t).Uid != 0 || fi.Mode().Perm()&0022 != 0 ||
-			(path == installDir && !fi.IsDir()) || (path != installDir && !fi.Mode().IsRegular()) {
-			return errors.New("更新服务要求 root 管理的安装目录和程序")
-		}
+	if !trustedPath(installDir, true) || !trustedPath(filepath.Join(installDir, binary), false) {
+		return errors.New("更新服务要求 root 管理的安装目录和程序")
 	}
 	unix.Umask(0077)
-	m := &manager{dir: installDir, client: githubReleaseClient(), timeout: 120 * time.Second, restart: restartAgent, preflight: preflight}
+	m := &manager{dir: installDir, client: githubReleaseClient(), timeout: 120 * time.Second, restart: restartAgent, preflight: preflight, launchRemoval: launchRemoval}
 	singleton, err := lock(m.path(".updater.lock"))
 	if err != nil {
 		return fmt.Errorf("无法独占更新服务: %w", err)

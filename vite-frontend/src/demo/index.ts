@@ -408,6 +408,24 @@ async function answer(config: InternalAxiosRequestConfig) {
     }
     let echo: unknown = null;
 
+    if (bare === "node/delete" || bare === "node/batch-delete") {
+      if (role !== "admin")
+        return { code: 403, msg: "仅限管理员", ts: Date.now() };
+      const { ids, uninstall } = JSON.parse(key);
+      const count = new Set(ids).size;
+
+      echo =
+        bare === "node/delete"
+          ? { uninstall: uninstall ? "done" : undefined }
+          : {
+              deleted: count,
+              failed: 0,
+              uninstalled: uninstall ? count : 0,
+              pending: 0,
+              unsupported: 0,
+            };
+    }
+
     if (/^(save|create|update)$/.test(last)) {
       try {
         const body =

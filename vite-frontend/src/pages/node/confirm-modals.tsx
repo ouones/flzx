@@ -34,10 +34,12 @@ function UninstallAgentOption({
   return (
     <div className="space-y-1 border-y border-divider py-2.5">
       <Checkbox isSelected={isSelected} size="sm" onValueChange={onValueChange}>
-        同时卸载服务器上的 agent
+        同时卸载服务器上的 Agent
       </Checkbox>
       <p className="pl-6 text-xs text-default-500">
-        停止转发并清理计费规则。离线节点会在下次连接时处理。隔离版节点还需在宿主机删除程序和密钥。迁移到另一面板时请取消勾选。
+        {isSelected
+          ? "支持自动卸载的脚本节点会停止转发，删除服务、程序和密钥。离线节点下次连接时处理。旧版隔离节点和 Docker 需在宿主机完成清理。迁移到其他面板请取消勾选。"
+          : "只删除面板记录，保留服务器上的 Agent 和配置。"}
       </p>
     </div>
   );

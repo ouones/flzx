@@ -92,13 +92,13 @@ export const updateAgent = (
 export const updateNode = (
   data: NodeMutationPayload & { expected?: NodeMutationPayload },
 ) => Network.post("/node/update", data);
-/** Outcome of uninstalling the agent while deleting a server. */
+/** "done" acknowledges receipt. Check warnings for host-side cleanup. */
 export type NodeUninstallOutcome = "done" | "pending" | "unsupported";
 export interface NodeDeleteResult {
   uninstall?: NodeUninstallOutcome;
   warnings?: string[];
 }
-/** `uninstall` also removes the agent and what it installed on the server. */
+/** `uninstall` requests removal from the host in addition to the panel record. */
 export const deleteNode = (id: number, uninstall = false) =>
   Network.post<NodeDeleteResult>("/node/delete", { id, uninstall });
 export interface NodeInstallCommands {

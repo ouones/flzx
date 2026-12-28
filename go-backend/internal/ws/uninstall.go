@@ -65,8 +65,16 @@ func (s *Server) serveUninstalledNode(w http.ResponseWriter, r *http.Request, se
 		}
 		switch {
 		case resp.Success:
-			log.Printf("deleted server %q: agent uninstalled after reconnecting", pending.NodeName)
-		case strings.Contains(resp.Message, "未知命令"):
+			var outcome struct {
+				Mode string `json:"mode"`
+			}
+			_ = json.Unmarshal(resp.Data, &outcome)
+			if outcome.Mode == "scheduled" {
+				log.Printf("deleted server %q: agent scheduled uninstall after reconnecting", pending.NodeName)
+			} else {
+				log.Printf("deleted server %q: agent accepted uninstall after reconnecting, verify cleanup on the host", pending.NodeName)
+			}
+		case resp.Type == "UnknownCommandResponse" || strings.Contains(resp.Message, "未知命令"):
 			// An old agent that cannot uninstall would otherwise be asked again
 			// on every reconnect.
 			log.Printf("deleted server %q: agent too old to uninstall itself; remove it manually", pending.NodeName)

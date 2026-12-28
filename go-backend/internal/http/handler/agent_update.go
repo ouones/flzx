@@ -101,12 +101,10 @@ func (h *Handler) nodeAgentStatus(w http.ResponseWriter, r *http.Request) {
 // Reject concurrent clicks and renders rather than queueing an operation
 // against a different running version. The updater owns the long-lived lock.
 func (h *Handler) tryAgentLock(id int64) func() {
-	l := h.retainNodeLock(id)
-	if !l.entry.mu.TryLock() {
-		l.Release()
+	l := h.tryNodeMutationLock(id)
+	if l == nil {
 		return nil
 	}
-	l.locked = true
 	if !l.entry.applyMu.TryLock() {
 		l.Release()
 		return nil
@@ -114,6 +112,15 @@ func (h *Handler) tryAgentLock(id int64) func() {
 	return func() {
 		l.entry.applyMu.Unlock()
 		l.Release()
+	}
+}
+
+func agentUpdateSettled(phase string) bool {
+	switch phase {
+	case "idle", "failed", "rolled_back", "succeeded":
+		return true
+	default:
+		return false
 	}
 }
 
@@ -169,9 +176,7 @@ func (h *Handler) startAgentUpdate(ctx context.Context, req agentUpdateRequest) 
 	if err != nil || current.Version != report.Version {
 		return empty, errors.New("无法确认当前 Agent 状态，请刷新后重试")
 	}
-	switch current.Phase {
-	case "idle", "failed", "rolled_back", "succeeded":
-	default:
+	if !agentUpdateSettled(current.Phase) {
 		return empty, errors.New("Agent 正在处理其他升级任务")
 	}
 	if req.Action == "rollback" {

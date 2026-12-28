@@ -61,8 +61,6 @@ Agent 单独发布时，GitHub 标签采用 `agent-版本号`，如 `agent-1.2.0
 
 在隔离测试机用 `ps -eo user,pid,comm,args | grep '[f]lzx-agent'` 检查身份，逐个检查 `/proc/<PID>/status` 的 Uid、CapEff、CapPrm、NoNewPrivs。仅计费进程的 CapEff 应为 0000000000001000。用 `sudo -u flzx-realm test ! -r /etc/flzx-agent/config.json` 核对密钥隔离。用 `journalctl -u flzx-agent -n 80` 检查日志，原有 journal 或 null 设置和 systemd 的覆盖文件保留。
 
-从面板卸载会标记停用、停止转发并请求清理计费表。最后由宿主机管理员运行脚本选 **2. 卸载**，或移除容器与不再需要的卷，删除残留密钥。
-
 查看服务：
 
 ```bash
@@ -75,6 +73,23 @@ journalctl -u flzx-agent -n 100 --no-pager
 rc-service flzx-agent status
 rc-service flzx-updater status
 ```
+
+## 从面板卸载
+
+在 **服务器** 页删除单台或多台服务器时，默认勾选卸载 Agent。先确认选中的节点，备份还需保留的数据。要迁移到另一个面板，请取消勾选。
+
+| 节点情况 | 勾选卸载后的处理 |
+| --- | --- |
+| 新版脚本安装，Agent 和 `flzx-updater` 均已更新 | 系统自动卸载。升级、回退或重装期间请等待任务结束再试。 |
+| 1.0.3 至 1.0.6 的隔离版节点，或未安装升级服务 | 只能停用。要自动卸载，先升级节点再从面板删除。已停用的节点请在宿主机完成清理。 |
+| Docker 或 Docker Compose | 节点停用后，由宿主机管理员移除容器、专用挂载数据和含密钥的 Compose 配置。 |
+| 离线节点 | 面板保留待处理请求，等节点重连后下发。长期离线时请在宿主机核查。 |
+
+**自动卸载** 由本机升级服务启动独立任务，保持 Agent 的日常权限不变。任务取得安装锁、核对程序和服务文件后，节点才会标记停用并回复已受理。清理包括停止转发、清理 `inet flzx_kernel`、移除 `flzx-agent` 和 `flzx-updater` 两个服务及其开机启动项、删除 `/etc/flzx-agent`（含配置、密钥和回退版本）。仅清理安装脚本记录为本次安装创建且身份仍匹配的专用账户，旧节点上来源不明的账户会保留。
+
+**结果核查** 面板收到的回执表示任务已受理，文件删除在节点端继续执行。systemd 主机可用 `journalctl -u flzx-uninstall.service --no-pager` 查看独立任务日志。检查两个服务和安装目录均已移除。非空的 `/etc/flzx-agent/.uninstalled` 只说明已标记停用。
+
+**手动清理** 若脚本安装的节点已经停用但目录仍在，请离开安装目录，以 root 身份无参数运行已校验的发布脚本 `bash ./install.sh`，选择 **2. 卸载** 并确认。若目录下有其他挂载，先核对挂载用途并移走需保留的数据。不要直接删除目录，以免留下服务和计费规则。
 
 ## Docker 安装
 

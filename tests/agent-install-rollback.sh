@@ -18,7 +18,45 @@ chown() { :; }
 nft() { :; }
 pkill() { :; }
 sleep() { :; }
-ensure_service_accounts() { :; }
+# Exercise the real account handling, using only a temporary passwd fixture.
+stat() {
+  case "$2" in
+    '%u:%a') printf '0:'; command stat -c '%a' "$3" ;;
+    '%u:%g:%a:%h') printf '0:0:'; command stat -c '%a:%h' "$3" ;;
+    '%s') command stat "$@" ;;
+    *) exit 1 ;;
+  esac
+}
+id() {
+  local name uid gid
+  while IFS=: read -r name _ uid gid _; do
+    [[ $name == "${!#}" ]] || continue
+    case "$1" in
+      -u) echo "$uid" ;;
+      -g|-G) echo "$gid" ;;
+      -gn) echo "$name" ;;
+    esac
+    return 0
+  done < "$AGENT_ETC_ROOT/passwd"
+  return 1
+}
+useradd() {
+  local name=${!#} uid
+  case "$name" in
+    flzx-agent) uid=801 ;;
+    flzx-meter) uid=802 ;;
+    flzx-realm) uid=803 ;;
+    *) exit 1 ;;
+  esac
+  echo "$name:x:$uid:$uid::/nonexistent:/sbin/nologin" >> "$AGENT_ETC_ROOT/passwd"
+}
+userdel() {
+  [[ $# == 1 && $1 =~ ^flzx-(agent|meter|realm)$ ]] || exit 1
+  echo "$1" >> "$AGENT_ETC_ROOT/deleted"
+}
+addgroup() { exit 1; }
+adduser() { exit 1; }
+deluser() { exit 1; }
 ensure_download_url_initialized() { :; }
 install_realm_binary() { :; }
 stage_agent_binary() { printf '#!/bin/sh\necho candidate\n' > "$1"; }
@@ -45,6 +83,7 @@ systemctl() {
 }
 
 mkdir -p "$INSTALL_DIR" "$(dirname "$AGENT_SYSTEMD_SERVICE_FILE")"
+touch "$AGENT_ETC_ROOT/passwd"
 echo old-agent > "$work/original"
 cp "$work/original" "$INSTALL_DIR/flzx-agent"
 echo identity > "$INSTALL_DIR/config.json"
@@ -117,7 +156,15 @@ for SERVICE_MANAGER in systemd openrc; do
   agent_file=$(agent_service_file_path)
   updater_file=$(updater_service_file_path)
 
+  # This user predates installation. Its name alone must not confer ownership.
+  mkdir -p "$AGENT_ETC_ROOT"
+  useradd flzx-meter
   SERVER_ADDR=https://example.invalid SECRET=sample install_agent
+  accounts="$INSTALL_DIR/.managed-accounts"
+  grep -Fxq flzx-agent:801:801 "$accounts"
+  grep -Fxq flzx-realm:803:803 "$accounts"
+  test "$(wc -l < "$accounts")" -eq 2
+  cp "$accounts" "$work/saved-accounts"
   for name in flzx-agent flzx-updater; do
     test -e "$work/$name.active"
     test -e "$work/$name.enabled"
@@ -187,7 +234,23 @@ for SERVICE_MANAGER in systemd openrc; do
   test ! -e "$INSTALL_DIR/.update.json"
   test ! -e "$INSTALL_DIR/.agent-previous"
   grep -Fq sample "$INSTALL_DIR/config.json"
+  cmp "$accounts" "$work/saved-accounts"
+  # Neither a second hard link nor duplicate identities are trusted.
+  ln "$accounts" "$work/linked"
+  remove_service_accounts
+  test ! -e "$AGENT_ETC_ROOT/deleted"
+  rm "$work/linked"
+  echo flzx-agent:801:801 >> "$accounts"
+  if [[ $SERVICE_MANAGER == systemd ]]; then
+    sed -i 's/:803:803:/:903:903:/' "$AGENT_ETC_ROOT/passwd"
+  else
+    sed -i '/flzx-realm/s|/sbin/nologin|/bin/sh|' "$AGENT_ETC_ROOT/passwd"
+  fi
+  remove_service_accounts
+  test ! -e "$AGENT_ETC_ROOT/deleted"
+  cp "$work/saved-accounts" "$accounts"
   uninstall_agent <<<y
+  test "$(cat "$AGENT_ETC_ROOT/deleted")" = flzx-agent
   test ! -e "$INSTALL_DIR"
   test ! -e "$updater_file"
   test ! -e "$agent_file"
@@ -197,3 +260,14 @@ for SERVICE_MANAGER in systemd openrc; do
   done
   echo "$SERVICE_MANAGER updater lifecycle passed"
 done
+
+# Never claim success if removing the data directory fails.
+mkdir -p "$INSTALL_DIR"
+(
+  rm() { [[ $1 == -rf && $2 == "$INSTALL_DIR" ]] && return 1; command rm "$@"; }
+  if uninstall_agent <<<y > "$work/uninstall-error" 2>&1; then
+    echo "uninstall reported success without deleting the data directory" >&2
+    exit 1
+  fi
+  grep -q '未能删除安装目录' "$work/uninstall-error"
+)

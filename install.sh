@@ -319,18 +319,64 @@ disable_agent_service() {
   esac
 }
 
+# Account names alone do not establish ownership. Only the installer may
+# record a new account, under the same lock as upgrades and uninstalls.
+trusted_account_file() {
+  local file="$INSTALL_DIR/.managed-accounts"
+  [[ -f "$file" && ! -L "$file" && $(stat -c '%u:%g:%a:%h' "$file") == 0:0:600:1 &&
+     $(stat -c '%s' "$file") -le 4096 &&
+     $(stat -c '%u:%a' "$INSTALL_DIR") == 0:755 ]]
+}
+
 ensure_service_accounts() {
-  local name
+  local name uid gid created file="$INSTALL_DIR/.managed-accounts"
+  if [[ -e "$file" || -L "$file" ]] && ! trusted_account_file; then
+    echo "❌ 请检查 $file 的属主、权限及链接。" >&2
+    return 1
+  fi
   for name in flzx-agent flzx-realm flzx-meter; do
+    created=0
     if ! id "$name" >/dev/null 2>&1; then
       if command -v useradd >/dev/null 2>&1; then
         useradd -r -U -M -d /nonexistent -s "$(command -v nologin || echo /bin/false)" "$name" || return 1
       else
-        addgroup -S "$name" && adduser -S -D -H -G "$name" -s /sbin/nologin "$name" || return 1
+        addgroup -S "$name" && adduser -S -D -H -h /nonexistent -G "$name" -s /sbin/nologin "$name" || return 1
       fi
+      created=1
     fi
-    [[ $(id -u "$name") != 0 && $(id -g "$name") != 0 && $(id -gn "$name") == "$name" ]] || return 1
+    uid=$(id -u "$name") && gid=$(id -g "$name") || return 1
+    [[ $uid =~ ^[1-9][0-9]*$ && $gid =~ ^[1-9][0-9]*$ && $(id -gn "$name") == "$name" ]] || return 1
+    if [[ $created == 1 ]]; then
+      if [[ ! -e "$file" ]]; then
+        (umask 077; set -C; : > "$file") && chown root:root "$file" || return 1
+      fi
+      trusted_account_file && printf '%s:%s:%s\n' "$name" "$uid" "$gid" >> "$file" || return 1
+    fi
   done
+}
+
+remove_service_accounts() {
+  local name uid gid file="$INSTALL_DIR/.managed-accounts" passwd="${AGENT_ETC_ROOT:-/etc}/passwd" failed=0
+  [[ -e "$file" || -L "$file" ]] || return 0
+  if ! trusted_account_file; then
+    echo "⚠️ 账户记录不可信，已保留系统账户。" >&2
+    return 0
+  fi
+  for name in flzx-agent flzx-realm flzx-meter; do
+    uid=$(id -u "$name") && gid=$(id -g "$name") || continue
+    [[ $uid =~ ^[1-9][0-9]*$ && $gid =~ ^[1-9][0-9]*$ ]] || continue
+    [[ $(grep -c "^$name:" "$file") == 1 ]] && grep -Fxq "$name:$uid:$gid" "$file" || continue
+    # Leave repurposed users, additional group memberships and home directories alone.
+    [[ $(id -gn "$name") == "$name" && $(id -G "$name") == "$gid" ]] || continue
+    [[ $(grep -c "^$name:" "$passwd") == 1 ]] || continue
+    grep -Eq "^$name:[^:]*:$uid:$gid:[^:]*:/nonexistent:(/[^:]+/nologin|/bin/false)$" "$passwd" || continue
+    if command -v userdel >/dev/null 2>&1; then
+      userdel "$name" || failed=1
+    else
+      deluser "$name" || failed=1
+    fi
+  done
+  return "$failed"
 }
 
 write_agent_service() {
@@ -503,8 +549,8 @@ remove_agent_service() {
 
   case "$SERVICE_MANAGER" in
     systemd)
-      rm -f "$AGENT_SYSTEMD_SERVICE_FILE" "$UPDATER_SYSTEMD_SERVICE_FILE"
-      systemctl daemon-reload 2>/dev/null || true
+      rm -f "$AGENT_SYSTEMD_SERVICE_FILE" "$UPDATER_SYSTEMD_SERVICE_FILE" || return 1
+      systemctl daemon-reload
       ;;
     openrc)
       rm -f "$AGENT_OPENRC_SERVICE_FILE" "$UPDATER_OPENRC_SERVICE_FILE"
@@ -658,10 +704,10 @@ install_agent() (
     echo "❌ 安装目录必须由 root 管理。" >&2
     return 1
   fi
-  ensure_service_accounts || { echo "❌ 请检查 FLZX 三个专用系统账户和同名组" >&2; return 1; }
   ensure_service_manager || return 1
   ensure_download_url_initialized || return 1
   lock_agent_installation || return 1
+  ensure_service_accounts || { echo "❌ 请检查 FLZX 三个专用系统账户和同名组" >&2; return 1; }
   if ! command -v nft >/dev/null 2>&1 || ! nft list tables >/dev/null; then
     echo "❌ 需要 nftables 和计费权限，请在宿主机检查 nft list tables。" >&2
     return 1
@@ -946,14 +992,23 @@ uninstall_agent() (
 
   # 删除服务文件
   if [[ -f "$AGENT_SYSTEMD_SERVICE_FILE" || -f "$AGENT_OPENRC_SERVICE_FILE" || -f "$updater_file" ]]; then
-    remove_agent_service
+    remove_agent_service || { echo "❌ 删除服务文件或刷新服务配置失败。" >&2; return 1; }
     echo "🧹 删除服务文件"
   fi
 
+  local account_failed=0
+  remove_service_accounts || account_failed=1
   # 删除安装目录
   if [[ -d "$INSTALL_DIR" ]]; then
-    rm -rf "$INSTALL_DIR"
+    if ! rm -rf "$INSTALL_DIR" || [[ -e "$INSTALL_DIR" || -L "$INSTALL_DIR" ]]; then
+      echo "❌ 未能删除安装目录，请检查 $INSTALL_DIR。" >&2
+      return 1
+    fi
     echo "🧹 删除安装目录: $INSTALL_DIR"
+  fi
+  if [[ $account_failed == 1 ]]; then
+    echo "⚠️ 程序已移除，部分专用系统账户删除失败，请手动检查。" >&2
+    return 1
   fi
 
   echo "✅ 卸载完成"
