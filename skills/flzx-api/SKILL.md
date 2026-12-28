@@ -40,7 +40,7 @@ metadata:
 
 ## 常见任务路径
 
-- **查询我的转发**：`/api/v1/forward/list`；查看完整路径/上下游关系时调用 `/api/v1/network/snapshot`；需要可用线路时调用 `/api/v1/tunnel/user/tunnel`，需要自身套餐时调用 `/api/v1/user/package`。
+- **查询我的转发**：`/api/v1/forward/list`；查看完整路径/上下游关系时调用 `/api/v1/network/snapshot`，单段快速刷新延迟调用 `/api/v1/network/refresh`；需要可用线路时调用 `/api/v1/tunnel/user/tunnel`，需要自身套餐时调用 `/api/v1/user/package`。
 - **添加服务器**：管理员查询列表并创建 → 再查列表确定 ID → 获取安装命令。服务器上的实际安装是独立操作，不由“添加服务器”自动授权。
 - **创建转发**：查询可用隧道 → 确认目标和监听端口 → 创建 → 再查转发列表；用户要求测试连通性时再诊断。
 - **为普通用户授权隧道**：管理员查询隧道和用户 → 调用隧道授权或更新用户配额，保留未修改字段。

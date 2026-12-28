@@ -115,6 +115,20 @@ const CONFIG_ITEMS: ConfigItem[] = [
     type: "switch",
   },
   {
+    key: "latency_auto_enabled",
+    label: "自动延迟检测",
+    description:
+      "延迟检测会建立真实连接，可能触发下游转发。产生的流量按现有规则计入套餐。关闭自动检测后仍可手动检测。",
+    type: "switch",
+  },
+  {
+    key: "latency_check_interval_seconds",
+    label: "延迟检测间隔（秒）",
+    placeholder: "60 - 300",
+    description: "所有节点统一使用该间隔，默认 180 秒，允许 60 至 300 的整数。",
+    type: "input",
+  },
+  {
     key: "captcha_enabled",
     label: "启用验证码",
     description: "登录时需要通过 Cloudflare Turnstile 验证",
@@ -199,7 +213,15 @@ const SEARCH_EXTRA: Array<[SectionKey, string, string?]> = [
 
 // 每个分组包含的配置项，用于判断分组是否有未保存的修改
 const SECTION_CONFIG_KEYS: Partial<Record<SectionKey, string[]>> = {
-  basic: ["app_name", "ip", "app_logo", "app_favicon", "hide_footer_brand"],
+  basic: [
+    "app_name",
+    "ip",
+    "app_logo",
+    "app_favicon",
+    "hide_footer_brand",
+    "latency_auto_enabled",
+    "latency_check_interval_seconds",
+  ],
   appearance: [
     "app_bg_image",
     "app_bg_image_light",
@@ -450,6 +472,7 @@ export default function ConfigPage() {
         );
       } else {
         toast.error("保存配置失败: " + response.msg);
+        await loadConfigs();
       }
     } catch {
       toast.error("保存配置出错，请重试");
@@ -1017,6 +1040,12 @@ export default function ConfigPage() {
             {renderItem("app_favicon")}
             <div className="border-t border-divider/70 pt-3">
               {renderItem("hide_footer_brand")}
+            </div>
+          </ConfigCard>
+          <ConfigCard fullWidth title={tr("延迟检测")}>
+            {renderItem("latency_auto_enabled")}
+            <div className="border-t border-divider/70 pt-3">
+              {renderItem("latency_check_interval_seconds")}
             </div>
           </ConfigCard>
         </ConfigCardGrid>

@@ -43,6 +43,7 @@ func (h *Handler) networkSnapshot(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "network.snapshot", err)
 		return
 	}
+	h.applyLatencyResults(&snapshot, h.ensureLatency().now())
 	response.WriteJSON(w, response.OK(snapshot))
 }
 
@@ -218,7 +219,7 @@ func (h *Handler) networkScopeKey(userID int64, roleID int) (string, error) {
 	if user == nil {
 		return "", errForwardNotFound
 	}
-	parts := []string{fmt.Sprintf("u:%d:%d:%d:%d:%d", user.ID, user.RoleID, user.Status, user.ExpTime, user.Num)}
+	parts := []string{fmt.Sprintf("u:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d", user.ID, user.RoleID, user.Status, user.ExpTime, user.Num, user.Flow, user.FlowMiB, user.InFlow, user.OutFlow, user.FlowResetTime)}
 	if roleID != 0 {
 		grants, err := h.repo.ListNetworkUserTunnels(userID)
 		if err != nil {
@@ -231,7 +232,7 @@ func (h *Handler) networkScopeKey(userID int64, roleID int) (string, error) {
 			return grants[i].ID < grants[j].ID
 		})
 		for _, g := range grants {
-			parts = append(parts, fmt.Sprintf("g:%d:%d:%d:%d:%d", g.TunnelID, g.Status, g.Num, g.Flow, g.ExpTime))
+			parts = append(parts, fmt.Sprintf("g:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d", g.TunnelID, g.Status, g.Num, g.Flow, g.FlowMiB, g.InFlow, g.OutFlow, g.ExpTime, g.FlowResetTime, g.FlowResetAt))
 		}
 	}
 	return strings.Join(parts, "|"), nil

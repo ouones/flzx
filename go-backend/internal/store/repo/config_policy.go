@@ -2,6 +2,15 @@ package repo
 
 import "strings"
 
+const (
+	LatencyAutoEnabledConfigKey        = "latency_auto_enabled"
+	LatencyCheckIntervalConfigKey      = "latency_check_interval_seconds"
+	DefaultLatencyAutoEnabled          = true
+	DefaultLatencyCheckIntervalSeconds = 180
+	MinLatencyCheckIntervalSeconds     = 60
+	MaxLatencyCheckIntervalSeconds     = 300
+)
+
 var publicConfigKeys = map[string]struct{}{
 	"app_name":            {},
 	"app_logo":            {},
@@ -28,10 +37,22 @@ var sensitiveConfigKeys = map[string]struct{}{
 // if an upgraded database still contains their old values.
 func IsPanelConfigKey(name string) bool {
 	switch normalizeConfigKey(name) {
-	case "ip", "captcha_enabled", "forward_group_order_map", "forward_group_collapsed_map":
+	case "ip", "captcha_enabled", "forward_group_order_map", "forward_group_collapsed_map",
+		LatencyAutoEnabledConfigKey, LatencyCheckIntervalConfigKey:
 		return true
 	}
 	return IsUserReadableConfigKey(name) || IsSensitiveConfigKey(name)
+}
+
+func LatencyConfigDefault(name string) (string, bool) {
+	switch normalizeConfigKey(name) {
+	case LatencyAutoEnabledConfigKey:
+		return "true", true
+	case LatencyCheckIntervalConfigKey:
+		return "180", true
+	default:
+		return "", false
+	}
 }
 
 func IsPublicConfigKey(name string) bool {

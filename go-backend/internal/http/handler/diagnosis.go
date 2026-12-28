@@ -554,6 +554,13 @@ func (h *Handler) listChainNodesForTunnel(tunnelID int64) ([]chainNodeRecord, er
 }
 
 func (h *Handler) tcpPingViaNode(ctx context.Context, nodeID int64, ip string, port int, options diagnosisExecOptions) (map[string]interface{}, error) {
+	return h.tcpPingViaNodeCount(ctx, nodeID, ip, port, 4, options)
+}
+
+func (h *Handler) tcpPingViaNodeCount(ctx context.Context, nodeID int64, ip string, port int, count int, options diagnosisExecOptions) (map[string]interface{}, error) {
+	if count <= 0 {
+		count = 1
+	}
 	if options.commandTimeout <= 0 {
 		options.commandTimeout = diagnosisCommandTimeout
 	}
@@ -563,7 +570,7 @@ func (h *Handler) tcpPingViaNode(ctx context.Context, nodeID int64, ip string, p
 	res, err := h.sendNodeCommandWithContext(ctx, nodeID, "TcpPing", map[string]interface{}{
 		"ip":      ip,
 		"port":    port,
-		"count":   4,
+		"count":   count,
 		"timeout": options.pingTimeoutMS,
 	}, options.commandTimeout, false)
 	if err != nil {

@@ -82,6 +82,9 @@ type Handler struct {
 	trustedProxies     []netip.Prefix
 	diagnosisLimiterMu sync.Mutex
 	diagnosisInFlight  map[int64]int
+
+	latencyOnce sync.Once
+	latency     *latencyService
 }
 
 type loginRequest struct {
@@ -135,7 +138,13 @@ func New(repo *repo.Repository, jwtSecret string, trusted ...netip.Prefix) *Hand
 		diagnosisInFlight:        make(map[int64]int),
 	}
 	h.initTelegram()
-	h.wsServer.SetNodeStatusHook(h.observeNodeConnection)
+	h.ensureLatency()
+	h.wsServer.SetNodeStatusHook(func(nodeID int64, online bool) {
+		h.observeNodeConnection(nodeID, online)
+		if svc := h.latency; svc != nil {
+			svc.wake()
+		}
+	})
 	h.wsServer.SetNodeOnlineHook(h.onNodeOnline)
 	h.wsServer.SetNodeMetricHook(func(nodeID int64, info ws.SystemInfo) {
 		if info.AgentUpdate != nil && info.AgentUpdate.Phase == "checking" {
@@ -248,6 +257,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/tunnel/user/update", h.userTunnelUpdate)
 	mux.HandleFunc("/api/v1/tunnel/user/remove", h.userTunnelRemove)
 	mux.HandleFunc("/api/v1/flow/statistics", h.flowStatistics)
+	mux.HandleFunc("/api/v1/network/refresh", h.networkRefresh)
 
 	mux.HandleFunc("/flow/test", h.flowTest)
 }
@@ -441,6 +451,12 @@ func (h *Handler) getConfigByName(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if cfg == nil {
+		if defaultValue, ok := repo.LatencyConfigDefault(configName); ok && isAdminRequest(r) {
+			response.WriteJSON(w, response.OK(map[string]interface{}{
+				"id": 0, "name": configName, "value": defaultValue, "time": 0,
+			}))
+			return
+		}
 		response.WriteJSON(w, response.ErrDefault("配置不存在"))
 		return
 	}
@@ -460,6 +476,15 @@ func (h *Handler) getConfigs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	admin := isAdminRequest(r)
+	if admin {
+		for _, name := range []string{repo.LatencyAutoEnabledConfigKey, repo.LatencyCheckIntervalConfigKey} {
+			if _, exists := cfgMap[name]; !exists {
+				if defaultValue, ok := repo.LatencyConfigDefault(name); ok {
+					cfgMap[name] = defaultValue
+				}
+			}
+		}
+	}
 	for name := range cfgMap {
 		if !repo.IsPanelConfigKey(name) || (!admin && !repo.IsUserReadableConfigKey(name)) || strings.EqualFold(strings.TrimSpace(name), "jwt_secret") {
 			delete(cfgMap, name)
@@ -652,6 +677,11 @@ func (h *Handler) updateConfigs(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "config/update", err)
 		return
 	}
+	if _, ok := values[repo.LatencyAutoEnabledConfigKey]; ok {
+		h.notifyLatencySettingsChanged()
+	} else if _, ok := values[repo.LatencyCheckIntervalConfigKey]; ok {
+		h.notifyLatencySettingsChanged()
+	}
 
 	response.WriteJSON(w, response.OKEmpty())
 }
@@ -692,6 +722,9 @@ func (h *Handler) updateSingleConfig(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "config/update-single", err)
 		return
 	}
+	if name == repo.LatencyAutoEnabledConfigKey || name == repo.LatencyCheckIntervalConfigKey {
+		h.notifyLatencySettingsChanged()
+	}
 
 	response.WriteJSON(w, response.OKEmpty())
 }
@@ -709,6 +742,30 @@ func normalizeAndValidateConfigValue(key, value string) (string, error) {
 		return "", fmt.Errorf("不支持的配置项")
 	}
 	switch strings.TrimSpace(key) {
+	case repo.LatencyAutoEnabledConfigKey:
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "true":
+			return "true", nil
+		case "false":
+			return "false", nil
+		default:
+			return "", fmt.Errorf("自动延迟检测开关值无效")
+		}
+	case repo.LatencyCheckIntervalConfigKey:
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" {
+			return "", fmt.Errorf("延迟检测间隔必须是 60 至 300 的整数")
+		}
+		for i := 0; i < len(trimmed); i++ {
+			if trimmed[i] < '0' || trimmed[i] > '9' {
+				return "", fmt.Errorf("延迟检测间隔必须是 60 至 300 的整数")
+			}
+		}
+		seconds, err := strconv.Atoi(trimmed)
+		if err != nil || seconds < repo.MinLatencyCheckIntervalSeconds || seconds > repo.MaxLatencyCheckIntervalSeconds {
+			return "", fmt.Errorf("延迟检测间隔必须是 60 至 300 的整数")
+		}
+		return strconv.Itoa(seconds), nil
 	case "ip":
 		normalized := strings.TrimSpace(value)
 		if normalized == "" {

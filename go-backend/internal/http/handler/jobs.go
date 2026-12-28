@@ -21,7 +21,7 @@ func (h *Handler) StartBackgroundJobs() {
 	ctx, cancel := context.WithCancel(context.Background())
 	h.jobsCancel = cancel
 	h.jobsStarted = true
-	h.jobsWG.Add(7)
+	h.jobsWG.Add(8)
 	h.jobsMu.Unlock()
 
 	go func() { defer h.jobsWG.Done(); h.runTelegram(ctx) }()
@@ -31,6 +31,10 @@ func (h *Handler) StartBackgroundJobs() {
 	go h.runNodeRenewalCycleLoop(ctx)
 	go h.runKernelStatusLoop(ctx)
 	go h.runStatisticsFlowLoop(ctx)
+	go func() {
+		defer h.jobsWG.Done()
+		h.runLatencyLoop(ctx)
+	}()
 }
 
 func (h *Handler) StopBackgroundJobs() {
