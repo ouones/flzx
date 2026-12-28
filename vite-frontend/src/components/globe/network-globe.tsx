@@ -59,7 +59,7 @@ function GlobeFallbackList({
               }
             >
               <CountryFlag code={region.regionCode} />
-              {region.name} · {region.servers.length}
+              {region.name} · {region.nodeCount}
             </button>
           );
         })}
