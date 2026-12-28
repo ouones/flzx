@@ -50,6 +50,7 @@ import {
   getAddressCount,
 } from "@/pages/forward/forward-views";
 import { mapForwardApiItems } from "@/pages/forward/grouping";
+import { withNetworkLatency } from "@/pages/forward/network-latency-context";
 import { NetworkPathView } from "@/pages/forward/network-path-view";
 import { ExportModal, ImportModal } from "@/pages/forward/import-export";
 import { buildForwardOrder, FORWARD_ORDER_KEY } from "@/pages/forward/order";
@@ -94,6 +95,7 @@ export default function ForwardPage() {
     loading: networkSnapshotLoading,
     error: networkSnapshotError,
     reload: reloadNetworkSnapshot,
+    refreshSegment,
   } = useNetworkSnapshot();
   const [loading, setLoading] = useState(true);
   const [forwards, setForwards] = useCachedState<Forward[]>(
@@ -395,7 +397,8 @@ export default function ForwardPage() {
     return <PageLoadingState message="正在加载..." />;
   }
 
-  return (
+  return withNetworkLatency(
+    { snapshot: networkSnapshot, refreshSegment },
     <PageShell>
       <PageHeader primary={addAction} title={tr("转发规则")} />
 
@@ -718,6 +721,6 @@ export default function ForwardPage() {
         onOpenChange={handleBatchResultModalOpenChange}
       />
       <GeoAttribution />
-    </PageShell>
+    </PageShell>,
   );
 }

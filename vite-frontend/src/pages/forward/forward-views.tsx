@@ -26,6 +26,7 @@ import {
   buildTunnelGroupSortableId,
   UNCATEGORIZED_FORWARD_TUNNEL_NAME,
 } from "@/pages/forward/grouping";
+import { ForwardLatencySummary } from "@/pages/forward/segment-latency-view";
 import {
   getForwardDisplayFlow,
   getForwardRowStatus,
@@ -125,24 +126,27 @@ function ForwardSortableListRow({
             </>
           }
           footer={
-            <div className="forward-address flex flex-wrap items-baseline gap-x-1 gap-y-0.5 text-xs tabular-nums text-muted-data [overflow-wrap:anywhere] sm:gap-x-[1ch] sm:font-mono sm:text-[0.8125rem] @min-[44rem]:justify-center">
-              <span className="min-w-0 max-w-full">
-                <InlineAddress
-                  locations={forward.addressGeo}
-                  mode="in"
-                  port={forward.inPort}
-                  value={forward.inIp}
-                />
-              </span>
-              <span className="inline-flex min-w-0 max-w-full items-center gap-1">
-                →&nbsp;
-                <InlineAddress
-                  locations={forward.addressGeo}
-                  mode="remote"
-                  port={null}
-                  value={forward.remoteAddr}
-                />
-              </span>
+            <div className="space-y-1">
+              <div className="forward-address flex flex-wrap items-baseline gap-x-1 gap-y-0.5 text-xs tabular-nums text-muted-data [overflow-wrap:anywhere] sm:gap-x-[1ch] sm:font-mono sm:text-[0.8125rem] @min-[44rem]:justify-center">
+                <span className="min-w-0 max-w-full">
+                  <InlineAddress
+                    locations={forward.addressGeo}
+                    mode="in"
+                    port={forward.inPort}
+                    value={forward.inIp}
+                  />
+                </span>
+                <span className="inline-flex min-w-0 max-w-full items-center gap-1">
+                  →&nbsp;
+                  <InlineAddress
+                    locations={forward.addressGeo}
+                    mode="remote"
+                    port={null}
+                    value={forward.remoteAddr}
+                  />
+                </span>
+              </div>
+              <ForwardLatencySummary forwardId={forward.id} />
             </div>
           }
           inlineFooter="center"
@@ -266,13 +270,14 @@ export function ForwardTableView({
 
   return (
     <div className="phone-card phone-card-fill overflow-x-auto rounded-xl bg-content1 shadow-panel">
-      <table className="w-full min-w-[740px] text-left text-[0.8125rem]">
+      <table className="w-full min-w-[920px] text-left text-[0.8125rem]">
         <thead className="border-b border-divider bg-default-50/70 text-muted-data">
           <tr>
             {selectMode && <th className="w-9 px-3 py-2.5" />}
             <th className="px-3 py-2.5 font-medium">{tr("规则名称")}</th>
             <th className="px-3 py-2.5 font-medium">{tr("所属隧道")}</th>
             <th className="px-3 py-2.5 font-medium">{tr("入口 → 目标")}</th>
+            <th className="px-3 py-2.5 font-medium">{tr("分段延迟")}</th>
             <th className="px-3 py-2.5 text-right font-medium">{tr("流量")}</th>
             {!selectMode && (
               <th className="px-3 py-2.5 text-right font-medium">
@@ -351,6 +356,15 @@ export function ForwardTableView({
                     mode="remote"
                     port={null}
                     value={forward.remoteAddr}
+                  />
+                </td>
+                <td
+                  className="px-3 py-2.5 align-top"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <ForwardLatencySummary
+                    forwardId={forward.id}
+                    variant="table"
                   />
                 </td>
                 <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-foreground">

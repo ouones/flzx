@@ -12,6 +12,7 @@ import {
   hasForwardFlow,
 } from "@/pages/forward/forward-views";
 import { UNCATEGORIZED_FORWARD_TUNNEL_NAME } from "@/pages/forward/grouping";
+import { ForwardLatencyDetails } from "@/pages/forward/segment-latency-view";
 
 export interface ForwardActionSheetProps {
   forward: Forward | null;
@@ -160,6 +161,7 @@ export function ForwardActionSheet({
               </span>
             </div>
           ))}
+          <ForwardLatencyDetails forwardId={forward.id} />
         </div>
       )}
     </ActionSheet>

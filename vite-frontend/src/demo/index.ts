@@ -463,6 +463,76 @@ async function answer(config: InternalAxiosRequestConfig) {
       ts: Date.now(),
     };
   }
+  if (bare === "network/refresh") {
+    let body: { forwardId?: number; segmentId?: string; revision?: string } =
+      {};
+
+    try {
+      body = JSON.parse(key || "{}");
+    } catch {
+      body = {};
+    }
+    const snapshot = buildDemoNetworkSnapshot(role, book);
+
+    if (!body.revision || body.revision !== snapshot.revision) {
+      return {
+        code: 409,
+        msg: "快照已过期，请重新加载",
+        data: null,
+        ts: Date.now(),
+      };
+    }
+    const segment = snapshot.segments.find(
+      (item) =>
+        item.id === body.segmentId &&
+        (body.forwardId === undefined || item.forwardId === body.forwardId),
+    ) as
+      | {
+          id: string;
+          paused: boolean;
+          tcpSupported: boolean;
+          entry: { nodeId: number };
+          target: { nodeId?: number | null };
+        }
+      | undefined;
+
+    if (!segment) {
+      return { code: -1, msg: "转发或段不存在", data: null, ts: Date.now() };
+    }
+    const entryNode = snapshot.nodes.find(
+      (node: { id: number }) => node.id === segment.entry.nodeId,
+    ) as { status?: number } | undefined;
+    const targetNode =
+      segment.target.nodeId != null
+        ? (snapshot.nodes.find(
+            (node: { id: number }) => node.id === segment.target.nodeId,
+          ) as { status?: number } | undefined)
+        : undefined;
+    const offline =
+      entryNode?.status !== 1 ||
+      (segment.target.nodeId != null && targetNode?.status !== 1);
+    let hash = 0;
+
+    for (const ch of segment.id) hash = (hash * 31 + ch.charCodeAt(0)) % 10000;
+    const result = segment.paused
+      ? { status: "paused", latencyMs: null }
+      : !segment.tcpSupported
+        ? { status: "unsupported", latencyMs: null }
+        : offline
+          ? { status: "offline", latencyMs: null }
+          : { status: "ok", latencyMs: 18 + (hash % 65) };
+
+    return {
+      code: 0,
+      msg: "操作成功",
+      data: {
+        revision: snapshot.revision,
+        segmentId: segment.id,
+        result,
+      },
+      ts: Date.now(),
+    };
+  }
 
   if (bare === "flow/statistics") {
     return {

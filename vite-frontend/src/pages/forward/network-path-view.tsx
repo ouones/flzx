@@ -14,6 +14,8 @@ import {
   traceDownstream,
   traceUpstream,
 } from "@/pages/forward/path-view";
+import { buildSegmentLatencyItem } from "@/pages/forward/segment-latency";
+import { SegmentLatencyControl } from "@/pages/forward/segment-latency-view";
 import { Chip } from "@/shadcn-bridge/heroui/chip";
 
 interface NetworkPathViewProps {
@@ -299,9 +301,13 @@ export function NetworkPathView({
         <div className="mt-2 space-y-1.5">
           {member.branches.map((branch) => {
             const highlighted = downstreamSegmentIds.has(branch.segment.id);
+            const latencyItem = buildSegmentLatencyItem(
+              snapshot,
+              branch.segment,
+            );
 
             return (
-              <button
+              <div
                 key={branch.segment.id}
                 className={[
                   "block w-full rounded-lg border px-2 py-1.5 text-left text-xs transition-colors hover:bg-default-50",
@@ -314,14 +320,16 @@ export function NetworkPathView({
                   .join(" ")}
                 data-segment-id={branch.segment.id}
                 data-testid="network-branch"
-                type="button"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onOpenSheet(member.forwardId);
-                }}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
+                  <button
+                    className="min-w-0 flex-1 text-left"
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onOpenSheet(member.forwardId);
+                    }}
+                  >
                     <div className="flex min-w-0 items-center gap-1 font-mono text-[0.75rem] text-foreground">
                       <GeoFlag
                         code={branch.segment.target.countryCode}
@@ -344,7 +352,7 @@ export function NetworkPathView({
                         })}
                       </div>
                     )}
-                  </div>
+                  </button>
                   <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
                     {branch.pending && (
                       <Chip color="warning" size="sm" variant="flat">
@@ -363,25 +371,10 @@ export function NetworkPathView({
                         {tr("离线")}
                       </Chip>
                     )}
-                    <span
-                      className={[
-                        "rounded-md px-1.5 py-0.5 tabular-nums",
-                        branch.dashed
-                          ? "border border-dashed border-warning/70 text-warning"
-                          : branch.tone === "ok"
-                            ? "bg-success/10 text-success"
-                            : branch.tone === "danger"
-                              ? "bg-danger/10 text-danger"
-                              : branch.tone === "warning"
-                                ? "bg-warning/10 text-warning"
-                                : "bg-default-100 text-muted-data",
-                      ].join(" ")}
-                    >
-                      {branch.label}
-                    </span>
+                    <SegmentLatencyControl compact item={latencyItem} />
                   </div>
                 </div>
-              </button>
+              </div>
             );
           })}
         </div>
