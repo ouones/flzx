@@ -31,6 +31,12 @@ import {
   dismissNodeExpiryReminder,
 } from "@/api";
 import { PageLoadingState } from "@/components/page-state";
+import { NetworkGlobe } from "@/components/globe/network-globe";
+import {
+  buildGlobeModel,
+  selectionMatchesServer,
+  type GlobeSelection,
+} from "@/components/globe/model";
 import { ActionSheet } from "@/components/action-sheet";
 import { useI18n } from "@/i18n";
 import {
@@ -68,6 +74,7 @@ import {
   useCachedState,
 } from "@/hooks/use-cached-state";
 import { useVisiblePolling } from "@/hooks/use-visible-polling";
+import { useNetworkSnapshot } from "@/hooks/use-network-snapshot";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
 import { loadStoredOrder, saveOrder } from "@/utils/order-storage";
 import { Node, NodeForm, NodeFilterMode } from "@/pages/node/types";
@@ -136,6 +143,10 @@ export default function NodePage({
   onEditorChange?: (open: boolean) => void;
 }) {
   const { t: tr } = useI18n();
+  const { snapshot: networkSnapshot } = useNetworkSnapshot();
+  const [globeSelection, setGlobeSelection] = useState<GlobeSelection | null>(
+    null,
+  );
   // A revisit shows the last data at once and reloads in the background;
   // live metrics then arrive over the WebSocket as usual.
   const [nodeList, setNodeList] = useCachedState<Node[]>(PAGE, "nodes", []);
@@ -984,6 +995,44 @@ export default function NodePage({
     [sortedNodes, agentById, agentOverview],
   );
 
+  const globeModel = useMemo(
+    () =>
+      buildGlobeModel({
+        servers: localNodes.map((node) => ({
+          id: node.id,
+          name: node.name,
+          status: node.connectionStatus === "online" ? 1 : 0,
+          countryCode: node.countryCode,
+          countrySource: node.countrySource,
+        })),
+        segments: networkSnapshot?.segments ?? [],
+        results: networkSnapshot?.results ?? {},
+      }),
+    [localNodes, networkSnapshot?.segments, networkSnapshot?.results],
+  );
+
+  useEffect(() => {
+    if (!globeSelection) return;
+    const valid =
+      globeSelection.kind === "region"
+        ? globeModel.regions.some(
+            (region) => region.regionCode === globeSelection.regionCode,
+          )
+        : globeSelection.kind === "server"
+          ? globeModel.servers.some(
+              (server) => server.id === globeSelection.serverId,
+            )
+          : globeSelection.kind === "line"
+            ? globeModel.lines.some(
+                (line) =>
+                  line.from === globeSelection.from &&
+                  line.to === globeSelection.to,
+              )
+            : globeModel.unlocatedServers.length > 0;
+
+    if (!valid) setGlobeSelection(null);
+  }, [globeModel, globeSelection]);
+
   const filteredLocalNodes = useMemo(() => {
     const keywordFiltered = filterNodesByKeyword(
       localNodes,
@@ -1002,26 +1051,36 @@ export default function NodePage({
       return true;
     });
 
-    if (nodeFilterMode === "all") {
-      return keywordFiltered;
-    }
+    const filteredByMode =
+      nodeFilterMode === "all"
+        ? keywordFiltered
+        : keywordFiltered.filter((node) => {
+            const expiryMeta = getNodeExpiryMeta(
+              node.expiryTime,
+              node.renewalCycle,
+            );
 
-    return keywordFiltered.filter((node) => {
-      const expiryMeta = getNodeExpiryMeta(node.expiryTime, node.renewalCycle);
+            switch (nodeFilterMode) {
+              case "expiringSoon":
+                return expiryMeta.state === "expiringSoon";
+              case "expired":
+                return expiryMeta.state === "expired";
+              case "withExpiry":
+                return getNodeReminderEnabled(node);
+              default:
+                return true;
+            }
+          });
 
-      switch (nodeFilterMode) {
-        case "expiringSoon":
-          return expiryMeta.state === "expiringSoon";
-        case "expired":
-          return expiryMeta.state === "expired";
-        case "withExpiry":
-          return getNodeReminderEnabled(node);
-        default:
-          return true;
-      }
-    });
+    if (!globeSelection) return filteredByMode;
+
+    return filteredByMode.filter((node) =>
+      selectionMatchesServer(globeModel, globeSelection, node.id),
+    );
   }, [
     filterNodesByKeyword,
+    globeModel,
+    globeSelection,
     localNodes,
     localSearchKeyword,
     nodeFilterMode,
@@ -1123,7 +1182,10 @@ export default function NodePage({
   const hasKeywordSearch = currentSearchKeyword.trim().length > 0;
   const hasActiveFilters = nodeFilterMode !== "all" || statusFilter !== "all";
   const isDisplayFiltered =
-    hasKeywordSearch || hasActiveFilters || sortMode !== "manual";
+    hasKeywordSearch ||
+    hasActiveFilters ||
+    globeSelection !== null ||
+    sortMode !== "manual";
 
   const sortableNodeIds = useMemo(
     () => displayNodes.map((n) => n.id),
@@ -1316,6 +1378,14 @@ export default function NodePage({
           </div>
         </div>
       )}
+
+      <NetworkGlobe
+        className="mb-3"
+        model={globeModel}
+        pageKey="node"
+        selection={globeSelection}
+        onSelectionChange={setGlobeSelection}
+      />
 
       {/* A connection that comes up within a moment needs no notice. */}
       {!wsConnected && !wsStarting && (

@@ -67,6 +67,7 @@ export interface UseForwardGroupingOptions {
   tokenUserId: number | null;
   forwards: Forward[];
   forwardOrder: number[];
+  allowedForwardIds?: Set<number> | null;
   refreshForwardList: (loading?: boolean) => Promise<void>;
 }
 
@@ -77,6 +78,7 @@ export function useForwardGrouping({
   tokenUserId,
   forwards,
   forwardOrder,
+  allowedForwardIds,
   refreshForwardList,
 }: UseForwardGroupingOptions) {
   const [compactMode, setCompactMode] = useState(false);
@@ -460,9 +462,14 @@ export function useForwardGrouping({
         (f) => f.remoteAddr && f.remoteAddr.toLowerCase().includes(lowerAddr),
       );
     }
+    if (allowedForwardIds) {
+      filteredForwards = filteredForwards.filter((f) =>
+        allowedForwardIds.has(f.id),
+      );
+    }
 
     return filteredForwards;
-  }, [fullOrderedForwards, searchParams]);
+  }, [allowedForwardIds, fullOrderedForwards, searchParams]);
 
   const availableGroupData = useMemo(
     () => buildAvailableGroupData(forwards),
