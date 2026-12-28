@@ -20,6 +20,12 @@ for (const [path, url] of Object.entries(flagModules)) {
   if (match) flagUrls[match[1].toUpperCase()] = url;
 }
 
+export function countryFlagUrl(code?: string | null): string | undefined {
+  const normalized = normalizeCountryCode(code);
+
+  return normalized ? flagUrls[normalized] : undefined;
+}
+
 /** Local flag-icons SVG with an accessible region name. */
 export function CountryFlag({
   code,
@@ -29,7 +35,7 @@ export function CountryFlag({
   className?: string;
 }) {
   const normalized = normalizeCountryCode(code);
-  const url = normalized ? flagUrls[normalized] : undefined;
+  const url = countryFlagUrl(normalized);
 
   if (!normalized || !url) return null;
 
