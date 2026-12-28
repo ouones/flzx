@@ -1,12 +1,6 @@
 package repo
 
-import (
-	"errors"
-
-	"gorm.io/gorm"
-
-	"go-backend/internal/store/model"
-)
+import "go-backend/internal/store/model"
 
 // ─── Node Queries ────────────────────────────────────────────────────
 
@@ -14,30 +8,14 @@ func (r *Repository) GetNodeBySecret(secret string) (*model.Node, error) {
 	if err := r.ensureReady(); err != nil {
 		return nil, err
 	}
-	var n model.Node
-	err := r.db.Where("secret = ?", secret).First(&n).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &n, nil
+	return firstOrNil[model.Node](r.db.Where("secret = ?", secret))
 }
 
 func (r *Repository) GetNodeByID(id int64) (*model.Node, error) {
 	if err := r.ensureReady(); err != nil {
 		return nil, err
 	}
-	var n model.Node
-	err := r.db.Where("id = ?", id).First(&n).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &n, nil
+	return firstOrNil[model.Node](r.db.Where("id = ?", id))
 }
 
 func (r *Repository) UpdateNodeOnline(nodeID int64, status int, version string) error {

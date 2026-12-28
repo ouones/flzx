@@ -1,21 +1,6 @@
-interface TunnelChainNode {
-  nodeId: number;
-}
+import type { Node, TunnelForm } from "./types";
 
-interface TunnelFormInput {
-  name: string;
-  type?: number;
-  flow?: number;
-  inNodeId: TunnelChainNode[];
-  trafficRatio: number;
-}
-
-interface TunnelNodeInput {
-  id: number;
-  status: number;
-}
-
-export const createTunnelFormDefaults = () => {
+export const createTunnelFormDefaults = (): TunnelForm => {
   return {
     name: "",
     type: 1,
@@ -29,8 +14,8 @@ export const createTunnelFormDefaults = () => {
 };
 
 export const validateTunnelForm = (
-  form: TunnelFormInput,
-  nodes: TunnelNodeInput[],
+  form: TunnelForm,
+  nodes: Node[],
   isEdit = false,
 ): Record<string, string> => {
   const errors: Record<string, string> = {};

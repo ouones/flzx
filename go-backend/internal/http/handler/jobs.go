@@ -147,10 +147,5 @@ func (h *Handler) runNodeRenewalCycleJob(now time.Time) {
 		return
 	}
 
-	advanced, err := h.repo.AdvanceNodeRenewalCycles(now.UnixMilli())
-	if err != nil {
-		return
-	}
-
-	_ = advanced
+	_, _ = h.repo.AdvanceNodeRenewalCycles(now.UnixMilli())
 }

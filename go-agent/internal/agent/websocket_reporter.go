@@ -163,7 +163,6 @@ type WebSocketReporter struct {
 	ctx            context.Context
 	cancel         context.CancelFunc
 	connected      bool
-	connecting     bool
 	connMutex      sync.Mutex
 	uninstallMu    sync.Mutex
 	aesCrypto      *crypto.AESCrypto
@@ -257,7 +256,7 @@ func (w *WebSocketReporter) run() {
 			return
 		default:
 			w.connMutex.Lock()
-			needConnect := !w.connected && !w.connecting
+			needConnect := !w.connected
 			w.connMutex.Unlock()
 
 			if needConnect {
@@ -297,17 +296,13 @@ func (w *WebSocketReporter) run() {
 }
 
 func (w *WebSocketReporter) connect() error {
+	// Serialize the entire dial so only one connection can be installed.
 	w.connMutex.Lock()
 	defer w.connMutex.Unlock()
 
-	if w.connecting || w.connected {
+	if w.connected {
 		return nil
 	}
-
-	w.connecting = true
-	defer func() {
-		w.connecting = false
-	}()
 
 	targetURL, err := buildWebSocketURL(w.addr, w.version)
 	if err != nil {
@@ -327,11 +322,6 @@ func (w *WebSocketReporter) connect() error {
 	conn, resp, err := wsDial(&dialer, targetURL, header)
 	if err != nil {
 		return fmt.Errorf("连接WebSocket失败: %s => %s", sanitizeWebSocketURL(targetURL), formatWebSocketDialError(err, resp))
-	}
-
-	if w.conn != nil && w.connected {
-		conn.Close()
-		return nil
 	}
 
 	conn.SetReadLimit(wsMaxReadBytes)
@@ -625,7 +615,7 @@ func (w *WebSocketReporter) sendSystemInfo(sysInfo SystemInfo) error {
 	if len(messageData) > 4<<20 {
 		return fmt.Errorf("节点指标消息超过 4 MiB")
 	}
-	w.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	w.conn.SetWriteDeadline(time.Now().Add(reporterWriteWait))
 	if err := w.conn.WriteMessage(websocket.TextMessage, messageData); err != nil {
 		w.connected = false
 		return fmt.Errorf("写入消息失败: %v", err)
@@ -694,6 +684,7 @@ func (w *WebSocketReporter) handleReceivedMessage(messageType int, message []byt
 			TimeoutMS  int64           `json:"timeoutMs,omitempty"`
 		}
 
+		var cmdMsg CommandMessage
 		if err := json.Unmarshal(message, &compressedMsg); err == nil && compressedMsg.Compressed {
 			fmt.Printf("📥 收到压缩消息，正在解压...\n")
 			gzipReader, err := gzip.NewReader(bytes.NewReader(compressedMsg.Data))
@@ -716,31 +707,21 @@ func (w *WebSocketReporter) handleReceivedMessage(messageType int, message []byt
 				return
 			}
 
-			message = decompressedData
-
-			var cmdMsg CommandMessage
 			cmdMsg.Type = compressedMsg.Type
 			cmdMsg.RequestId = compressedMsg.RequestId
 			cmdMsg.TimeoutMS = compressedMsg.TimeoutMS
-			if err := json.Unmarshal(message, &cmdMsg.Data); err != nil {
+			if err := json.Unmarshal(decompressedData, &cmdMsg.Data); err != nil {
 				fmt.Printf("❌ 解析解压后的命令数据失败: %v\n", err)
 				w.sendErrorResponse("ParseError", fmt.Sprintf("解析命令失败: %v", err))
 				return
 			}
-
-			if cmdMsg.Type != "call" {
-				w.dispatchCommand(cmdMsg)
-			}
-		} else {
-			var cmdMsg CommandMessage
-			if err := json.Unmarshal(message, &cmdMsg); err != nil {
-				fmt.Printf("❌ 解析命令消息失败: %v\n", err)
-				w.sendErrorResponse("ParseError", fmt.Sprintf("解析命令失败: %v", err))
-				return
-			}
-			if cmdMsg.Type != "call" {
-				w.dispatchCommand(cmdMsg)
-			}
+		} else if err := json.Unmarshal(message, &cmdMsg); err != nil {
+			fmt.Printf("❌ 解析命令消息失败: %v\n", err)
+			w.sendErrorResponse("ParseError", fmt.Sprintf("解析命令失败: %v", err))
+			return
+		}
+		if cmdMsg.Type != "call" {
+			w.dispatchCommand(cmdMsg)
 		}
 
 	default:
@@ -890,7 +871,7 @@ func (w *WebSocketReporter) sendResponse(response CommandResponse) {
 		return
 	}
 
-	timeout := 5 * time.Second
+	timeout := reporterWriteWait
 	if len(messageData) > 1024*1024 {
 		timeout = 30 * time.Second
 	}
@@ -1066,24 +1047,19 @@ func (w *WebSocketReporter) handleTcpPing(ctx context.Context, data interface{})
 		return TcpPingResponse{}, fmt.Errorf("解析TCP ping请求失败: %v", err)
 	}
 
+	response := TcpPingResponse{
+		IP:        req.IP,
+		Port:      req.Port,
+		RequestId: req.RequestId,
+	}
 	if net.ParseIP(req.IP) == nil && !isValidHostname(req.IP) {
-		return TcpPingResponse{
-			IP:           req.IP,
-			Port:         req.Port,
-			Success:      false,
-			ErrorMessage: "无效的IP地址或主机名",
-			RequestId:    req.RequestId,
-		}, nil
+		response.ErrorMessage = "无效的IP地址或主机名"
+		return response, nil
 	}
 
 	if req.Port <= 0 || req.Port > 65535 {
-		return TcpPingResponse{
-			IP:           req.IP,
-			Port:         req.Port,
-			Success:      false,
-			ErrorMessage: "无效的端口号，范围应为1-65535",
-			RequestId:    req.RequestId,
-		}, nil
+		response.ErrorMessage = "无效的端口号，范围应为1-65535"
+		return response, nil
 	}
 
 	if req.Count <= 0 {
@@ -1107,14 +1083,7 @@ func (w *WebSocketReporter) handleTcpPing(ctx context.Context, data interface{})
 		return TcpPingResponse{}, fmt.Errorf("TCP探测已取消")
 	}
 
-	response := TcpPingResponse{
-		IP:        req.IP,
-		Port:      req.Port,
-		RequestId: req.RequestId,
-	}
-
 	if err != nil {
-		response.Success = false
 		response.ErrorMessage = err.Error()
 	} else {
 		response.Success = true

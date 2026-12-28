@@ -11,45 +11,12 @@ import (
 	"go-backend/internal/store/repo"
 )
 
-func userTunnelFlowLimitBytes(ut *model.UserTunnel) int64 {
-	if ut == nil {
-		return 0
-	}
-	if ut.FlowMiB > 0 {
-		return ut.FlowMiB * mibBytes
-	}
-	if ut.Flow > 0 {
-		return ut.Flow * gibBytes
-	}
-	return 0
-}
-
-func userTunnelDetailFlowLimitBytes(ut *model.UserTunnelDetail) int64 {
-	if ut == nil {
-		return 0
-	}
-	if ut.FlowMiB > 0 {
-		return ut.FlowMiB * mibBytes
-	}
-	if ut.Flow > 0 {
-		return ut.Flow * gibBytes
-	}
-	return 0
-}
-
-func userTunnelFlowUsedBytes(ut *model.UserTunnel) int64 {
-	if ut == nil {
-		return 0
-	}
-	return ut.InFlow + ut.OutFlow
-}
-
 func isUserTunnelFlowExceeded(ut *model.UserTunnel) bool {
 	if ut == nil {
 		return false
 	}
-	limit := userTunnelFlowLimitBytes(ut)
-	return limit > 0 && userTunnelFlowUsedBytes(ut) >= limit
+	limit := flowLimitBytes(ut.Flow, ut.FlowMiB)
+	return limit > 0 && ut.InFlow+ut.OutFlow >= limit
 }
 
 func isUserTunnelExpired(ut *model.UserTunnel, nowMs int64) bool {
@@ -222,7 +189,7 @@ func buildUserTunnelPermissionViews(rows []model.UserTunnelDetail, fwdCounts map
 	items := make([]userTunnelPermissionView, 0, len(rows))
 	for i := range rows {
 		row := &rows[i]
-		limitBytes := userTunnelDetailFlowLimitBytes(row)
+		limitBytes := flowLimitBytes(row.Flow, row.FlowMiB)
 		used := row.InFlow + row.OutFlow
 		items = append(items, userTunnelPermissionView{
 			ID:             row.ID,

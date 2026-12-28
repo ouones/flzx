@@ -213,7 +213,6 @@ type nftCounters struct {
 	state     nftState
 	stateErr  error
 	dirty     bool
-	lastErr   string
 }
 
 func newNftCounters(baseDir string) *nftCounters {
@@ -294,15 +293,6 @@ type nftSyncResult struct {
 	prior        bool
 }
 
-func (n *nftCounters) sync(ports []Port) ([]Counter, string, error) {
-	res, err := n.syncDetailed(ports, false)
-	return res.flushed, res.flushedEpoch, err
-}
-
-func (n *nftCounters) syncDetailed(ports []Port, snapshotCounters bool) (nftSyncResult, error) {
-	return n.syncForScope(ports, snapshotCounters, "")
-}
-
 func (n *nftCounters) syncForScope(ports []Port, snapshotCounters bool, scope string) (nftSyncResult, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -310,7 +300,6 @@ func (n *nftCounters) syncForScope(ports []Port, snapshotCounters bool, scope st
 		return nftSyncResult{}, n.stateErr
 	}
 	if err := nftAvailable(); err != nil {
-		n.lastErr = nftUnavailableText(err)
 		if errors.Is(err, errNftDenied) {
 			return nftSyncResult{}, err
 		}
@@ -320,7 +309,6 @@ func (n *nftCounters) syncForScope(ports []Port, snapshotCounters bool, scope st
 	defer cancel()
 	exists, err := n.tableExists(ctx)
 	if err != nil {
-		n.lastErr = err.Error()
 		return nftSyncResult{}, err
 	}
 	rules := expandPorts(ports)
@@ -350,7 +338,6 @@ func (n *nftCounters) syncForScope(ports []Port, snapshotCounters bool, scope st
 	}
 	unchanged := sig == n.state.Signature && (len(rules) != 0) == exists
 	if unchanged && (!snapshotCounters || !exists) {
-		n.lastErr = ""
 		return nftSyncResult{}, nil
 	}
 
@@ -364,13 +351,10 @@ func (n *nftCounters) syncForScope(ports []Port, snapshotCounters bool, scope st
 	if exists {
 		out, readErr := nftRunner(ctx, "", "list", "counters", "table", "inet", nftTable)
 		if readErr != nil {
-			err := fmt.Errorf("读取 nft 计数失败: %w", readErr)
-			n.lastErr = err.Error()
-			return nftSyncResult{}, err
+			return nftSyncResult{}, fmt.Errorf("读取 nft 计数失败: %w", readErr)
 		}
 		values, parseErr := parseCounterListing(out)
 		if parseErr != nil {
-			n.lastErr = parseErr.Error()
 			return nftSyncResult{}, parseErr
 		}
 		parsed := countersFromListing(values)
@@ -378,8 +362,7 @@ func (n *nftCounters) syncForScope(ports []Port, snapshotCounters bool, scope st
 			// An existing table with unidentifiable counters is not proof
 			// of an empty snapshot. Leave it intact until it can be read.
 			if len(parsed) != len(values) || (len(parsed) > 0 && n.state.Epoch == "") {
-				n.lastErr = "无法确认旧 nft 计数的归属或周期"
-				return nftSyncResult{}, errors.New(n.lastErr)
+				return nftSyncResult{}, errors.New("无法确认旧 nft 计数的归属或周期")
 			}
 			present := make(map[int64]bool, len(n.state.RuleEpochs))
 			for _, counter := range parsed {
@@ -387,12 +370,10 @@ func (n *nftCounters) syncForScope(ports []Port, snapshotCounters bool, scope st
 			}
 			for id := range n.state.RuleEpochs {
 				if !present[id] {
-					n.lastErr = "旧 nft 计数快照缺少已记录的规则"
-					return nftSyncResult{}, errors.New(n.lastErr)
+					return nftSyncResult{}, errors.New("旧 nft 计数快照缺少已记录的规则")
 				}
 			}
 			if unchanged {
-				n.lastErr = ""
 				if len(parsed) == 0 {
 					return nftSyncResult{}, nil
 				}
@@ -485,10 +466,8 @@ func (n *nftCounters) syncForScope(ports []Port, snapshotCounters bool, scope st
 	}
 	if _, err := nftRunner(ctx, script, "-f", "-"); err != nil {
 		// Even a timeout can arrive after the kernel committed the transaction.
-		n.lastErr = err.Error()
 		return nftSyncResult{}, err
 	}
-	n.lastErr = ""
 	applied := next
 	if scope == "" {
 		applied.Pending = nil

@@ -1216,9 +1216,6 @@ func (r *Repository) NextIndex(table string) int {
 		Order("inx ASC, id ASC").
 		Limit(1).
 		Take(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return 0
-	}
 	if err != nil {
 		return 0
 	}

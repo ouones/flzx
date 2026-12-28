@@ -157,10 +157,6 @@ func (h *Handler) tunnelCreate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) tunnelGet(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		response.WriteJSON(w, response.ErrDefault("请求失败"))
-		return
-	}
 	id := idFromBody(r, w)
 	if id <= 0 {
 		return
@@ -551,15 +547,9 @@ func (h *Handler) validateTunnelEntryPortConflictsForNewEntriesTx(tx *gorm.DB, t
 	if err != nil {
 		return err
 	}
-	if len(forwards) == 0 {
-		return nil
-	}
 
 	for i := range forwards {
 		f := &forwards[i]
-		if f == nil {
-			continue
-		}
 		oldPorts, portsErr := h.repo.ListForwardPortsTx(tx, f.ID)
 		if portsErr != nil {
 			return portsErr
@@ -587,10 +577,6 @@ func (h *Handler) validateTunnelEntryPortConflictsForNewEntriesTx(tx *gorm.DB, t
 	return nil
 }
 
-func (h *Handler) syncTunnelForwardsEntryPorts(tunnelID int64, entryNodeIDs []int64) error {
-	return h.syncTunnelForwardsEntryPortsWithRepo(h.repo, tunnelID, entryNodeIDs)
-}
-
 func (h *Handler) syncTunnelForwardsEntryPortsWithRepo(r *repo.Repository, tunnelID int64, entryNodeIDs []int64) error {
 	entryNodeIDs = uniqueInt64s(entryNodeIDs)
 	if len(entryNodeIDs) == 0 {
@@ -603,9 +589,6 @@ func (h *Handler) syncTunnelForwardsEntryPortsWithRepo(r *repo.Repository, tunne
 	allowInIP := len(entryNodeIDs) == 1
 	for i := range forwards {
 		f := &forwards[i]
-		if f == nil {
-			continue
-		}
 		oldPorts, err := r.ListForwardPorts(f.ID)
 		if err != nil {
 			return err
@@ -683,10 +666,6 @@ func (h *Handler) resolvePortForNewEntryNodeWithRepo(r *repo.Repository, nodeID 
 }
 
 func (h *Handler) tunnelDelete(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		response.WriteJSON(w, response.ErrDefault("请求失败"))
-		return
-	}
 	id := idFromBody(r, w)
 	if id <= 0 {
 		return
@@ -699,10 +678,6 @@ func (h *Handler) tunnelDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) tunnelDiagnose(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		response.WriteJSON(w, response.ErrDefault("请求失败"))
-		return
-	}
 	id := asInt64FromBodyKey(r, w, "tunnelId")
 	if id <= 0 {
 		return

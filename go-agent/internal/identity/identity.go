@@ -23,9 +23,3 @@ func DataDir() string {
 	dir, _, _ := installation(executable)
 	return dir
 }
-
-func BinaryPath() string {
-	executable, _ := os.Executable()
-	_, binary, _ := installation(executable)
-	return binary
-}

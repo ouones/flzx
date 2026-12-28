@@ -70,10 +70,10 @@ func TestCheckELF(t *testing.T) {
 	bin, loader := dynamicELF(t)
 	exists := func(p string) bool { _, err := os.Stat(p); return err == nil }
 
-	if err := checkELF(bin, runtime.GOARCH, exists); err != nil {
+	if err := checkELFFormat(bin, runtime.GOARCH, exists, false); err != nil {
 		t.Fatalf("system binary must be runnable: %v", err)
 	}
-	err := checkELF(bin, runtime.GOARCH, func(p string) bool { return p != loader })
+	err := checkELFFormat(bin, runtime.GOARCH, func(p string) bool { return p != loader }, false)
 	if err == nil || !strings.Contains(err.Error(), loader) {
 		t.Fatalf("missing loader must be reported: %v", err)
 	}
@@ -81,14 +81,14 @@ func TestCheckELF(t *testing.T) {
 	if runtime.GOARCH == "arm64" {
 		other = "amd64"
 	}
-	if err := checkELF(bin, other, exists); err == nil {
+	if err := checkELFFormat(bin, other, exists, false); err == nil {
 		t.Fatal("binary of another CPU must be rejected")
 	}
 	script := filepath.Join(t.TempDir(), "kernel")
 	if err := os.WriteFile(script, []byte(fakeKernel), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkELF(script, runtime.GOARCH, exists); err != nil {
+	if err := checkELFFormat(script, runtime.GOARCH, exists, false); err != nil {
 		t.Fatalf("non-ELF files are left to exec: %v", err)
 	}
 }

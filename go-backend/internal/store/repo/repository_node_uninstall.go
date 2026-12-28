@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"go-backend/internal/store/model"
-	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
@@ -37,15 +36,7 @@ func (r *Repository) GetNodeUninstallBySecret(secret string) (*model.NodeUninsta
 	if strings.TrimSpace(secret) == "" {
 		return nil, nil
 	}
-	var row model.NodeUninstall
-	err := r.db.Where("secret = ?", secret).First(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &row, nil
+	return firstOrNil[model.NodeUninstall](r.db.Where("secret = ?", secret))
 }
 
 func (r *Repository) DeleteNodeUninstall(secret string) error {

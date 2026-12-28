@@ -382,18 +382,3 @@ type UserTunnelDetail struct {
 	FlowResetTime int64
 	ExpTime       int64
 }
-
-// UserForwardDetail is a joined view of forward + tunnel.
-type UserForwardDetail struct {
-	ID         int64
-	Name       string
-	TunnelID   int64
-	TunnelName string
-	InIP       string
-	InPort     sql.NullInt64
-	RemoteAddr string
-	InFlow     int64
-	OutFlow    int64
-	Status     int
-	CreatedAt  int64
-}

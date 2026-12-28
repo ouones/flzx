@@ -534,7 +534,7 @@ func TestForwardRegressionMultiEntryRename(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := a.h.syncTunnelForwardsEntryPorts(10, []int64{1, 2}); err != nil {
+	if err := a.h.syncTunnelForwardsEntryPortsWithRepo(a.h.repo, 10, []int64{1, 2}); err != nil {
 		t.Fatal(err)
 	}
 	summary := postJSON(t, router, token, "/api/v1/tunnel/user/tunnel", map[string]any{})

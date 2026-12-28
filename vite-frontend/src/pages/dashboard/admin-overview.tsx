@@ -31,7 +31,6 @@ import {
   getNodeList,
   getTunnelList,
 } from "@/api";
-import { AnimatedPage } from "@/components/animated-page";
 import {
   HourlyFlowChart,
   HourlyFlowPreview,
@@ -288,7 +287,7 @@ export function AdminOverview() {
   const shownNodes = [...nodes].sort((a, b) => a.status - b.status).slice(0, 8);
 
   return (
-    <AnimatedPage className="space-y-4 px-4 py-6 lg:px-10 lg:py-8">
+    <div className="space-y-4 px-4 py-6 lg:px-10 lg:py-8">
       <OverviewHeader
         action={
           <Button
@@ -598,6 +597,6 @@ export function AdminOverview() {
           </OverviewCard>
         </div>
       </div>
-    </AnimatedPage>
+    </div>
   );
 }

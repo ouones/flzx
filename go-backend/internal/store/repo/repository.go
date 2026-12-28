@@ -54,6 +54,19 @@ func (r *Repository) ensureReady() error {
 	return nil
 }
 
+// firstOrNil only treats a missing row as an empty result.
+func firstOrNil[T any](query *gorm.DB) (*T, error) {
+	var row T
+	err := query.First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
 // InitialAdminCredentials returns the initial admin username and password
 // generated during this process's first-time database seed (in-memory only).
 func (r *Repository) InitialAdminCredentials() (username, password string, seeded bool) {
@@ -294,12 +307,5 @@ func ensureParentDir(dbPath string) error {
 	if dir == "" || dir == "." {
 		return nil
 	}
-	return osMkdirAll(dir)
+	return os.MkdirAll(dir, 0o755)
 }
-
-var osMkdirAll = func(path string) error {
-	return os.MkdirAll(path, 0o755)
-}
-
-// Suppress unused import warning for log
-var _ = log.Printf

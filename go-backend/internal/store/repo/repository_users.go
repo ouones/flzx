@@ -16,30 +16,14 @@ func (r *Repository) GetUserByUsername(username string) (*model.User, error) {
 	if err := r.ensureReady(); err != nil {
 		return nil, err
 	}
-	var user model.User
-	err := r.db.Where(`"user" = ?`, username).First(&user).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &user, nil
+	return firstOrNil[model.User](r.db.Where(`"user" = ?`, username))
 }
 
 func (r *Repository) GetUserByID(id int64) (*model.User, error) {
 	if err := r.ensureReady(); err != nil {
 		return nil, err
 	}
-	var user model.User
-	err := r.db.Where("id = ?", id).First(&user).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &user, nil
+	return firstOrNil[model.User](r.db.Where("id = ?", id))
 }
 
 func (r *Repository) UsernameExistsExceptID(username string, exceptID int64) (bool, error) {
@@ -144,30 +128,14 @@ func (r *Repository) GetUserTunnelByID(id int64) (*model.UserTunnel, error) {
 	if err := r.ensureReady(); err != nil {
 		return nil, err
 	}
-	var ut model.UserTunnel
-	err := r.db.Where("id = ?", id).First(&ut).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &ut, nil
+	return firstOrNil[model.UserTunnel](r.db.Where("id = ?", id))
 }
 
 func (r *Repository) GetUserTunnelByUserAndTunnel(userID, tunnelID int64) (*model.UserTunnel, error) {
 	if err := r.ensureReady(); err != nil {
 		return nil, err
 	}
-	var ut model.UserTunnel
-	err := r.db.Where("user_id = ? AND tunnel_id = ?", userID, tunnelID).Order("id ASC").First(&ut).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &ut, nil
+	return firstOrNil[model.UserTunnel](r.db.Where("user_id = ? AND tunnel_id = ?", userID, tunnelID).Order("id ASC"))
 }
 
 func (r *Repository) CreateUserTunnel(ut *model.UserTunnel) (int64, error) {

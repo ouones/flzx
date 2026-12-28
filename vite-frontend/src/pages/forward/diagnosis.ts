@@ -1,8 +1,5 @@
 import type { DiagnosisEntry } from "@/utils/diagnosis";
 
-export type { DiagnosisEntry as ForwardDiagnosisEntry } from "@/utils/diagnosis";
-export { getDiagnosisQualityDisplay as getForwardDiagnosisQualityDisplay } from "@/utils/diagnosis";
-
 export interface ForwardDiagnosisResult {
   forwardName: string;
   timestamp: number;

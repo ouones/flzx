@@ -49,15 +49,7 @@ func (r *batchOperationResult) recordDeployment(id int64, name string, warnings 
 }
 
 func appendBatchFailure(failures []batchFailureDetail, id int64, name string, err error) []batchFailureDetail {
-	reason := normalizeBatchFailureReason(errString(err))
-	if reason == "" {
-		reason = "未知错误"
-	}
-	return append(failures, batchFailureDetail{
-		ID:     id,
-		Name:   strings.TrimSpace(name),
-		Reason: reason,
-	})
+	return appendBatchFailureReason(failures, id, name, errString(err))
 }
 
 func appendBatchFailureReason(failures []batchFailureDetail, id int64, name, reason string) []batchFailureDetail {
@@ -98,13 +90,8 @@ func normalizeBatchFailureReason(reason string) string {
 }
 
 func asAnySlice(v interface{}) []interface{} {
-	if v == nil {
-		return nil
-	}
-	if arr, ok := v.([]interface{}); ok {
-		return arr
-	}
-	return nil
+	arr, _ := v.([]interface{})
+	return arr
 }
 
 func asMapSlice(v interface{}) []map[string]interface{} {

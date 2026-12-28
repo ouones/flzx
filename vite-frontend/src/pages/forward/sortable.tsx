@@ -7,17 +7,19 @@ import {
   type SensorDescriptor,
   type SensorOptions,
 } from "@dnd-kit/core";
-import { SortableContext, rectSortingStrategy } from "@dnd-kit/sortable";
-import { useSortable } from "@dnd-kit/sortable";
+import {
+  SortableContext,
+  rectSortingStrategy,
+  useSortable,
+} from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { ChevronDown, GripVertical } from "lucide-react";
 
 import { ListGroup, type RowStatus } from "@/components/page-kit";
-import { AnimatedPage } from "@/components/animated-page";
 import { Forward, ForwardTunnelGroup } from "@/pages/forward/types";
 import { buildTunnelGroupSortableId } from "@/pages/forward/grouping";
 
-/** Drag-and-drop rows and groups, and the page shell, of the forward page. */
+/** Drag-and-drop rows and groups of the forward page. */
 export const DragHandle = ({
   attributes,
   listeners,
@@ -187,21 +189,6 @@ export const getForwardRowStatus = (status: number): RowStatus => {
       return "warn";
   }
 };
-
-export const ForwardPageShell = ({
-  embedded,
-  children,
-}: {
-  embedded: boolean;
-  children: React.ReactNode;
-}) =>
-  embedded ? (
-    <div>{children}</div>
-  ) : (
-    <AnimatedPage className="px-4 py-6 lg:px-10 lg:py-8">
-      {children}
-    </AnimatedPage>
-  );
 
 export const getForwardDisplayFlow = (forward: Forward): number => {
   return (

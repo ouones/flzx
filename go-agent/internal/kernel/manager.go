@@ -18,7 +18,6 @@ import (
 
 type instance struct {
 	req     ApplyRequest
-	binDir  string
 	bin     string
 	version string
 	logs    *logRing
@@ -181,13 +180,13 @@ func (m *Manager) recordNftErr(err error, snapshotCounters bool) {
 	m.mu.Unlock()
 }
 
-func (m *Manager) priorReceiptState(kernelType string, reqSnapshot bool, res nftSyncResult) State {
+func (m *Manager) applyState(kernelType string, reqSnapshot bool, res nftSyncResult, failure error) State {
 	st := m.state(kernelType, false)
 	st.FlushedCounters = res.flushed
 	st.FlushedEpoch = res.flushedEpoch
 	if reqSnapshot || res.receiptID != "" {
 		switch {
-		case st.NftSyncPending || st.NftError != "":
+		case failure != nil || st.NftSyncPending || st.NftError != "":
 			st.SnapshotStatus = "pending"
 		case len(st.FlushedCounters) == 0:
 			st.SnapshotStatus = "empty"
@@ -196,9 +195,11 @@ func (m *Manager) priorReceiptState(kernelType string, reqSnapshot bool, res nft
 			st.SnapshotCount = len(st.FlushedCounters)
 		}
 	}
-	st.NewCounters = res.newCounters
-	st.ReceiptID = res.receiptID
-	st.PriorReceipt = true
+	if failure == nil {
+		st.NewCounters = res.newCounters
+		st.ReceiptID = res.receiptID
+		st.PriorReceipt = res.prior
+	}
 	return st
 }
 
@@ -303,7 +304,8 @@ func (m *Manager) apply(req ApplyRequest, restoring bool) (State, error) {
 			m.awaitingReceipt = priorRes.receiptID
 			m.needsMeterSync = true
 			m.mu.Unlock()
-			return m.priorReceiptState(req.Type, req.SnapshotCounters, priorRes), nil
+			priorRes.prior = true
+			return m.applyState(req.Type, req.SnapshotCounters, priorRes, nil), nil
 		}
 	}
 
@@ -333,7 +335,7 @@ func (m *Manager) apply(req ApplyRequest, restoring bool) (State, error) {
 	if inst.proc != nil {
 		running, _, _, _, _ = inst.proc.snapshot()
 	}
-	prev := prevApply{req: inst.req, binDir: inst.binDir, bin: inst.bin, version: inst.version, running: running}
+	prev := prevApply{req: inst.req, bin: inst.bin, version: inst.version, running: running}
 	m.mu.Unlock()
 
 	files := req.Files
@@ -370,7 +372,6 @@ func (m *Manager) apply(req ApplyRequest, restoring bool) (State, error) {
 
 	m.mu.Lock()
 	inst.req = req
-	inst.binDir = binDir
 	inst.bin = mainBin
 	inst.err = ""
 	needVersion := inst.version == "" || changed
@@ -392,7 +393,7 @@ func (m *Manager) apply(req ApplyRequest, restoring bool) (State, error) {
 		if err := m.restorePrevious(inst, runDir, prev, false); err != nil {
 			m.setErr(inst, err)
 		}
-		return m.priorReceiptState(req.Type, req.SnapshotCounters, syncRes), nil
+		return m.applyState(req.Type, req.SnapshotCounters, syncRes, nil), nil
 	}
 	if req.Enabled && (changed || !running) {
 		if err := m.startProcess(inst); err != nil {
@@ -437,33 +438,13 @@ func (m *Manager) apply(req ApplyRequest, restoring bool) (State, error) {
 		}
 		m.setErr(inst, failure)
 	}
-	st := m.state(req.Type, false)
-	st.FlushedCounters = syncRes.flushed
-	st.FlushedEpoch = syncRes.flushedEpoch
-	if req.SnapshotCounters || syncRes.receiptID != "" {
-		switch {
-		case failure != nil || st.NftSyncPending || st.NftError != "":
-			st.SnapshotStatus = "pending"
-		case len(st.FlushedCounters) == 0:
-			st.SnapshotStatus = "empty"
-		default:
-			st.SnapshotStatus = "complete"
-			st.SnapshotCount = len(st.FlushedCounters)
-		}
-	}
-	if failure == nil {
-		st.NewCounters = syncRes.newCounters
-		st.ReceiptID = syncRes.receiptID
-		st.PriorReceipt = syncRes.prior
-	}
-	return st, failure
+	return m.applyState(req.Type, req.SnapshotCounters, syncRes, failure), failure
 }
 
 // prevApply is what an instance ran before an apply, to go back to when the
 // new config does not start.
 type prevApply struct {
 	req     ApplyRequest
-	binDir  string
 	bin     string
 	version string
 	files   map[string][]byte
@@ -488,7 +469,6 @@ func (m *Manager) restorePrevious(inst *instance, runDir string, prev prevApply,
 		delete(m.instances, inst.req.Type)
 	}
 	inst.req = prev.req
-	inst.binDir = prev.binDir
 	inst.bin = prev.bin
 	inst.version = prev.version
 	m.mu.Unlock()
@@ -725,9 +705,12 @@ func (m *Manager) Status(logsFor string) Status {
 	m.mu.Lock()
 	nftSyncPending := m.meterPending()
 	lastNftErr := m.lastNftErr
-	var ports []Port
+	hasPorts := false
 	for _, inst := range m.instances {
-		ports = append(ports, inst.req.Ports...)
+		if len(inst.req.Ports) != 0 {
+			hasPorts = true
+			break
+		}
 	}
 	m.mu.Unlock()
 	if nftSyncPending || lastNftErr != "" {
@@ -736,7 +719,7 @@ func (m *Manager) Status(logsFor string) Status {
 		out.NftSyncPending = nftSyncPending
 		return out
 	}
-	if len(ports) == 0 {
+	if !hasPorts {
 		if err := m.meter.available(); err != nil {
 			out.NftError = nftUnavailableText(err)
 		} else {

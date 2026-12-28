@@ -54,6 +54,11 @@ type nftRecorder struct {
 	listOut string
 }
 
+func (n *nftCounters) sync(ports []Port) ([]Counter, string, error) {
+	res, err := n.syncForScope(ports, false, "")
+	return res.flushed, res.flushedEpoch, err
+}
+
 func stubNft(t *testing.T) *nftRecorder {
 	t.Helper()
 	rec := &nftRecorder{}

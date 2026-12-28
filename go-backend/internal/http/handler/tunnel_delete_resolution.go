@@ -90,11 +90,6 @@ type tunnelForwardMigrationPlan struct {
 }
 
 func (h *Handler) tunnelDeletePreview(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		response.WriteJSON(w, response.ErrDefault("请求失败"))
-		return
-	}
-
 	id := idFromBody(r, w)
 	if id <= 0 {
 		return

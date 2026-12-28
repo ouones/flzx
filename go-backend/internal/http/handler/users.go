@@ -18,34 +18,23 @@ const (
 	gibBytes = int64(1024 * 1024 * 1024)
 )
 
-// userFlowLimitBytes returns the user's forwarding traffic quota in bytes
-// (0 = unlimited). Prefers FlowMiB when set, falling back to Flow (GiB).
-func userFlowLimitBytes(u *model.User) int64 {
-	if u == nil {
-		return 0
+// Users and tunnel grants prefer the MiB quota, falling back to GiB (0 = unlimited).
+func flowLimitBytes(flowGiB, flowMiB int64) int64 {
+	if flowMiB > 0 {
+		return flowMiB * mibBytes
 	}
-	if u.FlowMiB > 0 {
-		return u.FlowMiB * mibBytes
-	}
-	if u.Flow > 0 {
-		return u.Flow * gibBytes
+	if flowGiB > 0 {
+		return flowGiB * gibBytes
 	}
 	return 0
-}
-
-func userFlowUsedBytes(u *model.User) int64 {
-	if u == nil {
-		return 0
-	}
-	return u.InFlow + u.OutFlow
 }
 
 func isUserForwardFlowExceeded(u *model.User) bool {
 	if u == nil || u.RoleID == 0 {
 		return false
 	}
-	limit := userFlowLimitBytes(u)
-	return limit > 0 && userFlowUsedBytes(u) >= limit
+	limit := flowLimitBytes(u.Flow, u.FlowMiB)
+	return limit > 0 && u.InFlow+u.OutFlow >= limit
 }
 
 func isUserForwardExpired(u *model.User, nowMs int64) bool {
@@ -514,7 +503,7 @@ func buildUserView(u *model.User, forwardCount int, tunnelIDs []int64, nowMs int
 		ExpTime:        u.ExpTime,
 		Flow:           u.Flow,
 		FlowMiB:        u.FlowMiB,
-		FlowLimitBytes: userFlowLimitBytes(u),
+		FlowLimitBytes: flowLimitBytes(u.Flow, u.FlowMiB),
 		InFlow:         u.InFlow,
 		OutFlow:        u.OutFlow,
 		FlowResetTime:  u.FlowResetTime,
@@ -850,10 +839,6 @@ func (h *Handler) userUpdate(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) userDelete(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		response.WriteJSON(w, response.ErrDefault("请求失败"))
-		return
-	}
 	id := idFromBody(r, w)
 	if id <= 0 {
 		return
@@ -1010,7 +995,7 @@ func (h *Handler) userPackage(w http.ResponseWriter, r *http.Request) {
 			"expTime":        u.ExpTime,
 			"flow":           u.Flow,
 			"flowMiB":        u.FlowMiB,
-			"flowLimitBytes": userFlowLimitBytes(u),
+			"flowLimitBytes": flowLimitBytes(u.Flow, u.FlowMiB),
 			"inFlow":         u.InFlow,
 			"outFlow":        u.OutFlow,
 			"flowResetTime":  u.FlowResetTime,

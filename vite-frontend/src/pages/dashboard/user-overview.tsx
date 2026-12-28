@@ -17,7 +17,6 @@ import {
 import { OverviewCard, OverviewHeader, ForwardSummary } from "./overview-parts";
 
 import { getForwardList, getUserPackage } from "@/api";
-import { AnimatedPage } from "@/components/animated-page";
 import { HourlyFlowChart } from "@/components/hourly-flow-chart";
 import { PageLoadingState } from "@/components/page-state";
 import {
@@ -237,7 +236,7 @@ export function UserOverview() {
   }
 
   return (
-    <AnimatedPage className="space-y-4 px-4 py-6 lg:px-10 lg:py-8">
+    <div className="space-y-4 px-4 py-6 lg:px-10 lg:py-8">
       <OverviewHeader
         action={
           <Button
@@ -600,6 +599,6 @@ export function UserOverview() {
           </OverviewCard>
         </div>
       </div>
-    </AnimatedPage>
+    </div>
   );
 }

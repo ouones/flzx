@@ -113,7 +113,6 @@ func (n *nftCounters) pendingPrior(ports []Port, scope string) (nftSyncResult, b
 		return nftSyncResult{}, false, nil
 	}
 	if err := nftAvailable(); err != nil {
-		n.lastErr = nftUnavailableText(err)
 		if errors.Is(err, errNftDenied) {
 			return nftSyncResult{}, false, err
 		}
@@ -123,7 +122,6 @@ func (n *nftCounters) pendingPrior(ports []Port, scope string) (nftSyncResult, b
 	defer cancel()
 	exists, err := n.tableExists(ctx)
 	if err != nil {
-		n.lastErr = err.Error()
 		return nftSyncResult{}, false, err
 	}
 	if n.state.Prepared != nil {

@@ -63,13 +63,17 @@ func (r *Repository) ListForwardPortsTx(tx *gorm.DB, forwardID int64) ([]model.F
 	}
 	rows := make([]model.ForwardPortRecord, 0, len(ports))
 	for _, p := range ports {
-		inIP := ""
-		if p.InIP.Valid {
-			inIP = p.InIP.String
-		}
-		rows = append(rows, model.ForwardPortRecord{NodeID: p.NodeID, Port: p.Port, InIP: inIP})
+		rows = append(rows, forwardPortRecord(p))
 	}
 	return rows, nil
+}
+
+func forwardPortRecord(p model.ForwardPort) model.ForwardPortRecord {
+	record := model.ForwardPortRecord{NodeID: p.NodeID, Port: p.Port}
+	if p.InIP.Valid {
+		record.InIP = p.InIP.String
+	}
+	return record
 }
 
 func (r *Repository) ListForwardPortsByForwardIDs(forwardIDs []int64) (map[int64][]model.ForwardPortRecord, error) {
@@ -85,11 +89,7 @@ func (r *Repository) ListForwardPortsByForwardIDs(forwardIDs []int64) (map[int64
 		return nil, err
 	}
 	for _, p := range ports {
-		inIP := ""
-		if p.InIP.Valid {
-			inIP = p.InIP.String
-		}
-		out[p.ForwardID] = append(out[p.ForwardID], model.ForwardPortRecord{NodeID: p.NodeID, Port: p.Port, InIP: inIP})
+		out[p.ForwardID] = append(out[p.ForwardID], forwardPortRecord(p))
 	}
 	return out, nil
 }
@@ -142,15 +142,7 @@ func (r *Repository) GetTunnelModel(id int64) (*model.Tunnel, error) {
 	if err := r.ensureReady(); err != nil {
 		return nil, err
 	}
-	var t model.Tunnel
-	err := r.db.Where("id = ?", id).First(&t).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &t, nil
+	return firstOrNil[model.Tunnel](r.db.Where("id = ?", id))
 }
 
 func (r *Repository) ListChainTunnelsByTunnel(tunnelID int64) ([]model.ChainTunnel, error) {
@@ -190,30 +182,15 @@ func (r *Repository) GetNodeRecord(nodeID int64) (*model.NodeRecord, error) {
 	if err := r.ensureReady(); err != nil {
 		return nil, err
 	}
-	var n model.Node
-	err := r.db.Where("id = ?", nodeID).First(&n).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return nodeRecordFromModel(&n), nil
+	return r.GetNodeRecordTx(r.db, nodeID)
 }
 
 func (r *Repository) GetNodeRecordTx(tx *gorm.DB, nodeID int64) (*model.NodeRecord, error) {
 	if tx == nil {
 		return nil, errors.New("database unavailable")
 	}
-	var n model.Node
-	err := tx.Where("id = ?", nodeID).First(&n).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return nodeRecordFromModel(&n), nil
+	n, err := firstOrNil[model.Node](tx.Where("id = ?", nodeID))
+	return nodeRecordFromModel(n), err
 }
 
 func nodeRecordFromModel(n *model.Node) *model.NodeRecord {

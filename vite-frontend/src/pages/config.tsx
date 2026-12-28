@@ -9,7 +9,6 @@ import { Spinner } from "@/shadcn-bridge/heroui/spinner";
 import { Switch } from "@/shadcn-bridge/heroui/switch";
 import { Select, SelectItem } from "@/shadcn-bridge/heroui/select";
 import { getConfigs, updateConfigs } from "@/api";
-import { AnimatedPage } from "@/components/animated-page";
 import { PageHeader, PageSearch } from "@/components/page-kit";
 import { ThemeSettings } from "@/components/theme-settings";
 import { useI18n } from "@/i18n";
@@ -1111,7 +1110,7 @@ export default function ConfigPage() {
   );
 
   return (
-    <AnimatedPage
+    <div
       className={
         isH5
           ? // The phone layout supplies the grey page.
@@ -1182,6 +1181,6 @@ export default function ConfigPage() {
           </div>
         )}
       </ConfigLayoutContext.Provider>
-    </AnimatedPage>
+    </div>
   );
 }

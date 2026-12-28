@@ -339,7 +339,7 @@ func extractZip(src, dst, onlyName string) error {
 			rc.Close()
 			return fmt.Errorf("压缩包解压总大小超限")
 		}
-		written, err := writeLimitedCount(filepath.Join(dst, name), rc, f.Mode().Perm()|0o600, minInt64(maxEntryBytes, remaining))
+		written, err := writeLimitedCount(filepath.Join(dst, name), rc, f.Mode().Perm()|0o600, min(maxEntryBytes, remaining))
 		rc.Close()
 		if err != nil {
 			return err
@@ -389,24 +389,12 @@ func extractTarGz(src, dst, onlyName string) error {
 		if remaining <= 0 {
 			return fmt.Errorf("压缩包解压总大小超限")
 		}
-		written, err := writeLimitedCount(filepath.Join(dst, name), tr, os.FileMode(hdr.Mode).Perm()|0o600, minInt64(maxEntryBytes, remaining))
+		written, err := writeLimitedCount(filepath.Join(dst, name), tr, os.FileMode(hdr.Mode).Perm()|0o600, min(maxEntryBytes, remaining))
 		if err != nil {
 			return err
 		}
 		totalBytes += written
 	}
-}
-
-func minInt64(a, b int64) int64 {
-	if a < b {
-		return a
-	}
-	return b
-}
-
-func writeLimited(path string, r io.Reader, mode os.FileMode) error {
-	_, err := writeLimitedCount(path, r, mode, maxEntryBytes)
-	return err
 }
 
 func writeLimitedCount(path string, r io.Reader, mode os.FileMode, limit int64) (int64, error) {
@@ -430,7 +418,8 @@ func copyFile(src, dst string, mode os.FileMode) error {
 		return err
 	}
 	defer in.Close()
-	return writeLimited(dst, in, mode)
+	_, err = writeLimitedCount(dst, in, mode, maxEntryBytes)
+	return err
 }
 
 // writeFileAtomic replaces path without leaving a half-written config behind.

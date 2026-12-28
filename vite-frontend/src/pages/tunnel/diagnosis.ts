@@ -1,8 +1,5 @@
 import type { DiagnosisEntry } from "@/utils/diagnosis";
 
-export type { DiagnosisEntry } from "@/utils/diagnosis";
-export { getDiagnosisQualityDisplay } from "@/utils/diagnosis";
-
 export interface DiagnosisResult {
   tunnelName: string;
   tunnelType: string;
@@ -14,16 +11,12 @@ export interface DiagnosisFallbackInput {
   tunnelName: string;
   description: string;
   message: string;
-  targetIp?: string;
-  targetPort?: number;
 }
 
 export const buildDiagnosisFallbackResult = ({
   tunnelName,
   description,
   message,
-  targetIp = "-",
-  targetPort = 443,
 }: DiagnosisFallbackInput): DiagnosisResult => {
   return {
     tunnelName,
@@ -35,8 +28,9 @@ export const buildDiagnosisFallbackResult = ({
         description,
         nodeName: "-",
         nodeId: "-",
-        targetIp,
-        targetPort,
+        // Match the panel's default tunnel diagnosis target.
+        targetIp: "www.bing.com",
+        targetPort: 443,
         message,
       },
     ],

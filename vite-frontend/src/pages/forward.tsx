@@ -16,6 +16,7 @@ import { BatchActionResultModal } from "@/components/batch-action-result-modal";
 import {
   EmptyHint,
   PageHeader,
+  PageShell,
   PageToolbar,
   SelectionBar,
   ViewModeSwitch,
@@ -49,7 +50,6 @@ import {
 import { mapForwardApiItems } from "@/pages/forward/grouping";
 import { ExportModal, ImportModal } from "@/pages/forward/import-export";
 import { buildForwardOrder, FORWARD_ORDER_KEY } from "@/pages/forward/order";
-import { ForwardPageShell } from "@/pages/forward/sortable";
 import { useForwardBatchActions } from "@/pages/forward/use-forward-batch-actions";
 import { useForwardCrud } from "@/pages/forward/use-forward-crud";
 import { useForwardGrouping } from "@/pages/forward/use-forward-grouping";
@@ -63,12 +63,7 @@ import { getRoleId, getUserId } from "@/utils/session";
 // A revisit shows the last data at once and reloads in the background.
 const PAGE = "forward";
 
-export default function ForwardPage({
-  embedded = false,
-}: {
-  /** Shown as a tab inside another page: no header or page padding. */
-  embedded?: boolean;
-} = {}) {
+export default function ForwardPage() {
   const { t: tr } = useI18n();
   const tokenUserId = getUserId();
   const tokenRoleId = getRoleId();
@@ -353,8 +348,8 @@ export default function ForwardPage({
   }
 
   return (
-    <ForwardPageShell embedded={embedded}>
-      {!embedded && <PageHeader primary={addAction} title={tr("转发规则")} />}
+    <PageShell>
+      <PageHeader primary={addAction} title={tr("转发规则")} />
 
       {!isAdmin && userQuota && (
         <ForwardQuotaBanner
@@ -421,7 +416,6 @@ export default function ForwardPage({
             },
           ]}
           placeholder={tr("搜索规则名称")}
-          primary={embedded ? addAction : undefined}
           search={searchParams.name}
           onSearch={(name) => setSearchParams((prev) => ({ ...prev, name }))}
         >
@@ -669,6 +663,6 @@ export default function ForwardPage({
         title={batchResultModal.title}
         onOpenChange={handleBatchResultModalOpenChange}
       />
-    </ForwardPageShell>
+    </PageShell>
   );
 }

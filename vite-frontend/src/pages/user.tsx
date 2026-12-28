@@ -18,13 +18,13 @@ import {
   type UserApiItem,
 } from "@/api";
 import { ActionSheet } from "@/components/action-sheet";
-import { AnimatedPage } from "@/components/animated-page";
 import { PageLoadingState } from "@/components/page-state";
 import {
   EmptyHint,
   ListGroup,
   ListRow,
   PageHeader,
+  PageShell,
   formatDate,
   type RowStatus,
 } from "@/components/page-kit";
@@ -579,14 +579,14 @@ export default function UserPage() {
 
   if (loading && users.length === 0) {
     return (
-      <AnimatedPage className="px-4 py-6 lg:px-10 lg:py-8">
+      <PageShell>
         <PageLoadingState message="正在加载..." />
-      </AnimatedPage>
+      </PageShell>
     );
   }
 
   return (
-    <AnimatedPage className="px-4 py-6 lg:px-10 lg:py-8">
+    <PageShell>
       <PageHeader
         description={t("为其他用户分配中转隧道与流量额度")}
         primary={{
@@ -1251,6 +1251,6 @@ export default function UserPage() {
           </ModalFooter>
         </ModalContent>
       </Modal>
-    </AnimatedPage>
+    </PageShell>
   );
 }

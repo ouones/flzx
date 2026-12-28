@@ -15,7 +15,6 @@ import (
 )
 
 type App struct {
-	cfg    config.Config
 	server *http.Server
 	repo   *repo.Repository
 	h      *handler.Handler
@@ -68,7 +67,7 @@ func New(cfg config.Config) (*App, error) {
 		MaxHeaderBytes:    64 << 10,
 	}
 
-	return &App{cfg: cfg, server: s, repo: r, h: h}, nil
+	return &App{server: s, repo: r, h: h}, nil
 }
 
 func (a *App) Run() error {

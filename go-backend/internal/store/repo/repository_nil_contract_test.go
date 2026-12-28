@@ -11,6 +11,25 @@ import (
 	"go-backend/internal/store/model"
 )
 
+func TestLookupDistinguishesMissingRowFromDatabaseFailure(t *testing.T) {
+	r, err := Open(t.TempDir() + "/lookup.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u, err := r.GetUserByID(1); err != nil || u == nil || u.ID != 1 {
+		t.Errorf("expected initial admin, err=%v", err)
+	}
+	if u, err := r.GetUserByID(2); err != nil || u != nil {
+		t.Errorf("expected missing user, err=%v", err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if u, err := r.GetUserByID(1); err == nil || u != nil {
+		t.Errorf("expected closed database error, err=%v", err)
+	}
+}
+
 func TestUninitializedRepositoryReturnsSentinelWithoutPanic(t *testing.T) {
 	for _, tc := range []struct {
 		name string

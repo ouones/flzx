@@ -1,8 +1,6 @@
 package repo
 
 import (
-	"errors"
-
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -15,15 +13,7 @@ func (r *Repository) GetConfigByName(name string) (*model.ViteConfig, error) {
 	if err := r.ensureReady(); err != nil {
 		return nil, err
 	}
-	var cfg model.ViteConfig
-	err := r.db.Where("name = ?", name).First(&cfg).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &cfg, nil
+	return firstOrNil[model.ViteConfig](r.db.Where("name = ?", name))
 }
 
 func (r *Repository) ListConfigs() (map[string]string, error) {

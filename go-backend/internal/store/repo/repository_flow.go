@@ -206,28 +206,17 @@ func (r *Repository) GetForwardRecord(forwardID int64) (*model.ForwardRecord, er
 	if err := r.ensureReady(); err != nil {
 		return nil, err
 	}
-	var f model.Forward
-	err := r.db.Where("id = ?", forwardID).First(&f).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil
-		}
+	f, err := firstOrNil[model.Forward](r.db.Where("id = ?", forwardID))
+	if err != nil || f == nil {
 		return nil, err
 	}
-	fr := mapForwardToRecord(f)
+	fr := mapForwardToRecord(*f)
 	return &fr, nil
 }
 
 func (r *Repository) GetTunnelRecord(tunnelID int64) (*model.TunnelRecord, error) {
-	if err := r.ensureReady(); err != nil {
-		return nil, err
-	}
-	var t model.Tunnel
-	err := r.db.Where("id = ?", tunnelID).First(&t).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil
-		}
+	t, err := r.GetTunnelModel(tunnelID)
+	if err != nil || t == nil {
 		return nil, err
 	}
 	tr := model.TunnelRecord{

@@ -70,6 +70,31 @@ func postWithSession(t *testing.T, router http.Handler, token, path string, body
 	return out, ""
 }
 
+func TestUserAndTunnelFlowLimit(t *testing.T) {
+	if isUserForwardFlowExceeded(nil) || isUserTunnelFlowExceeded(nil) {
+		t.Fatal("missing records must not report a quota overrun")
+	}
+	if isUserForwardFlowExceeded(&model.User{RoleID: 0, FlowMiB: 1, InFlow: 2 * mibBytes}) {
+		t.Fatal("administrator should be exempt from user quota")
+	}
+	for _, tc := range []struct {
+		gib, mib, used int64
+		exceeded       bool
+	}{
+		{0, 0, gibBytes, false},
+		{1, 0, gibBytes - 1, false},
+		{1, 0, gibBytes, true},
+		{1, 2, 2*mibBytes - 1, false},
+		{1, 2, 2 * mibBytes, true},
+	} {
+		user := &model.User{RoleID: 1, Flow: tc.gib, FlowMiB: tc.mib, InFlow: 1, OutFlow: tc.used - 1}
+		grant := &model.UserTunnel{Flow: tc.gib, FlowMiB: tc.mib, InFlow: 1, OutFlow: tc.used - 1}
+		if isUserForwardFlowExceeded(user) != tc.exceeded || isUserTunnelFlowExceeded(grant) != tc.exceeded {
+			t.Errorf("unexpected quota result for %+v", tc)
+		}
+	}
+}
+
 func TestMultiUserCRUDAndAccessControl(t *testing.T) {
 	router, _, r, secret := setupUsersTestRouter(t)
 	adminToken, err := authtest.Session(r, 1, secret)

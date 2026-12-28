@@ -54,11 +54,11 @@ func TestNftReceiptSurvivesLastPortWriteFailure(t *testing.T) {
 	epoch, rule := n.state.Epoch, n.ruleEpoch(101)
 	ctrl.listOut = finalTCP
 	failAfterReplace(t, n)
-	if res, err := n.syncDetailed(nil, true); err == nil || ctrl.tablePresent || len(res.flushed) != 0 {
+	if res, err := n.syncForScope(nil, true, ""); err == nil || ctrl.tablePresent || len(res.flushed) != 0 {
 		t.Fatalf("expected a pending receipt after deletion: %+v %v", res, err)
 	}
 	restarted := newNftCounters(dir)
-	got, err := restarted.syncDetailed(nil, true)
+	got, err := restarted.syncForScope(nil, true, "")
 	if err != nil || got.flushedEpoch != epoch || len(got.flushed) != 2 ||
 		got.flushed[0].Bytes != 8192 || got.flushed[1].Bytes != 4096 ||
 		got.flushed[0].Epoch != rule || got.flushed[1].Epoch != rule || ctrl.applyAttempts != 2 {

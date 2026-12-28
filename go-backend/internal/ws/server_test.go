@@ -220,7 +220,7 @@ func TestTCPPingCommandCarriesQueueAndExecutionBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := NewServer(nil, "test-secret")
-	server.nodes[7] = &nodeSession{nodeID: 7, secret: "test-node-secret", conn: &connWrap{conn: serverConn}, crypto: nodeCrypto}
+	server.nodes[7] = &nodeSession{nodeID: 7, conn: &connWrap{conn: serverConn}, crypto: nodeCrypto}
 	done := make(chan error, 1)
 	go func() {
 		_, err := server.SendCommand(7, "TcpPing", map[string]interface{}{"ip": "127.0.0.1"}, 2*time.Second)
@@ -259,6 +259,36 @@ func TestTCPPingCommandCarriesQueueAndExecutionBudget(t *testing.T) {
 	server.tryResolvePending(7, string(response))
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRealtimeRejectsValidNonAdminSession(t *testing.T) {
+	const secret = "test-session-secret"
+	r, err := repo.Open(t.TempDir() + "/session.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	now := time.Now()
+	id, err := r.CreateUser("viewer", "unused", 1, now.Add(time.Hour).UnixMilli(), 1, 1, 1, 1, now.UnixMilli())
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, err := authtest.Session(r, id, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewServer(r, secret)
+	s.SetUserAuthStateLookup(r.GetUserAuthState)
+	req := httptest.NewRequest(http.MethodGet, "/system-info?type=0&session=1", nil)
+	authtest.Browser(req, value)
+	if claims, ok := r.BrowserClaims(auth.CookieDigest(req, secret)); !ok || claims.RoleID != 1 {
+		t.Fatal("expected a valid regular user session")
+	}
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected rejection before WebSocket upgrade, got %d", rec.Code)
 	}
 }
 
@@ -325,25 +355,53 @@ func TestRealtimeSessionGetsLatestNodeMetricOnConnect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("init node crypto: %v", err)
 	}
-	encMetric, err := nodeCrypto.Encrypt([]byte(`{"type":"metric","data":{"cpu_usage":12.5}}`))
-	if err != nil {
-		t.Fatalf("encrypt metric: %v", err)
+	send := func(message string) {
+		t.Helper()
+		encrypted, err := nodeCrypto.Encrypt([]byte(message))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := node.WriteJSON(map[string]any{"encrypted": true, "data": encrypted, "timestamp": time.Now().UnixMilli()}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := node.WriteJSON(map[string]interface{}{"encrypted": true, "data": encMetric, "timestamp": time.Now().UnixMilli()}); err != nil {
-		t.Fatalf("send metric: %v", err)
-	}
+	send(`{"type":"metric","data":{"cpu_usage":12.5,"agentUpdate":{"version":"v1","mode":"script","jobId":"private"}}}`)
 	waitLastMetric(1)
 
 	admin := dialAdmin()
 	_ = admin.SetReadDeadline(time.Now().Add(2 * time.Second))
-	_, raw, err := admin.ReadMessage()
-	_ = admin.Close()
-	if err != nil {
+	var replay broadcastMessage
+	if err := admin.ReadJSON(&replay); err != nil {
 		t.Fatalf("expected the cached metric on connect: %v", err)
 	}
-	if msg := string(raw); !strings.Contains(msg, `"type":"metric"`) || !strings.Contains(msg, "cpu_usage") {
-		t.Fatalf("unexpected first message: %s", msg)
+	if replay.Type != "metric" || replay.Data != `{"cpu_usage":12.5}` {
+		t.Fatalf("unexpected first message: %+v", replay)
 	}
+	// Registration can race with the live broadcast of the cached metric.
+	// Wait for a distinct frame before testing how missing data is handled.
+	const marker = `{"type":"ready"}`
+	send(marker)
+	var next broadcastMessage
+	if err := admin.ReadJSON(&next); err != nil {
+		t.Fatal(err)
+	}
+	if next == replay {
+		if err := admin.ReadJSON(&next); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if next.Type != "info" || next.Data != marker {
+		t.Fatalf("unexpected message before test: %+v", next)
+	}
+	// A metric without data is ignored. Unknown message types still reach admins as info.
+	send(`{"type":"metric"}`)
+	const future = `{"type":"future","data":{"v":1}}`
+	send(future)
+	var info broadcastMessage
+	if err := admin.ReadJSON(&info); err != nil || info.Type != "info" || info.Data != future {
+		t.Fatalf("unexpected info broadcast: %+v, err=%v", info, err)
+	}
+	_ = admin.Close()
 
 	// Once the node disconnects its metric is stale and must not be replayed.
 	_ = node.Close()
@@ -438,7 +496,7 @@ func TestSendCommandContextCancelsAndCleansPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := NewServer(nil, "test-secret")
-	server.nodes[9] = &nodeSession{nodeID: 9, secret: "ctx-secret", conn: &connWrap{conn: serverConn}, crypto: nodeCrypto}
+	server.nodes[9] = &nodeSession{nodeID: 9, conn: &connWrap{conn: serverConn}, crypto: nodeCrypto}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
 	defer cancel()

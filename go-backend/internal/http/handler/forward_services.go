@@ -179,10 +179,7 @@ func isNodeOfflineError(err error) bool {
 	if err == nil {
 		return false
 	}
-	msg := strings.ToLower(strings.TrimSpace(err.Error()))
-	if msg == "" {
-		return false
-	}
+	msg := err.Error()
 	return strings.Contains(msg, "服务器不在线") || strings.Contains(msg, "节点不在线")
 }
 
@@ -192,11 +189,8 @@ func isNodeTimeoutError(err error) bool {
 	if err == nil {
 		return false
 	}
-	msg := strings.ToLower(strings.TrimSpace(err.Error()))
-	if msg == "" {
-		return false
-	}
-	return strings.Contains(msg, "等待服务器响应超时") || strings.Contains(msg, "timeout") || strings.Contains(msg, "超时")
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "timeout") || strings.Contains(msg, "超时")
 }
 
 // isNodeOfflineOrTimeoutError returns true when the error indicates a node
@@ -223,9 +217,6 @@ func processServerAddress(serverAddr string) string {
 
 	idx := strings.LastIndex(serverAddr, ":")
 	if idx < 0 {
-		if looksLikeIPv6(serverAddr) {
-			return "[" + serverAddr + "]"
-		}
 		return serverAddr
 	}
 	host := strings.TrimSpace(serverAddr[:idx])

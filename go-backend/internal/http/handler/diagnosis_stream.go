@@ -5,10 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
-
-	"go-backend/internal/http/response"
 )
 
 type diagnosisStreamEvent struct {
@@ -52,23 +49,6 @@ func summarizeDiagnosisProgress(results []map[string]interface{}) diagnosisProgr
 		}
 	}
 	return progress
-}
-
-func shouldIgnoreDiagnosisStreamError(err error) bool {
-	if err == nil {
-		return false
-	}
-	if errors.Is(err, context.Canceled) {
-		return true
-	}
-	msg := strings.ToLower(strings.TrimSpace(err.Error()))
-	if strings.Contains(msg, "broken pipe") || strings.Contains(msg, "connection reset by peer") {
-		return true
-	}
-	if strings.Contains(msg, "stream already closed") {
-		return true
-	}
-	return false
 }
 
 func (h *Handler) streamDiagnosisRuntime(ctx context.Context, cancel context.CancelFunc, w http.ResponseWriter, startPayload map[string]interface{}, workItems []diagnosisWorkItem) error {
@@ -122,10 +102,6 @@ func (h *Handler) streamDiagnosisRuntime(ctx context.Context, cancel context.Can
 }
 
 func (h *Handler) tunnelDiagnoseStream(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		response.WriteJSON(w, response.ErrDefault("请求失败"))
-		return
-	}
 	id := asInt64FromBodyKey(r, w, "tunnelId")
 	if id <= 0 {
 		return
@@ -144,23 +120,12 @@ func (h *Handler) tunnelDiagnoseStream(w http.ResponseWriter, r *http.Request) {
 		"tunnelName": prepared.tunnelName,
 		"tunnelType": prepared.tunnelType,
 	}
-	if err := h.streamDiagnosisRuntime(ctx, cancel, w, startPayload, prepared.workItems); err != nil {
-		if shouldIgnoreDiagnosisStreamError(err) {
-			return
-		}
-		if errors.Is(err, errDiagnosisStreamUnsupported) {
-			writeDiagnosisError(w, "tunnel.diagnose.stream", err)
-			return
-		}
-		return
+	if err := h.streamDiagnosisRuntime(ctx, cancel, w, startPayload, prepared.workItems); errors.Is(err, errDiagnosisStreamUnsupported) {
+		writeDiagnosisError(w, "tunnel.diagnose.stream", err)
 	}
 }
 
 func (h *Handler) forwardDiagnoseStream(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		response.WriteJSON(w, response.ErrDefault("请求失败"))
-		return
-	}
 	id := asInt64FromBodyKey(r, w, "forwardId")
 	if id <= 0 {
 		return
@@ -178,14 +143,7 @@ func (h *Handler) forwardDiagnoseStream(w http.ResponseWriter, r *http.Request) 
 	startPayload := map[string]interface{}{
 		"forwardName": prepared.forwardName,
 	}
-	if err := h.streamDiagnosisRuntime(ctx, cancel, w, startPayload, prepared.workItems); err != nil {
-		if shouldIgnoreDiagnosisStreamError(err) {
-			return
-		}
-		if errors.Is(err, errDiagnosisStreamUnsupported) {
-			writeDiagnosisError(w, "forward.diagnose.stream", err)
-			return
-		}
-		return
+	if err := h.streamDiagnosisRuntime(ctx, cancel, w, startPayload, prepared.workItems); errors.Is(err, errDiagnosisStreamUnsupported) {
+		writeDiagnosisError(w, "forward.diagnose.stream", err)
 	}
 }

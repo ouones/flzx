@@ -3,7 +3,6 @@ import type * as React from "react";
 import { useRef } from "react";
 import { ChevronDown, MoreHorizontal, Plus, Search, X } from "lucide-react";
 
-import { AnimatedPage } from "@/components/animated-page";
 import { SegmentIndicator } from "@/components/segment-indicator";
 import { useI18n } from "@/i18n";
 import { Button } from "@/shadcn-bridge/heroui/button";
@@ -36,13 +35,10 @@ export function PageHeader({
   title,
   description,
   primary,
-  secondary,
 }: {
   title: string;
   description?: React.ReactNode;
   primary?: PageAction;
-  /** A second, quieter action left of the primary one. */
-  secondary?: PageAction;
 }) {
   return (
     <div className="mb-4 flex items-center justify-between gap-3 sm:mb-5">
@@ -59,37 +55,21 @@ export function PageHeader({
           </p>
         )}
       </div>
-      {(primary || secondary) && (
+      {primary && (
         <div className="flex shrink-0 gap-2">
-          {secondary && (
-            <Button
-              className="gap-1.5 text-foreground dark:text-foreground"
-              isDisabled={secondary.disabled}
-              size="sm"
-              startContent={secondary.icon}
-              variant="bordered"
-              onPress={secondary.onPress}
-            >
-              {secondary.label}
-            </Button>
-          )}
-          {primary && (
-            <Button
-              className="h-10 gap-1.5 rounded-[10px] text-[0.8125rem] shadow-sm sm:h-9 sm:px-3.5"
-              color="primary"
-              isDisabled={primary.disabled}
-              size="sm"
-              startContent={
-                primary.icon ??
-                (primary.key === "add" && (
-                  <Plus aria-hidden className="size-4" />
-                ))
-              }
-              onPress={primary.onPress}
-            >
-              {primary.label}
-            </Button>
-          )}
+          <Button
+            className="h-10 gap-1.5 rounded-[10px] text-[0.8125rem] shadow-sm sm:h-9 sm:px-3.5"
+            color="primary"
+            isDisabled={primary.disabled}
+            size="sm"
+            startContent={
+              primary.icon ??
+              (primary.key === "add" && <Plus aria-hidden className="size-4" />)
+            }
+            onPress={primary.onPress}
+          >
+            {primary.label}
+          </Button>
         </div>
       )}
     </div>
@@ -155,7 +135,6 @@ export function PageToolbar({
   placeholder,
   children,
   more,
-  primary,
 }: {
   search?: string;
   onSearch?: (v: string) => void;
@@ -163,15 +142,9 @@ export function PageToolbar({
   /** Filters shown next to the search box. */
   children?: React.ReactNode;
   /** Secondary actions, behind a "更多" menu. */
-  more?: PageAction[];
-  /**
-   * The main action, for a tab inside a page whose header holds no
-   * action of its own.
-   */
-  primary?: PageAction;
+  more: PageAction[];
 }) {
   const { t } = useI18n();
-  const actions = (more ?? []).filter(Boolean);
 
   return (
     <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -185,7 +158,7 @@ export function PageToolbar({
       <div className="flex grow flex-wrap items-center gap-1 sm:gap-2">
         {children}
         <div className="flex shrink-0 items-center gap-2 sm:ml-auto">
-          {actions.length > 0 && (
+          {more.length > 0 && (
             <Dropdown placement="bottom-end">
               <DropdownTrigger>
                 <button
@@ -198,7 +171,7 @@ export function PageToolbar({
                 </button>
               </DropdownTrigger>
               <DropdownMenu aria-label={t("更多操作")}>
-                {actions.map((a) => (
+                {more.map((a) => (
                   <DropdownItem
                     key={a.key}
                     className={
@@ -212,18 +185,6 @@ export function PageToolbar({
                 ))}
               </DropdownMenu>
             </Dropdown>
-          )}
-          {primary && (
-            <Button
-              className="shrink-0 gap-1.5"
-              color="primary"
-              isDisabled={primary.disabled}
-              size="sm"
-              startContent={primary.icon}
-              onPress={primary.onPress}
-            >
-              {primary.label}
-            </Button>
           )}
         </div>
       </div>
@@ -505,24 +466,8 @@ export function formatDate(ms?: number | string | null, withTime = false) {
     : date;
 }
 
-/**
- * A page that can also sit inside another page's tab (the 用户 page hosts
- * 分组 and 限速): embedded, it drops its own padding and header.
- */
-export function PageShell({
-  embedded,
-  children,
-}: {
-  embedded?: boolean;
-  children: React.ReactNode;
-}) {
-  return embedded ? (
-    <div>{children}</div>
-  ) : (
-    <AnimatedPage className="px-4 py-6 lg:px-10 lg:py-8">
-      {children}
-    </AnimatedPage>
-  );
+export function PageShell({ children }: { children: React.ReactNode }) {
+  return <div className="px-4 py-6 lg:px-10 lg:py-8">{children}</div>;
 }
 
 export interface ViewModeOption<T extends string> {

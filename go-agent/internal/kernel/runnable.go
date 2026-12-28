@@ -36,10 +36,6 @@ func checkRunnable(path string) error {
 	}, !allowUntrustedKernelForTest)
 }
 
-func checkELF(path, goarch string, exists func(string) bool) error {
-	return checkELFFormat(path, goarch, exists, false)
-}
-
 func checkELFFormat(path, goarch string, exists func(string) bool, requireELF bool) error {
 	f, err := elf.Open(path)
 	if err != nil {

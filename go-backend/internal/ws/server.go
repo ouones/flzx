@@ -40,7 +40,6 @@ type connWrap struct {
 
 type nodeSession struct {
 	nodeID  int64
-	secret  string
 	conn    *connWrap
 	crypto  *security.AESCrypto // 缓存的 AES 加密器，避免每条消息重建
 	version string
@@ -277,7 +276,7 @@ func (s *Server) serveAdminConn(conn *websocket.Conn, userID int64, claims auth.
 		return s.validateAdminSession(session.userID, session.claims)
 	})
 
-	s.registerRealtime(cw, func() { s.admins[session] = struct{}{} })
+	s.registerAdmin(session)
 
 	defer func() {
 		close(done)
@@ -319,7 +318,7 @@ func (s *Server) handleNode(w http.ResponseWriter, r *http.Request, nodeID int64
 	if old, ok := s.nodes[nodeID]; ok {
 		_ = old.conn.conn.Close()
 	}
-	ns := &nodeSession{nodeID: nodeID, secret: secret, conn: cw, crypto: nodeCrypto, version: version}
+	ns := &nodeSession{nodeID: nodeID, conn: cw, crypto: nodeCrypto, version: version}
 	delete(s.lastMetric, nodeID)
 	s.nodes[nodeID] = ns
 	s.mu.Unlock()
@@ -341,17 +340,14 @@ func (s *Server) handleNode(w http.ResponseWriter, r *http.Request, nodeID int64
 		current, ok := s.nodes[nodeID]
 		if ok && current.conn != nil && current.conn.conn == conn {
 			delete(s.nodes, nodeID)
-			needOfflineBroadcast = true
-		}
-		if needOfflineBroadcast {
 			delete(s.lastMetric, nodeID)
+			needOfflineBroadcast = true
 		}
 		s.mu.Unlock()
 		if needOfflineBroadcast {
 			s.failPendingForNode(nodeID, "服务器连接已断开")
 			_ = s.repo.UpdateNodeStatus(nodeID, 0)
 			s.broadcastStatus(nodeID, 0)
-
 		}
 		_ = conn.Close()
 	}()
@@ -374,29 +370,18 @@ func (s *Server) handleNode(w http.ResponseWriter, r *http.Request, nodeID int64
 			continue
 		}
 
-		var parsed struct {
-			Type string `json:"type"`
+		var envelope struct {
+			Type string          `json:"type"`
+			Data json.RawMessage `json:"data"`
 		}
-		if json.Unmarshal([]byte(msg), &parsed) == nil && parsed.Type != "" {
-			switch parsed.Type {
-			case "metric":
-				// Agent 新版指标消息：{type:"metric", data:{...}}
-				var envelope struct {
-					Data json.RawMessage `json:"data"`
-				}
-				if err := json.Unmarshal([]byte(msg), &envelope); err == nil && len(envelope.Data) > 0 {
-					s.handleNodeMetric(ns, envelope.Data)
-				}
-				continue
-			default:
-				// Unknown typed messages still get broadcast so future
-				// agent message types are not silently lost.
-				s.broadcastInfo(nodeID, msg)
-				continue
+		if json.Unmarshal([]byte(msg), &envelope) == nil && envelope.Type == "metric" {
+			if len(envelope.Data) > 0 {
+				s.handleNodeMetric(ns, envelope.Data)
 			}
+			continue
 		}
-
-		s.broadcastInfo(nodeID, msg)
+		// Preserve unknown message types from newer agents.
+		s.broadcastTyped(nodeID, "info", msg)
 	}
 }
 
@@ -616,28 +601,24 @@ func (s *Server) failPendingForNode(nodeID int64, message string) {
 		return
 	}
 
-	type pair struct {
-		id string
-		pr pendingRequest
-	}
-	items := make([]pair, 0)
+	var pending []pendingRequest
 
 	s.mu.Lock()
 	for id, pr := range s.pending {
 		if pr.nodeID != nodeID {
 			continue
 		}
-		items = append(items, pair{id: id, pr: pr})
+		pending = append(pending, pr)
 		delete(s.pending, id)
 	}
 	s.mu.Unlock()
 
-	for _, item := range items {
+	for _, pr := range pending {
 		select {
-		case item.pr.ch <- CommandResult{Success: false, Message: message}:
+		case pr.ch <- CommandResult{Success: false, Message: message}:
 		default:
 		}
-		close(item.pr.ch)
+		close(pr.ch)
 	}
 }
 
@@ -657,12 +638,6 @@ func (s *Server) broadcastStatus(nodeID int64, status int) {
 	s.broadcastToRealtime(string(raw))
 }
 
-func (s *Server) broadcastInfo(nodeID int64, data string) {
-	payload := broadcastMessage{ID: nodeID, Type: "info", Data: data}
-	raw, _ := json.Marshal(payload)
-	s.broadcastToRealtime(string(raw))
-}
-
 func (s *Server) broadcastTyped(nodeID int64, msgType string, data string) {
 	payload := broadcastMessage{ID: nodeID, Type: msgType, Data: data}
 	raw, _ := json.Marshal(payload)
@@ -676,16 +651,17 @@ func (s *Server) broadcastTyped(nodeID int64, msgType string, data string) {
 	s.broadcastToRealtime(string(raw))
 }
 
-// registerRealtime adds a realtime (admin or monitor) session and sends it the
+// registerAdmin adds an admin session and sends it the
 // latest metric of every online node. The connection's write lock is held
 // across both steps, so a broadcast racing with the registration is written
 // after the replayed metrics and never gets overwritten by an older one.
-func (s *Server) registerRealtime(cw *connWrap, add func()) {
+func (s *Server) registerAdmin(session *adminSession) {
+	cw := session.conn
 	cw.mu.Lock()
 	defer cw.mu.Unlock()
 
 	s.mu.Lock()
-	add()
+	s.admins[session] = struct{}{}
 	replay := make([]string, 0, len(s.lastMetric))
 	for _, msg := range s.lastMetric {
 		replay = append(replay, msg)

@@ -969,15 +969,6 @@ func (h *Handler) nodeLabel(nodeID int64) string {
 	return fmt.Sprintf("服务器 %d", nodeID)
 }
 
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if s := strings.TrimSpace(v); s != "" {
-			return s
-		}
-	}
-	return ""
-}
-
 func truncateRunes(s string, n int) string {
 	r := []rune(s)
 	if len(r) <= n {

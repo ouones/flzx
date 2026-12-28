@@ -58,6 +58,7 @@ import {
   FilterPills,
   ListRow,
   PageHeader,
+  PageShell,
   PageToolbar,
   SelectionBar,
   ToolbarSelect,
@@ -69,7 +70,10 @@ import {
   type DiagnosisResult,
 } from "@/pages/tunnel/diagnosis";
 import { diagnoseTunnelStream } from "@/api/diagnosis-stream";
-import { validateTunnelForm } from "@/pages/tunnel/form";
+import {
+  createTunnelFormDefaults,
+  validateTunnelForm,
+} from "@/pages/tunnel/form";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
 import { loadStoredOrder, saveOrder } from "@/utils/order-storage";
 import {
@@ -92,20 +96,13 @@ import {
   ChainTunnel,
   Tunnel,
   Node,
-  TunnelForm,
   BatchProgressState,
   BatchResultModalState,
   TunnelDeleteAction,
   EMPTY_BATCH_RESULT_MODAL_STATE,
   DEFAULT_TUNNEL_DELETE_ACTION,
 } from "@/pages/tunnel/types";
-import {
-  getTunnelDiagnosisTarget,
-  createTypedTunnelFormDefaults,
-  TUNNEL_ORDER_KEY,
-  mapTunnelApiItems,
-  PageShell,
-} from "@/pages/tunnel/helpers";
+import { TUNNEL_ORDER_KEY, mapTunnelApiItems } from "@/pages/tunnel/helpers";
 import { TunnelFormModal } from "@/pages/tunnel/tunnel-form-modal";
 import {
   BatchDeleteTunnelsModal,
@@ -120,15 +117,7 @@ type TunnelViewMode = "cards" | "table" | "list";
 type TunnelGroupMode = "none" | "entry";
 type TunnelStatusFilter = "all" | "ok" | "bad";
 
-export default function TunnelPage({
-  embedded = false,
-  initialQuery = "",
-  onInitialQueryConsumed,
-}: {
-  embedded?: boolean;
-  initialQuery?: string;
-  onInitialQueryConsumed?: () => void;
-} = {}) {
+export default function TunnelPage() {
   const { t: tr } = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
@@ -155,13 +144,6 @@ export default function TunnelPage({
   const [statusFilter, setStatusFilter] = useState<TunnelStatusFilter>("all");
   const [isGroupCollapsed, toggleGroupCollapsed] = useCollapsed();
   const [sheetTunnelId, setSheetTunnelId] = useState<number | null>(null);
-
-  useEffect(() => {
-    if (initialQuery) {
-      setSearchKeyword(initialQuery);
-      onInitialQueryConsumed?.();
-    }
-  }, [initialQuery, onInitialQueryConsumed, setSearchKeyword]);
 
   useEffect(() => {
     const state = location.state as { query?: string } | null;
@@ -203,7 +185,7 @@ export default function TunnelPage({
   const diagnosisAbortRef = useRef<AbortController | null>(null);
 
   // 表单状态
-  const [form, setForm] = useState<TunnelForm>(createTypedTunnelFormDefaults());
+  const [form, setForm] = useState(createTunnelFormDefaults);
 
   // 表单验证错误
   const [errors, setErrors] = useState<{ [key: string]: string }>({});
@@ -362,7 +344,7 @@ export default function TunnelPage({
   // 新增隧道
   const handleAdd = () => {
     setIsEdit(false);
-    setForm(createTypedTunnelFormDefaults());
+    setForm(createTunnelFormDefaults());
     setErrors({});
     setModalOpen(true);
   };
@@ -590,7 +572,6 @@ export default function TunnelPage({
   const handleDiagnose = async (tunnel: Tunnel) => {
     diagnosisAbortRef.current?.abort();
     const abortController = new AbortController();
-    const diagnosisTarget = getTunnelDiagnosisTarget();
     const createEmptyResult = (timestamp: number): DiagnosisResult => ({
       tunnelName: tunnel.name,
       tunnelType: "端口转发",
@@ -688,7 +669,6 @@ export default function TunnelPage({
                 tunnelName: tunnel.name,
                 description: "诊断失败",
                 message: response.msg || "诊断过程中发生错误",
-                ...diagnosisTarget,
               }),
             ),
           );
@@ -728,7 +708,6 @@ export default function TunnelPage({
             tunnelName: tunnel.name,
             description: "网络错误",
             message: "无法连接到服务器",
-            ...diagnosisTarget,
           }),
         ),
       );
@@ -1451,14 +1430,12 @@ export default function TunnelPage({
   }
 
   return (
-    <PageShell embedded={embedded}>
-      {!embedded && (
-        <PageHeader
-          description={tr("端口转发入口分组，转发规则建在隧道上")}
-          primary={addAction}
-          title={tr("隧道")}
-        />
-      )}
+    <PageShell>
+      <PageHeader
+        description={tr("端口转发入口分组，转发规则建在隧道上")}
+        primary={addAction}
+        title={tr("隧道")}
+      />
 
       {selectMode ? (
         <SelectionBar
@@ -1499,7 +1476,6 @@ export default function TunnelPage({
             },
           ]}
           placeholder={tr("搜索隧道、入口服务器或 IP")}
-          primary={embedded ? addAction : undefined}
           search={searchKeyword}
           onSearch={setSearchKeyword}
         >
