@@ -72,6 +72,14 @@ export function NetworkPathView({
 }: NetworkPathViewProps) {
   const { t: tr } = useI18n();
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
+  const stageLabels: Record<PathNodeGroup["stage"], string> = {
+    entry: tr("入口"),
+    relay: tr("中转"),
+    landing: tr("落地"),
+    direct: tr("入口 → 落地"),
+    pending: tr("待确认"),
+    cycle: tr("循环"),
+  };
 
   const model = useMemo(
     () => buildPathModel(snapshot, { filterForwardIds }),
@@ -597,29 +605,54 @@ export function NetworkPathView({
           data-testid="network-path-component"
         >
           <div className="flex flex-col gap-3 md:flex-row md:items-start md:overflow-x-auto md:pb-1">
-            {component.levels.map((level, levelIndex) => (
-              <div
-                key={`${component.id}-level-${level.index}`}
-                className="flex min-w-0 flex-1 flex-col gap-2 md:min-w-[15rem]"
-              >
-                <div className="flex items-center gap-1.5 text-[0.7rem] uppercase tracking-wide text-muted-data">
-                  {levelIndex > 0 && (
-                    <>
-                      <span aria-hidden="true" className="hidden md:inline">
-                        →
-                      </span>
-                      <span aria-hidden="true" className="md:hidden">
-                        ↓
-                      </span>
-                    </>
+            {component.levels.map((level, levelIndex) => {
+              const stage = level.groups[0].stage;
+              const mixed = level.groups.some((group) => group.stage !== stage);
+
+              return (
+                <div
+                  key={`${component.id}-level-${level.index}`}
+                  className="flex min-w-0 flex-1 flex-col gap-2 md:min-w-[15rem]"
+                >
+                  {(!mixed || levelIndex > 0) && (
+                    <div className="flex items-center gap-1.5 text-[0.7rem] text-muted-data">
+                      {levelIndex > 0 && (
+                        <>
+                          <span aria-hidden="true" className="hidden md:inline">
+                            →
+                          </span>
+                          <span aria-hidden="true" className="md:hidden">
+                            ↓
+                          </span>
+                        </>
+                      )}
+                      {!mixed && (
+                        <span data-testid="network-path-stage">
+                          {stageLabels[stage]}
+                        </span>
+                      )}
+                    </div>
                   )}
-                  <span>{tr("第 {index} 层", { index: level.index + 1 })}</span>
+                  <div className="space-y-2">
+                    {level.groups.map((group) =>
+                      mixed ? (
+                        <div key={group.key} className="space-y-1">
+                          <div
+                            className="text-[0.7rem] text-muted-data"
+                            data-testid="network-path-stage"
+                          >
+                            {stageLabels[group.stage]}
+                          </div>
+                          {renderGroup(group)}
+                        </div>
+                      ) : (
+                        renderGroup(group)
+                      ),
+                    )}
+                  </div>
                 </div>
-                <div className="space-y-2">
-                  {level.groups.map((group) => renderGroup(group))}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       ))}

@@ -64,6 +64,7 @@ export interface PathRuleEntry {
 export interface PathNodeGroup {
   key: string;
   kind: "entry" | "cycle";
+  stage: "entry" | "relay" | "landing" | "direct" | "pending" | "cycle";
   entryIds: string[];
   forwardIds: number[];
   isCycle: boolean;
@@ -567,9 +568,23 @@ export function buildPathModel(
       const forwardIds = Array.from(
         new Set(ruleEntries.map((entry) => entry.forwardId)),
       );
+      const hasUpstream = sccPred.get(sccId)!.size > 0;
+      const hasDownstream = sccSucc.get(sccId)!.size > 0;
+      const reachesLanding = ruleEntries.some((entry) =>
+        entry.branches.some(
+          (branch) => branch.segment.linkState === "terminal",
+        ),
+      );
+      let stage: PathNodeGroup["stage"] = hasUpstream ? "pending" : "entry";
+
+      if (cycle) stage = "cycle";
+      else if (hasDownstream) stage = hasUpstream ? "relay" : "entry";
+      else if (reachesLanding) stage = hasUpstream ? "landing" : "direct";
+
       const group: PathNodeGroup = {
         key: cycle ? `cycle:${sccId}` : members[0],
         kind: cycle ? "cycle" : "entry",
+        stage,
         entryIds: members,
         forwardIds,
         isCycle: cycle,

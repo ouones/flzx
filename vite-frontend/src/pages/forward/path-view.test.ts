@@ -176,6 +176,10 @@ test("two entries merging into one shared downstream render one shared rule grou
   const sharedGroups = allGroups.filter((g) => g.forwardIds.includes(103));
 
   assert.equal(sharedGroups.length, 1);
+  assert.deepEqual(
+    allGroups.map((group) => group.stage),
+    ["entry", "entry", "landing"],
+  );
   const upstreamBranches = allGroups
     .filter((g) => g.entryIds.some((id) => id !== "f103-n3-p22001"))
     .flatMap((g) => g.members.flatMap((m) => m.branches));
@@ -495,9 +499,11 @@ test("ambiguous targets stop linking and show pending; paused/offline states win
     .branches[0];
 
   assert.equal(ambBranch.pending, true);
+  assert.equal(groups.find((g) => g.forwardIds.includes(5))!.stage, "entry");
   assert.equal(ambBranch.status, "untested");
   const pausedGroup = groups.find((g) => g.forwardIds.includes(6))!;
 
+  assert.equal(pausedGroup.stage, "direct");
   assert.equal(pausedGroup.members[0].paused, true);
   const display = resolveSegmentDisplay(
     paused,
@@ -656,6 +662,48 @@ test("repeated merge shows downstream rule once and preserves all levels", () =>
 
   assert.equal(levelOf(5), 2);
   assert.equal(levelOf(3), 1);
+  assert.deepEqual(
+    model.components[0].levels.map((level) =>
+      level.groups.map((group) => group.stage),
+    ),
+    [["entry", "entry"], ["relay", "relay"], ["landing"]],
+  );
+});
+
+test("path roles distinguish two relays from a landing on a shorter branch", () => {
+  const root = segment({ forwardId: 1, linkState: "linked" });
+  const secondBranch = {
+    ...root,
+    id: "short-branch",
+    target: { ...root.target, index: 1, count: 2 },
+  };
+  const firstRelay = segment({ forwardId: 2, linkState: "linked" });
+  const secondRelay = segment({ forwardId: 3, linkState: "linked" });
+  const landing = segment({ forwardId: 4 });
+  const earlyLanding = segment({ forwardId: 5 });
+  const links = [
+    [root, firstRelay],
+    [firstRelay, secondRelay],
+    [secondRelay, landing],
+    [secondBranch, earlyLanding],
+  ].map(([from, to]) => ({
+    upstreamSegmentId: from.id,
+    entryId: to.entry.id,
+    forwardId: to.forwardId,
+  }));
+  const model = buildPathModel(
+    snapshot(
+      [root, secondBranch, firstRelay, secondRelay, landing, earlyLanding],
+      links,
+    ),
+  );
+
+  assert.deepEqual(
+    model.components[0].levels.map((level) =>
+      level.groups.map((group) => group.stage),
+    ),
+    [["entry"], ["relay", "landing"], ["relay"], ["landing"]],
+  );
 });
 
 test("path render budget prioritizes filtered downstream hit over >200 upstream context", () => {
