@@ -207,14 +207,14 @@ export function PortLinkModal({
       size="lg"
       onOpenChange={(next) => !next && onClose()}
     >
-      <ModalContent>
+      <ModalContent data-testid="port-link-modal">
         {(close) => (
           <>
             <ModalHeader closable className="flex flex-col gap-0.5">
               <h2 className="text-base font-semibold">标记端口已互联</h2>
             </ModalHeader>
             <ModalBody>
-              <div className="space-y-4 text-sm" data-testid="port-link-modal">
+              <div className="space-y-4 text-sm">
                 <div className="space-y-2 text-default-600">
                   <p>
                     如果你已在 IX

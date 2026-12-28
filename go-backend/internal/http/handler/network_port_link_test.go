@@ -1,9 +1,17 @@
 package handler
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/gorilla/websocket"
+
+	"go-backend/internal/security"
 	"go-backend/internal/store/model"
 	"go-backend/internal/ws"
 )
@@ -120,4 +128,82 @@ func TestForwardUpdateDeployFailureRestoresPortLinkMarkers(t *testing.T) {
 		}
 		check()
 	})
+}
+
+func TestTunnelUpdateDeployFailureRestoresPortLinkMarkers(t *testing.T) {
+	a, router, token := setupForwardReconciliation(t, nil)
+	r := a.h.repo
+	const node2Secret = "port-link-reject-node"
+	if err := r.DB().Create(&model.Node{ID: 2, Name: "node-2", Secret: node2Secret, ServerIP: "192.0.2.2", Port: "30000-30010", Status: 1}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.h.ensureRealmKernel(2, true); err != nil {
+		t.Fatal(err)
+	}
+	_, check := seedRollbackPortLinks(t, a)
+	check()
+
+	ts := httptest.NewServer(a.h.wsServer)
+	defer ts.Close()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(ts.URL, "http")+"?type=1", http.Header{"X-Node-Secret": {node2Secret}})
+	if err != nil {
+		t.Fatalf("dial node 2: %v", err)
+	}
+	defer conn.Close()
+	crypto, err := security.NewAESCrypto(node2Secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			_, payload, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			var env struct {
+				Encrypted bool   `json:"encrypted"`
+				Data      string `json:"data"`
+			}
+			if json.Unmarshal(payload, &env) == nil && env.Encrypted {
+				payload, _ = crypto.Decrypt(env.Data)
+			}
+			var cmd cleanupAgentCommand
+			if json.Unmarshal(payload, &cmd) != nil {
+				return
+			}
+			_ = writeEncryptedNodeJSON(conn, crypto, map[string]any{
+				"type":      cmd.Type + "Response",
+				"requestId": cmd.RequestID,
+				"success":   false,
+				"message":   "simulated node 2 failure",
+			})
+		}
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for !a.h.wsServer.IsNodeOnline(2) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !a.h.wsServer.IsNodeOnline(2) {
+		t.Fatal("node 2 did not connect")
+	}
+
+	res := postJSON(t, router, token, "/api/v1/tunnel/update", map[string]any{
+		"id":           10,
+		"name":         "renamed-should-rollback",
+		"type":         1,
+		"flow":         1,
+		"trafficRatio": 1,
+		"status":       1,
+		"inNodeId":     []map[string]any{{"nodeId": 2, "strategy": "round"}},
+	})
+	if res.Code == 0 {
+		t.Fatalf("expected tunnel update failure, got %+v", res)
+	}
+	for _, fid := range []int64{31, 32} {
+		ports, err := a.h.listForwardPorts(fid)
+		if err != nil || len(ports) != 1 || ports[0].NodeID != 1 {
+			t.Fatalf("forward %d ports not rolled back: %+v err=%v", fid, ports, err)
+		}
+	}
+	check()
 }
