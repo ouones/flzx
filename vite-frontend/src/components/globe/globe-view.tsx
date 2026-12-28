@@ -23,7 +23,7 @@ import {
 import { CountryFlag } from "@/components/country";
 import { useMobileBreakpoint } from "@/hooks/useMobileBreakpoint";
 import { useI18n } from "@/i18n";
-import { regionName } from "@/lib/regions";
+import { countryDisplayName, regionName } from "@/lib/regions";
 import { MAX_GLOBE_DETAIL_MEMBERS } from "@/lib/render-limit";
 import { useThemeContext } from "@/themes/context";
 
@@ -1211,6 +1211,39 @@ export default function GlobeView({
     </button>
   );
 
+  const externalNodeItem = (
+    node: (typeof model.externalNodes)[number],
+    showSource = false,
+  ) => {
+    const host = node.host || node.ip || node.id;
+    const address = node.ip && node.ip !== host ? `${host} → ${node.ip}` : host;
+    const portsText =
+      node.ports.length > 0
+        ? t("端口 {ports}", { ports: node.ports.join("、") })
+        : "";
+
+    return (
+      <div
+        key={node.id}
+        className="rounded-lg border border-divider px-2 py-1.5 text-xs"
+        data-globe-external-node={node.id}
+        data-testid="globe-external-node"
+      >
+        <div className="min-w-0 truncate font-medium text-foreground">
+          {address}
+        </div>
+        <div className="mt-0.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[0.65rem] text-muted-data">
+          <span>{portsText}</span>
+          {showSource ? (
+            <span>
+              {countryDisplayName(node.countryCode, node.countrySource)}
+            </span>
+          ) : null}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="grid md:grid-cols-[minmax(0,1.55fr)_minmax(15rem,1fr)]">
       <div
@@ -1376,9 +1409,13 @@ export default function GlobeView({
                   {region.name} ({region.nodeCount})
                 </option>
               ))}
-              {model.unlocatedServers.length > 0 && (
+              {(model.unlocatedServers.length > 0 ||
+                model.unlocatedExternalNodes.length > 0) && (
                 <option value="unlocated">
-                  {t("未定位")} ({model.unlocatedServers.length})
+                  {t("未定位")} (
+                  {model.unlocatedServers.length +
+                    model.unlocatedExternalNodes.length}
+                  )
                 </option>
               )}
             </optgroup>
@@ -1418,19 +1455,45 @@ export default function GlobeView({
 
         {selectedRegion && (
           <div className="space-y-1.5" data-testid="globe-region-details">
-            <div className="flex items-center gap-1.5 font-medium text-foreground">
+            <div className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
               <CountryFlag code={selectedRegion.regionCode} />
               <span>{selectedRegion.name}</span>
               <span className="font-normal text-muted-data">
                 ·{" "}
-                {t("{count} 台服务器", {
-                  count: selectedRegion.servers.length,
-                })}
+                {[
+                  selectedRegion.servers.length > 0
+                    ? t("{count} 台服务器", {
+                        count: selectedRegion.servers.length,
+                      })
+                    : null,
+                  selectedRegion.externalNodes.length > 0
+                    ? t("{count} 个外部节点", {
+                        count: selectedRegion.externalNodes.length,
+                      })
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </span>
             </div>
-            <div className="space-y-1">
-              {selectedRegion.servers.map(serverButton)}
-            </div>
+            {selectedRegion.servers.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[0.65rem] font-medium text-muted-data">
+                  {t("服务器")}
+                </div>
+                {selectedRegion.servers.map(serverButton)}
+              </div>
+            )}
+            {selectedRegion.externalNodes.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[0.65rem] font-medium text-muted-data">
+                  {t("外部节点")}
+                </div>
+                {selectedRegion.externalNodes.map((node) =>
+                  externalNodeItem(node),
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -1582,13 +1645,39 @@ export default function GlobeView({
           <div className="space-y-1.5" data-testid="globe-unlocated-details">
             <div className="font-medium text-foreground">
               {t("未定位")} ·{" "}
-              {t("{count} 台服务器", {
-                count: model.unlocatedServers.length,
-              })}
+              {[
+                model.unlocatedServers.length > 0
+                  ? t("{count} 台服务器", {
+                      count: model.unlocatedServers.length,
+                    })
+                  : null,
+                model.unlocatedExternalNodes.length > 0
+                  ? t("{count} 个外部节点", {
+                      count: model.unlocatedExternalNodes.length,
+                    })
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </div>
-            <div className="space-y-1">
-              {model.unlocatedServers.map(serverButton)}
-            </div>
+            {model.unlocatedServers.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[0.65rem] font-medium text-muted-data">
+                  {t("服务器")}
+                </div>
+                {model.unlocatedServers.map(serverButton)}
+              </div>
+            )}
+            {model.unlocatedExternalNodes.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[0.65rem] font-medium text-muted-data">
+                  {t("外部节点")}
+                </div>
+                {model.unlocatedExternalNodes.map((node) =>
+                  externalNodeItem(node, true),
+                )}
+              </div>
+            )}
           </div>
         )}
       </aside>

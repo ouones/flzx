@@ -8,6 +8,7 @@ import {
   globeLineSummary,
   selectionLabel,
   toggleGlobeSelection,
+  unlocatedNodeCount,
 } from "./model.ts";
 import { useGlobeCollapsed } from "./use-globe-collapsed";
 
@@ -63,7 +64,7 @@ function GlobeFallbackList({
             </button>
           );
         })}
-        {model.unlocatedServers.length > 0 && (
+        {unlocatedNodeCount(model) > 0 && (
           <button
             aria-pressed={selection?.kind === "unlocated"}
             className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs transition-colors ${
@@ -74,7 +75,7 @@ function GlobeFallbackList({
             type="button"
             onClick={() => pick({ kind: "unlocated" })}
           >
-            {t("未定位")} · {model.unlocatedServers.length}
+            {t("未定位")} · {unlocatedNodeCount(model)}
           </button>
         )}
       </div>
@@ -198,7 +199,8 @@ export function NetworkGlobe({
     () => selectionLabel(model, selection),
     [model, selection],
   );
-  const unlocatedCount = model.unlocatedServers.length;
+  const unlocatedCount = unlocatedNodeCount(model);
+  const externalCount = model.externalNodes.length;
   const heading = title ?? t("全球链路");
 
   const clearFilter = () => onSelectionChange(null);
@@ -226,6 +228,8 @@ export function NetworkGlobe({
               servers: model.servers.length,
               regions: model.regions.length,
             })}
+            {externalCount > 0 &&
+              ` · ${t("{count} 个外部节点", { count: externalCount })}`}
           </span>
         </div>
         <div className="ml-auto flex items-center gap-1.5">
