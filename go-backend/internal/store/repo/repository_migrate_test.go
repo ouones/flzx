@@ -2,6 +2,7 @@ package repo
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -327,5 +328,122 @@ func TestUpgradeV11WithBusinessRowsAndRevokedSessions(t *testing.T) {
 	var count int64
 	if err := r.DB().Model(&model.BrowserSession{}).Count(&count).Error; err != nil || count != 0 {
 		t.Fatal("revoked session survived restart")
+	}
+}
+
+func TestUpgradeV12NodeCountryOverride(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "country.db")
+	r, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := model.Node{Name: "existing", ServerIP: "192.0.2.1", Secret: "fixture", Port: "10000"}
+	if err := r.DB().Create(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := r.DB().Exec("ALTER TABLE node DROP COLUMN country_override").Error; err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+
+	r, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.GetNodeByID(n.ID)
+	if err != nil || got == nil || got.Name != n.Name || got.CountryOverride.Valid {
+		t.Fatalf("first upgrade: %+v err=%v", got, err)
+	}
+	if err := r.DB().Exec("UPDATE node SET country_override = ? WHERE id = ?", "HK", n.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+
+	r, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	got, err = r.GetNodeByID(n.ID)
+	if err != nil || got == nil || !got.CountryOverride.Valid || got.CountryOverride.String != "HK" {
+		t.Fatalf("reopen lost override: %+v err=%v", got, err)
+	}
+}
+
+func TestBackupRestorePreservesForwardNetworkData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "live.db")
+	r, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetUserMustChangePassword(1, false); err != nil {
+		t.Fatal(err)
+	}
+	n := model.Node{
+		Name: "restored-node", ServerIP: "203.0.113.10", Secret: "restored-secret",
+		Port: "30000-39999", Status: 1, Inx: 0, CreatedTime: 1,
+		ProtocolBlock: model.ProtocolBlock{BlockSOCKS: true},
+	}
+	if err := r.DB().Create(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := r.DB().Exec("UPDATE node SET country_override = ? WHERE id = ?", "HK", n.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	f := model.Forward{
+		UserID: 1, UserName: "admin_user", Name: "restored-forward", TunnelID: 1,
+		RemoteAddr: "198.51.100.8:22001", Strategy: "round", InFlow: 120, OutFlow: 80,
+		RawInFlow: 200, RawOutFlow: 160, CreatedTime: 1, UpdatedTime: 1, Status: 1,
+	}
+	if err := r.DB().Create(&f).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := r.UpsertConfigs(map[string]string{
+		LatencyAutoEnabledConfigKey:   "false",
+		LatencyCheckIntervalConfigKey: "300",
+	}, 1000); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	backup := filepath.Join(t.TempDir(), "backup.db")
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		data, readErr := os.ReadFile(path + suffix)
+		if readErr != nil {
+			if os.IsNotExist(readErr) && suffix != "" {
+				continue
+			}
+			t.Fatal(readErr)
+		}
+		if err := os.WriteFile(backup+suffix, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, reopened := range []string{path, backup, path} {
+		r, err := Open(reopened)
+		if err != nil {
+			t.Fatalf("reopen %s: %v", reopened, err)
+		}
+		gotNode, err := r.GetNodeByID(n.ID)
+		if err != nil || gotNode == nil || gotNode.Name != "restored-node" ||
+			!gotNode.CountryOverride.Valid || gotNode.CountryOverride.String != "HK" || !gotNode.BlockSOCKS {
+			t.Fatalf("reopen %s lost node fields: %+v err=%v", reopened, gotNode, err)
+		}
+		var gotForward model.Forward
+		if err := r.DB().First(&gotForward, f.ID).Error; err != nil ||
+			gotForward.InFlow != 120 || gotForward.OutFlow != 80 ||
+			gotForward.RawInFlow != 200 || gotForward.RawOutFlow != 160 {
+			t.Fatalf("reopen %s lost forward accounting: %+v err=%v", reopened, gotForward, err)
+		}
+		auto, interval, err := r.GetLatencySettings()
+		if err != nil || auto || interval != 300 {
+			t.Fatalf("reopen %s lost latency settings: auto=%v interval=%d err=%v", reopened, auto, interval, err)
+		}
+		if err := r.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

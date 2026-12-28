@@ -4,6 +4,7 @@ import type { Forward } from "@/pages/forward/types";
 import { ActionSheet } from "@/components/action-sheet";
 import { formatDate } from "@/components/page-kit";
 import { formatInAddress, hasMultipleAddresses } from "@/pages/forward/address";
+import { AddressLines } from "@/pages/forward/address-flags";
 import {
   getForwardFlowText,
   getStatusDisplay,
@@ -11,6 +12,7 @@ import {
   hasForwardFlow,
 } from "@/pages/forward/forward-views";
 import { UNCATEGORIZED_FORWARD_TUNNEL_NAME } from "@/pages/forward/grouping";
+import { ForwardLatencyDetails } from "@/pages/forward/segment-latency-view";
 
 export interface ForwardActionSheetProps {
   forward: Forward | null;
@@ -22,6 +24,7 @@ export interface ForwardActionSheetProps {
     addressString: string,
     port: number | null,
     title: string,
+    locations?: Record<string, import("@/lib/regions").GeoLocation>,
   ) => void;
   onCopyToClipboard: (text: string, label?: string) => Promise<void>;
   onResetFlow: (forward: Forward) => void;
@@ -44,20 +47,21 @@ export function ForwardActionSheet({
     ? ([
         [
           "入口",
-          forward.inIp
-            .split(",")
-            .map((ip) => ip.trim())
-            .filter(Boolean)
-            .map((ip) => formatInAddress(ip, forward.inPort))
-            .join("\n") || "-",
+          <AddressLines
+            key="entry"
+            locations={forward.addressGeo}
+            port={forward.inPort}
+            value={forward.inIp}
+          />,
         ],
         [
           "目标",
-          forward.remoteAddr
-            .split(",")
-            .map((addr) => addr.trim())
-            .filter(Boolean)
-            .join("\n") || "-",
+          <AddressLines
+            key="target"
+            locations={forward.addressGeo}
+            port={null}
+            value={forward.remoteAddr}
+          />,
         ],
         ["隧道", forward.tunnelName || UNCATEGORIZED_FORWARD_TUNNEL_NAME],
         hasMultipleAddresses(forward.remoteAddr)
@@ -104,14 +108,24 @@ export function ForwardActionSheet({
                 label: "复制入口",
                 disabled: !formatInAddress(forward.inIp, forward.inPort),
                 onPress: () =>
-                  onShowAddressModal(forward.inIp, forward.inPort, "入口端口"),
+                  onShowAddressModal(
+                    forward.inIp,
+                    forward.inPort,
+                    "入口端口",
+                    forward.addressGeo,
+                  ),
               },
               {
                 key: "copy-target",
                 label: "复制目标",
                 disabled: !forward.remoteAddr,
                 onPress: () =>
-                  onShowAddressModal(forward.remoteAddr, null, "目标地址"),
+                  onShowAddressModal(
+                    forward.remoteAddr,
+                    null,
+                    "目标地址",
+                    forward.addressGeo,
+                  ),
               },
               {
                 key: "copy-name",
@@ -147,6 +161,7 @@ export function ForwardActionSheet({
               </span>
             </div>
           ))}
+          <ForwardLatencyDetails forwardId={forward.id} />
         </div>
       )}
     </ActionSheet>

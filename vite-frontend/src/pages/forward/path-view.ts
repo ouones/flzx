@@ -1,0 +1,819 @@
+import type {
+  NetworkEntryApiItem,
+  NetworkLinkApiItem,
+  NetworkNodeApiItem,
+  NetworkSegmentApiItem,
+  NetworkSegmentResultApiItem,
+  NetworkSnapshotApiData,
+} from "../../api/types.ts";
+
+import { normalizeLatencyResultExpiry } from "./latency-result.ts";
+
+export type SegmentDisplayStatus =
+  | "untested"
+  | "ok"
+  | "timeout"
+  | "failed"
+  | "busy"
+  | "expired"
+  | "paused"
+  | "offline"
+  | "unsupported";
+
+export interface SegmentDisplay {
+  status: SegmentDisplayStatus;
+  label: string;
+  latencyText: string;
+  dashed: boolean;
+  offline: boolean;
+  tone: "ok" | "danger" | "warning" | "muted";
+}
+
+export interface PathBranch {
+  segment: NetworkSegmentApiItem;
+  result?: NetworkSegmentResultApiItem;
+  status: SegmentDisplayStatus;
+  label: string;
+  latencyText: string;
+  tone: SegmentDisplay["tone"];
+  dashed: boolean;
+  offline: boolean;
+  pending: boolean;
+  cycleTarget: boolean;
+  targetLabel: string;
+  targetAddress: string;
+  downstreamEntryId?: string;
+  downstreamNodeName?: string;
+}
+
+export interface PathRuleEntry {
+  entryId: string;
+  forwardId: number;
+  forwardName: string;
+  entry: NetworkEntryApiItem;
+  tunnelName: string;
+  strategy: string;
+  strategyLabel: string;
+  isBranching: boolean;
+  isDNSMulti: boolean;
+  paused: boolean;
+  offline: boolean;
+  branches: PathBranch[];
+}
+
+export interface PathNodeGroup {
+  key: string;
+  kind: "entry" | "cycle";
+  stage: "entry" | "relay" | "landing" | "direct" | "pending" | "cycle";
+  entryIds: string[];
+  forwardIds: number[];
+  isCycle: boolean;
+  members: PathRuleEntry[];
+}
+
+export interface PathLevel {
+  index: number;
+  groups: PathNodeGroup[];
+}
+
+export interface PathComponent {
+  id: string;
+  levels: PathLevel[];
+  hasCycle: boolean;
+  cycleEntryIds: string[];
+  ruleCount: number;
+  firstSegmentIndex: number;
+}
+
+export interface PathModel {
+  totalRules: number;
+  components: PathComponent[];
+}
+
+export interface PathOptions {
+  filterForwardIds?: Set<number>;
+}
+
+interface SnapshotIndex {
+  snapshot: NetworkSnapshotApiData;
+  segmentById: Map<string, NetworkSegmentApiItem>;
+  segmentOrder: Map<string, number>;
+  entryOrder: Map<string, number>;
+  entryIds: string[];
+  segmentsByEntry: Map<string, NetworkSegmentApiItem[]>;
+  linksBySegment: Map<string, NetworkLinkApiItem>;
+  incomingLinksByEntry: Map<string, NetworkLinkApiItem[]>;
+  nodesById: Map<number, NetworkNodeApiItem>;
+}
+
+export function formatHostPort(host: string, port: number): string {
+  const trimmed = (host || "").trim().replace(/^\[|\]$/g, "");
+
+  if (!trimmed) return "";
+  if (!port) return trimmed;
+
+  return trimmed.includes(":") ? `[${trimmed}]:${port}` : `${trimmed}:${port}`;
+}
+
+export function formatLatencyText(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return "—";
+  if (ms < 1) return "小于 1 ms";
+
+  return `${Math.round(ms)} ms`;
+}
+
+export function resolveSegmentDisplay(
+  segment: NetworkSegmentApiItem,
+  result: NetworkSegmentResultApiItem | undefined,
+  nodesById: Map<number, NetworkNodeApiItem>,
+): SegmentDisplay {
+  const sourceNode = nodesById.get(segment.entry.nodeId);
+  const targetNode =
+    segment.target.nodeId != null
+      ? nodesById.get(segment.target.nodeId)
+      : undefined;
+  const offline =
+    (sourceNode !== undefined && sourceNode.status !== 1) ||
+    (targetNode !== undefined && targetNode.status !== 1);
+
+  const effectiveResult = result
+    ? normalizeLatencyResultExpiry(result)
+    : undefined;
+  let status: SegmentDisplayStatus =
+    effectiveResult?.status && isDisplayStatus(effectiveResult.status)
+      ? effectiveResult.status
+      : "untested";
+
+  if (segment.paused || status === "paused") {
+    status = "paused";
+  } else if (offline || status === "offline") {
+    status = "offline";
+  } else if (!segment.tcpSupported || status === "unsupported") {
+    status = "unsupported";
+  }
+
+  const labelMap: Record<SegmentDisplayStatus, string> = {
+    untested: "—",
+    ok: "—",
+    timeout: "超时",
+    failed: "检测失败",
+    busy: "检测繁忙",
+    expired: "已过期",
+    paused: "暂停",
+    offline: "离线",
+    unsupported: "不支持 TCP 检测",
+  };
+  const latencyText =
+    status === "ok" && typeof effectiveResult?.latencyMs === "number"
+      ? formatLatencyText(effectiveResult.latencyMs)
+      : labelMap[status];
+  const label = status === "ok" ? latencyText : labelMap[status];
+  const tone: SegmentDisplay["tone"] =
+    status === "ok"
+      ? "ok"
+      : status === "timeout" || status === "failed"
+        ? "danger"
+        : status === "busy" || status === "paused"
+          ? "warning"
+          : "muted";
+
+  return {
+    status,
+    label,
+    latencyText,
+    dashed: status === "paused" || segment.paused,
+    offline: status === "offline",
+    tone,
+  };
+}
+
+function isDisplayStatus(value: string): value is SegmentDisplayStatus {
+  return [
+    "untested",
+    "ok",
+    "timeout",
+    "failed",
+    "busy",
+    "expired",
+    "paused",
+    "offline",
+    "unsupported",
+  ].includes(value);
+}
+
+function indexSnapshot(snapshot: NetworkSnapshotApiData): SnapshotIndex {
+  const segmentById = new Map<string, NetworkSegmentApiItem>();
+  const segmentOrder = new Map<string, number>();
+  const entryOrder = new Map<string, number>();
+  const entryIds: string[] = [];
+  const segmentsByEntry = new Map<string, NetworkSegmentApiItem[]>();
+  const linksBySegment = new Map<string, NetworkLinkApiItem>();
+  const incomingLinksByEntry = new Map<string, NetworkLinkApiItem[]>();
+  const nodesById = new Map<number, NetworkNodeApiItem>();
+
+  for (const node of snapshot.nodes ?? []) {
+    nodesById.set(node.id, node);
+  }
+  (snapshot.segments ?? []).forEach((seg, index) => {
+    segmentById.set(seg.id, seg);
+    if (!segmentOrder.has(seg.id)) segmentOrder.set(seg.id, index);
+    const entryId = seg.entry.id;
+
+    if (!entryOrder.has(entryId)) {
+      entryOrder.set(entryId, index);
+      entryIds.push(entryId);
+    }
+    const list = segmentsByEntry.get(entryId) ?? [];
+
+    list.push(seg);
+    segmentsByEntry.set(entryId, list);
+  });
+  for (const link of snapshot.links ?? []) {
+    if (!linksBySegment.has(link.upstreamSegmentId)) {
+      linksBySegment.set(link.upstreamSegmentId, link);
+    }
+    const incoming = incomingLinksByEntry.get(link.entryId) ?? [];
+
+    incoming.push(link);
+    incomingLinksByEntry.set(link.entryId, incoming);
+  }
+
+  return {
+    snapshot,
+    segmentById,
+    segmentOrder,
+    entryOrder,
+    entryIds,
+    segmentsByEntry,
+    linksBySegment,
+    incomingLinksByEntry,
+    nodesById,
+  };
+}
+
+function stronglyConnectedComponents(
+  entryIds: string[],
+  adjacency: Map<string, string[]>,
+): string[][] {
+  let index = 0;
+  const indices = new Map<string, number>();
+  const lowlink = new Map<string, number>();
+  const onStack = new Set<string>();
+  const stack: string[] = [];
+  const result: string[][] = [];
+
+  const visit = (start: string) => {
+    // Iterative Tarjan to stay safe for very deep graphs.
+    const frames: Array<{ node: string; next: number }> = [
+      { node: start, next: 0 },
+    ];
+
+    indices.set(start, index);
+    lowlink.set(start, index);
+    index += 1;
+    stack.push(start);
+    onStack.add(start);
+
+    while (frames.length > 0) {
+      const frame = frames[frames.length - 1];
+      const neighbors = adjacency.get(frame.node) ?? [];
+
+      if (frame.next < neighbors.length) {
+        const next = neighbors[frame.next];
+
+        frame.next += 1;
+        if (!indices.has(next)) {
+          indices.set(next, index);
+          lowlink.set(next, index);
+          index += 1;
+          stack.push(next);
+          onStack.add(next);
+          frames.push({ node: next, next: 0 });
+        } else if (onStack.has(next)) {
+          lowlink.set(
+            frame.node,
+            Math.min(lowlink.get(frame.node)!, indices.get(next)!),
+          );
+        }
+        continue;
+      }
+      frames.pop();
+      if (frames.length > 0) {
+        const parent = frames[frames.length - 1].node;
+
+        lowlink.set(
+          parent,
+          Math.min(lowlink.get(parent)!, lowlink.get(frame.node)!),
+        );
+      }
+      if (lowlink.get(frame.node) === indices.get(frame.node)) {
+        const component: string[] = [];
+
+        while (stack.length > 0) {
+          const item = stack.pop()!;
+
+          onStack.delete(item);
+          component.push(item);
+          if (item === frame.node) break;
+        }
+        result.push(component);
+      }
+    }
+  };
+
+  for (const id of entryIds) {
+    if (!indices.has(id)) visit(id);
+  }
+
+  return result;
+}
+
+function formatTargetLabel(segment: NetworkSegmentApiItem): string {
+  const target = segment.target;
+
+  if (!target) return "";
+
+  return target.raw || formatHostPort(target.host, target.port);
+}
+
+function formatTargetAddress(segment: NetworkSegmentApiItem): string {
+  const target = segment.target;
+
+  if (!target) return "";
+  if (target.ip) return formatHostPort(target.ip, target.port);
+
+  return formatHostPort(target.host, target.port) || target.raw || "";
+}
+
+function buildRuleEntry(
+  index: SnapshotIndex,
+  entryId: string,
+  sccOf: Map<string, number>,
+  cycleForEntry: boolean,
+): PathRuleEntry {
+  const segments = index.segmentsByEntry.get(entryId) ?? [];
+  const first = segments[0];
+  const entry = first.entry;
+  const nodesById = index.nodesById;
+  const sourceNode = nodesById.get(entry.nodeId);
+  const branches: PathBranch[] = segments.map((segment) => {
+    const result = index.snapshot.results?.[segment.id];
+    const display = resolveSegmentDisplay(segment, result, nodesById);
+    const link = index.linksBySegment.get(segment.id);
+    const downstreamEntryId =
+      segment.linkState === "linked" ? link?.entryId : undefined;
+    const cycleTarget =
+      cycleForEntry &&
+      downstreamEntryId !== undefined &&
+      sccOf.get(downstreamEntryId) === sccOf.get(entryId);
+    const downstreamSegment = downstreamEntryId
+      ? (index.segmentsByEntry.get(downstreamEntryId) ?? [])[0]
+      : undefined;
+
+    return {
+      segment,
+      result,
+      status: display.status,
+      label: display.label,
+      latencyText: display.latencyText,
+      tone: display.tone,
+      dashed: display.dashed,
+      offline: display.offline,
+      pending:
+        segment.linkState === "ambiguous" || segment.linkState === "unresolved",
+      cycleTarget,
+      targetLabel: formatTargetLabel(segment),
+      targetAddress: formatTargetAddress(segment),
+      downstreamEntryId,
+      downstreamNodeName: downstreamSegment?.entry.nodeName,
+    };
+  });
+  const strategy = (first.strategy || "round").toLowerCase();
+  const configuredTargetCount = Math.max(
+    first.target?.count ?? 1,
+    new Set(segments.map((segment) => segment.target?.index ?? 0)).size,
+  );
+
+  return {
+    entryId,
+    forwardId: first.forwardId,
+    forwardName: first.forwardName,
+    entry,
+    tunnelName: first.tunnelName,
+    strategy,
+    strategyLabel: strategy === "hash" ? "IP 哈希" : "轮询",
+    isBranching: configuredTargetCount > 1,
+    isDNSMulti: segments.some((s) => (s.resolvedCount ?? 1) > 1),
+    paused: segments.length > 0 && segments.every((s) => s.paused),
+    offline: sourceNode !== undefined && sourceNode.status !== 1,
+    branches,
+  };
+}
+
+export function buildPathModel(
+  snapshot: NetworkSnapshotApiData,
+  options: PathOptions = {},
+): PathModel {
+  const index = indexSnapshot(snapshot);
+  const adjacency = new Map<string, string[]>();
+  const selfLoop = new Set<string>();
+
+  for (const entryId of index.entryIds) {
+    const targets: string[] = [];
+
+    for (const segment of index.segmentsByEntry.get(entryId) ?? []) {
+      if (segment.linkState !== "linked") continue;
+      const link = index.linksBySegment.get(segment.id);
+
+      if (!link) continue;
+      if (link.entryId === entryId) selfLoop.add(entryId);
+      if (!targets.includes(link.entryId)) targets.push(link.entryId);
+    }
+    adjacency.set(entryId, targets);
+  }
+  const sccs = stronglyConnectedComponents(index.entryIds, adjacency);
+
+  // Stable SCC ordering: by earliest entry appearance.
+  sccs.sort(
+    (a, b) =>
+      Math.min(...a.map((id) => index.entryOrder.get(id) ?? 0)) -
+      Math.min(...b.map((id) => index.entryOrder.get(id) ?? 0)),
+  );
+  const sccOf = new Map<string, number>();
+
+  sccs.forEach((members, i) => {
+    for (const entryId of members) sccOf.set(entryId, i);
+  });
+  const sccIsCycle = sccs.map(
+    (members) => members.length > 1 || members.some((id) => selfLoop.has(id)),
+  );
+  const sccOrder = sccs.map((members) =>
+    Math.min(...members.map((id) => index.entryOrder.get(id) ?? 0)),
+  );
+
+  // Condensation edges between SCCs.
+  const sccSucc = new Map<number, Set<number>>();
+  const sccPred = new Map<number, Set<number>>();
+
+  for (let i = 0; i < sccs.length; i += 1) {
+    sccSucc.set(i, new Set());
+    sccPred.set(i, new Set());
+  }
+  for (const entryId of index.entryIds) {
+    const from = sccOf.get(entryId)!;
+
+    for (const target of adjacency.get(entryId) ?? []) {
+      const to = sccOf.get(target)!;
+
+      if (from === to) continue;
+      sccSucc.get(from)!.add(to);
+      sccPred.get(to)!.add(from);
+    }
+  }
+
+  // Longest-path levels over the condensation DAG.
+  const indegree = new Map<number, number>();
+
+  for (let i = 0; i < sccs.length; i += 1) {
+    indegree.set(i, sccPred.get(i)!.size);
+  }
+  const ready = Array.from(indegree.entries())
+    .filter(([, degree]) => degree === 0)
+    .map(([i]) => i)
+    .sort((a, b) => sccOrder[a] - sccOrder[b]);
+  const level = new Map<number, number>();
+
+  for (const i of ready) level.set(i, 0);
+  while (ready.length > 0) {
+    const cur = ready.shift()!;
+    const curLevel = level.get(cur) ?? 0;
+
+    for (const next of Array.from(sccSucc.get(cur) ?? []).sort(
+      (a, b) => sccOrder[a] - sccOrder[b],
+    )) {
+      level.set(next, Math.max(level.get(next) ?? 0, curLevel + 1));
+      const remaining = (indegree.get(next) ?? 0) - 1;
+
+      indegree.set(next, remaining);
+      if (remaining === 0) {
+        ready.push(next);
+        ready.sort((a, b) => sccOrder[a] - sccOrder[b]);
+      }
+    }
+  }
+  // Should not happen with SCC condensation, but keep every SCC visible.
+  for (let i = 0; i < sccs.length; i += 1) {
+    if (!level.has(i)) level.set(i, 0);
+  }
+
+  // Connected components of the condensation graph (undirected).
+  const parent = new Map<number, number>();
+  const find = (x: number): number => {
+    let cur = x;
+
+    while (parent.get(cur) !== cur) {
+      const next = parent.get(cur)!;
+
+      parent.set(cur, parent.get(next)!);
+      cur = next;
+    }
+
+    return cur;
+  };
+  const union = (a: number, b: number) => {
+    const ra = find(a);
+    const rb = find(b);
+
+    if (ra !== rb) parent.set(rb, ra);
+  };
+
+  for (let i = 0; i < sccs.length; i += 1) parent.set(i, i);
+  for (const [from, targets] of sccSucc.entries()) {
+    for (const to of targets) union(from, to);
+  }
+  const byRoot = new Map<number, number[]>();
+
+  for (let i = 0; i < sccs.length; i += 1) {
+    const root = find(i);
+    const list = byRoot.get(root) ?? [];
+
+    list.push(i);
+    byRoot.set(root, list);
+  }
+
+  const components: PathComponent[] = [];
+
+  for (const [root, sccIds] of byRoot.entries()) {
+    const allSegments: NetworkSegmentApiItem[] = [];
+
+    for (const sccId of sccIds) {
+      for (const entryId of sccs[sccId]) {
+        allSegments.push(...(index.segmentsByEntry.get(entryId) ?? []));
+      }
+    }
+    if (
+      options.filterForwardIds &&
+      !allSegments.some((seg) => options.filterForwardIds!.has(seg.forwardId))
+    ) {
+      continue;
+    }
+    const groupByLevel = new Map<number, PathNodeGroup[]>();
+
+    for (const sccId of sccIds) {
+      const members = sccs[sccId];
+      const cycle = sccIsCycle[sccId];
+      const ruleEntries = members.map((entryId) =>
+        buildRuleEntry(index, entryId, sccOf, cycle),
+      );
+      const forwardIds = Array.from(
+        new Set(ruleEntries.map((entry) => entry.forwardId)),
+      );
+      const hasUpstream = sccPred.get(sccId)!.size > 0;
+      const hasDownstream = sccSucc.get(sccId)!.size > 0;
+      const reachesLanding = ruleEntries.some((entry) =>
+        entry.branches.some(
+          (branch) => branch.segment.linkState === "terminal",
+        ),
+      );
+      let stage: PathNodeGroup["stage"] = hasUpstream ? "pending" : "entry";
+
+      if (cycle) stage = "cycle";
+      else if (hasDownstream) stage = hasUpstream ? "relay" : "entry";
+      else if (reachesLanding) stage = hasUpstream ? "landing" : "direct";
+
+      const group: PathNodeGroup = {
+        key: cycle ? `cycle:${sccId}` : members[0],
+        kind: cycle ? "cycle" : "entry",
+        stage,
+        entryIds: members,
+        forwardIds,
+        isCycle: cycle,
+        members: ruleEntries,
+      };
+      const lvl = level.get(sccId) ?? 0;
+      const list = groupByLevel.get(lvl) ?? [];
+
+      list.push(group);
+      groupByLevel.set(lvl, list);
+    }
+    const levels: PathLevel[] = Array.from(groupByLevel.entries())
+      .sort(([a], [b]) => a - b)
+      .map(([levelIndex, groups]) => ({
+        index: levelIndex,
+        groups: groups.sort((a, b) => {
+          const orderA = Math.min(
+            ...a.entryIds.map((id) => index.entryOrder.get(id) ?? 0),
+          );
+          const orderB = Math.min(
+            ...b.entryIds.map((id) => index.entryOrder.get(id) ?? 0),
+          );
+
+          return orderA - orderB;
+        }),
+      }));
+    const hasCycle = sccIds.some((id) => sccIsCycle[id]);
+    const cycleEntryIds = sccIds
+      .filter((id) => sccIsCycle[id])
+      .flatMap((id) => sccs[id]);
+    const firstSegmentIndex = Math.min(
+      ...allSegments.map((seg) => index.segmentOrder.get(seg.id) ?? 0),
+    );
+    const ruleCount = new Set(allSegments.map((seg) => seg.forwardId)).size;
+
+    components.push({
+      id: `component:${root}`,
+      levels,
+      hasCycle,
+      cycleEntryIds,
+      ruleCount,
+      firstSegmentIndex,
+    });
+  }
+  components.sort((a, b) => a.firstSegmentIndex - b.firstSegmentIndex);
+  const includedForwardIds = new Set<number>();
+
+  for (const component of components) {
+    for (const level of component.levels) {
+      for (const group of level.groups) {
+        for (const forwardId of group.forwardIds) {
+          includedForwardIds.add(forwardId);
+        }
+      }
+    }
+  }
+  const totalRules = includedForwardIds.size;
+
+  return { totalRules, components };
+}
+
+export interface LimitedPathModel {
+  model: PathModel;
+  hiddenRuleCount: number;
+  shownMemberCount: number;
+}
+
+/**
+ * Bound rendered path entries while prioritizing actionable filter matches.
+ * Remaining budget keeps surrounding path context so hierarchy stays readable.
+ */
+export function limitPathModel(
+  model: PathModel,
+  maxEntries: number,
+  filterForwardIds?: Set<number>,
+): LimitedPathModel {
+  const budget = Math.max(0, Math.floor(maxEntries));
+
+  type LocatedMember = {
+    component: number;
+    level: number;
+    group: number;
+    member: number;
+    entry: PathRuleEntry;
+  };
+  const located: LocatedMember[] = [];
+
+  model.components.forEach((component, componentIndex) => {
+    component.levels.forEach((level, levelIndex) => {
+      level.groups.forEach((group, groupIndex) => {
+        group.members.forEach((entry, memberIndex) => {
+          located.push({
+            component: componentIndex,
+            level: levelIndex,
+            group: groupIndex,
+            member: memberIndex,
+            entry,
+          });
+        });
+      });
+    });
+  });
+
+  const prioritized: LocatedMember[] = [];
+  const context: LocatedMember[] = [];
+
+  for (const item of located) {
+    if (
+      filterForwardIds &&
+      filterForwardIds.size > 0 &&
+      filterForwardIds.has(item.entry.forwardId)
+    ) {
+      prioritized.push(item);
+    } else {
+      context.push(item);
+    }
+  }
+  const ordered = [...prioritized, ...context];
+  const selected = ordered.slice(0, budget);
+  const selectedKeys = new Set(
+    selected.map(
+      (item) => `${item.component}:${item.level}:${item.group}:${item.member}`,
+    ),
+  );
+  const shownForwardIds = new Set<number>();
+
+  const components: PathComponent[] = [];
+
+  model.components.forEach((component, componentIndex) => {
+    const levels: PathLevel[] = [];
+
+    component.levels.forEach((level, levelIndex) => {
+      const groups: PathNodeGroup[] = [];
+
+      level.groups.forEach((group, groupIndex) => {
+        const members = group.members.filter((_, memberIndex) => {
+          const key = `${componentIndex}:${levelIndex}:${groupIndex}:${memberIndex}`;
+
+          if (!selectedKeys.has(key)) return false;
+          shownForwardIds.add(group.members[memberIndex].forwardId);
+
+          return true;
+        });
+
+        if (members.length > 0) {
+          groups.push({ ...group, members });
+        }
+      });
+      if (groups.length > 0) {
+        levels.push({ ...level, groups });
+      }
+    });
+    if (levels.length > 0) {
+      components.push({ ...component, levels });
+    }
+  });
+
+  return {
+    model: { ...model, components },
+    hiddenRuleCount: Math.max(0, model.totalRules - shownForwardIds.size),
+    shownMemberCount: selected.length,
+  };
+}
+
+export function traceUpstream(
+  snapshot: NetworkSnapshotApiData,
+  entryId: string,
+): { entryIds: string[]; segmentIds: string[] } {
+  const index = indexSnapshot(snapshot);
+  const visitedEntries = new Set<string>([entryId]);
+  const entryIds: string[] = [];
+  const segmentIds: string[] = [];
+  const seenSegments = new Set<string>();
+  const queue = [entryId];
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+
+    for (const link of index.incomingLinksByEntry.get(current) ?? []) {
+      if (!seenSegments.has(link.upstreamSegmentId)) {
+        seenSegments.add(link.upstreamSegmentId);
+        segmentIds.push(link.upstreamSegmentId);
+      }
+      const seg = index.segmentById.get(link.upstreamSegmentId);
+
+      if (!seg) continue;
+      const upstreamEntryId = seg.entry.id;
+
+      if (!visitedEntries.has(upstreamEntryId)) {
+        visitedEntries.add(upstreamEntryId);
+        entryIds.push(upstreamEntryId);
+        queue.push(upstreamEntryId);
+      }
+    }
+  }
+
+  return { entryIds, segmentIds };
+}
+
+export function traceDownstream(
+  snapshot: NetworkSnapshotApiData,
+  entryId: string,
+): { entryIds: string[]; segmentIds: string[] } {
+  const index = indexSnapshot(snapshot);
+  const visitedEntries = new Set<string>([entryId]);
+  const entryIds: string[] = [];
+  const segmentIds: string[] = [];
+  const seenSegments = new Set<string>();
+  const queue = [entryId];
+
+  while (queue.length > 0) {
+    const current = queue.shift()!;
+
+    for (const segment of index.segmentsByEntry.get(current) ?? []) {
+      if (!seenSegments.has(segment.id)) {
+        seenSegments.add(segment.id);
+        segmentIds.push(segment.id);
+      }
+      if (segment.linkState !== "linked") continue;
+      const link = index.linksBySegment.get(segment.id);
+
+      if (!link) continue;
+      if (!visitedEntries.has(link.entryId)) {
+        visitedEntries.add(link.entryId);
+        entryIds.push(link.entryId);
+        queue.push(link.entryId);
+      }
+    }
+  }
+
+  return { entryIds, segmentIds };
+}

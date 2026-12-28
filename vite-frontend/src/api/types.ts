@@ -1,8 +1,13 @@
+import type { GeoLocation } from "@/lib/regions";
+
 export interface NodeApiItem {
   id: number;
   name: string;
   status: number;
   inx?: number;
+  countryOverride?: string | null;
+  countryCode?: string;
+  countrySource?: string;
   /** Why the agent cannot use nftables (no permission, not installed). */
   nftError?: string;
   remark?: string;
@@ -40,6 +45,7 @@ export interface ForwardApiItem {
   strategy?: string;
   inPort?: number;
   remoteAddr?: string;
+  addressGeo?: Record<string, GeoLocation>;
   inFlow?: number;
   outFlow?: number;
   rawInFlow?: number;
@@ -241,6 +247,7 @@ export interface NodeMutationPayload {
   blockTls?: boolean;
   blockSocks?: boolean;
   interfaceName?: string;
+  countryOverride?: string;
 }
 
 export interface TunnelChainNodePayload {
@@ -280,4 +287,102 @@ export interface UpdatePasswordPayload {
   currentPassword: string;
   newPassword: string;
   newUsername?: string;
+}
+
+export interface NetworkNodeApiItem {
+  id: number;
+  name: string;
+  status: number;
+  countryCode?: string;
+  countrySource?: string;
+  countryName?: string;
+}
+
+export interface NetworkEntryApiItem {
+  id: string;
+  forwardId: number;
+  nodeId: number;
+  nodeName: string;
+  ip: string;
+  addresses: string[];
+  port: number;
+  bindIp: string;
+  wildcard: boolean;
+  protocols: string[];
+  tcpSupported: boolean;
+  countryCode?: string;
+  countrySource?: string;
+}
+
+export interface NetworkTargetApiItem {
+  index: number;
+  count: number;
+  host: string;
+  raw: string;
+  ip: string;
+  port: number;
+  kind: "ip" | "domain";
+  nodeId?: number | null;
+  countryCode?: string;
+  countrySource?: string;
+  resolutionSource?: string;
+}
+
+export interface NetworkSegmentApiItem {
+  id: string;
+  forwardId: number;
+  forwardName: string;
+  tunnelId: number;
+  tunnelName: string;
+  userId?: number;
+  userName?: string;
+  strategy: string;
+  status: number;
+  paused: boolean;
+  savePending?: boolean;
+  entry: NetworkEntryApiItem;
+  target: NetworkTargetApiItem;
+  linkState: "linked" | "terminal" | "ambiguous" | "unresolved";
+  resolvedCount: number;
+  protocols: string[];
+  tcpSupported: boolean;
+}
+
+export interface NetworkLinkApiItem {
+  upstreamSegmentId: string;
+  entryId: string;
+  forwardId: number;
+}
+
+export interface NetworkSegmentResultApiItem {
+  status:
+    | "untested"
+    | "ok"
+    | "timeout"
+    | "failed"
+    | "busy"
+    | "expired"
+    | "paused"
+    | "offline"
+    | "unsupported";
+  latencyMs: number | null;
+  checkedAt?: number;
+  expiresAt?: number;
+  message?: string;
+}
+
+export interface NetworkSnapshotApiData {
+  revision: string;
+  scope: "full" | "visible";
+  generatedAt: number;
+  nodes: NetworkNodeApiItem[];
+  segments: NetworkSegmentApiItem[];
+  links: NetworkLinkApiItem[];
+  results: Record<string, NetworkSegmentResultApiItem>;
+}
+
+export interface NetworkRefreshApiData {
+  revision: string;
+  segmentId: string;
+  result: NetworkSegmentResultApiItem;
 }

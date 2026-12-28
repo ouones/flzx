@@ -40,7 +40,7 @@ func initializeSchema(db *gorm.DB) error {
 			// Additive v12 changes only. Preserve every existing node and
 			// leave filtering off until an administrator opts in.
 			m := tx.Migrator()
-			for _, field := range []string{"BlockHTTP", "BlockTLS", "BlockSOCKS"} {
+			for _, field := range []string{"BlockHTTP", "BlockTLS", "BlockSOCKS", "CountryOverride"} {
 				if !m.HasColumn(&model.Node{}, field) {
 					if err := m.AddColumn(&model.Node{}, field); err != nil {
 						return err

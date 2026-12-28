@@ -724,8 +724,14 @@ export function useForwardCrud({
     addressString: string,
     port: number | null,
     title: string,
+    locations?: Record<string, import("@/lib/regions").GeoLocation>,
   ) => {
-    const action = resolveForwardAddressAction(addressString, port, title);
+    const action = resolveForwardAddressAction(
+      addressString,
+      port,
+      title,
+      locations,
+    );
 
     if (action.type === "none") {
       return;

@@ -119,6 +119,15 @@ for (const r of ADMIN_PAGES) {
   })()`);
   if (!fits) problems.push(`${current}: wide layout overflows or leaves excessive margins`);
   if (r === "forward") {
+    const pathReady = await evaluate(`!!document.querySelector('[data-testid="network-path-view"]')`);
+    if (!pathReady) problems.push(`${current}: complete path view did not render`);
+    const grouped = await evaluate(`(() => {
+      const button = [...document.querySelectorAll("button")].find(el => el.getAttribute("aria-label") === "分组");
+      button?.click();
+      return !!button;
+    })()`);
+    if (!grouped) problems.push(`${current}: grouped view switch missing`);
+    await sleep(350);
     const centered = await evaluate(`(() => {
       const rows = [...document.querySelectorAll("main .list-row")];
       return rows.length > 0 && rows.every(row => {
@@ -256,6 +265,12 @@ else {
   if (!cleared) problems.push("mobile node: clear did not return focus to search");
 }
 await visit("mobile", "forward");
+await evaluate(`[...document.querySelectorAll("button")].find(el => el.getAttribute("aria-label") === "完整路径")?.click()`);
+await sleep(350);
+const mobilePath = await evaluate(`!!document.querySelector('[data-testid="network-path-view"]')`);
+if (!mobilePath) problems.push("mobile forward: complete path view did not render");
+await evaluate(`[...document.querySelectorAll("button")].find(el => el.getAttribute("aria-label") === "分组")?.click()`);
+await sleep(350);
 const rowsFit = await evaluate(`(() => {
   const rows = document.querySelectorAll(".list-row");
   return rows.length > 0 && [...rows].every(row =>

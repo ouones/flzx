@@ -76,6 +76,32 @@ func forwardPortRecord(p model.ForwardPort) model.ForwardPortRecord {
 	return record
 }
 
+// ListNodeBindAddresses returns explicit listen bind addresses grouped by node.
+// These addresses belong to the node even when they are not its primary IP.
+func (r *Repository) ListNodeBindAddresses() (map[int64][]string, error) {
+	if err := r.ensureReady(); err != nil {
+		return nil, err
+	}
+	type row struct {
+		NodeID int64
+		InIP   sql.NullString
+	}
+	var rows []row
+	if err := r.db.Model(&model.ForwardPort{}).
+		Select("node_id, in_ip").
+		Where("in_ip IS NOT NULL AND TRIM(in_ip) <> ''").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[int64][]string)
+	for _, row := range rows {
+		if row.InIP.Valid && strings.TrimSpace(row.InIP.String) != "" {
+			out[row.NodeID] = append(out[row.NodeID], strings.TrimSpace(row.InIP.String))
+		}
+	}
+	return out, nil
+}
+
 func (r *Repository) ListForwardPortsByForwardIDs(forwardIDs []int64) (map[int64][]model.ForwardPortRecord, error) {
 	if err := r.ensureReady(); err != nil {
 		return nil, err
@@ -215,6 +241,9 @@ func nodeRecordFromModel(n *model.Node) *model.NodeRecord {
 	}
 	if n.ExtraIPs.Valid {
 		rec.ExtraIPs = strings.TrimSpace(n.ExtraIPs.String)
+	}
+	if n.CountryOverride.Valid {
+		rec.CountryOverride = strings.TrimSpace(n.CountryOverride.String)
 	}
 	if n.InterfaceName.Valid {
 		rec.InterfaceName = strings.TrimSpace(n.InterfaceName.String)

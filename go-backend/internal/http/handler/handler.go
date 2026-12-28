@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"go-backend/internal/auth"
+	"go-backend/internal/geo"
 	"go-backend/internal/http/middleware"
 	"go-backend/internal/http/response"
 	"go-backend/internal/security"
@@ -45,6 +47,7 @@ type Handler struct {
 	repo      *repo.Repository
 	jwtSecret string
 	wsServer  *ws.Server
+	geoDB     *geo.DB
 
 	quotaControlMu        sync.Mutex
 	forwardReplays        forwardReplayCache
@@ -52,6 +55,7 @@ type Handler struct {
 	forwardSaveVersion    atomic.Uint64
 	forwardPortMu         sync.Mutex
 	forwardCleanupMu      sync.Mutex
+	forwardLookup         func(string) ([]net.IP, error)
 	realmDNS              realmDNSCache
 	filterReports         sync.Map // node ID -> last protocol filter report
 	agentChecks           sync.Map // at most one pending upgrade health check per node
@@ -80,6 +84,9 @@ type Handler struct {
 	trustedProxies     []netip.Prefix
 	diagnosisLimiterMu sync.Mutex
 	diagnosisInFlight  map[int64]int
+
+	latencyOnce sync.Once
+	latency     *latencyService
 }
 
 type loginRequest struct {
@@ -122,6 +129,7 @@ func New(repo *repo.Repository, jwtSecret string, trusted ...netip.Prefix) *Hand
 		repo:                     repo,
 		jwtSecret:                jwtSecret,
 		wsServer:                 ws.NewServer(repo, jwtSecret),
+		geoDB:                    geo.Load(geoDBPath()),
 		nodeOnlineRedeployAt:     make(map[int64]time.Time),
 		nodeOnlineRedeployQueued: make(map[int64]struct{}),
 		nodeOnlineRedeploying:    make(map[int64]struct{}),
@@ -132,7 +140,13 @@ func New(repo *repo.Repository, jwtSecret string, trusted ...netip.Prefix) *Hand
 		diagnosisInFlight:        make(map[int64]int),
 	}
 	h.initTelegram()
-	h.wsServer.SetNodeStatusHook(h.observeNodeConnection)
+	h.ensureLatency()
+	h.wsServer.SetNodeStatusHook(func(nodeID int64, online bool) {
+		h.observeNodeConnection(nodeID, online)
+		if svc := h.latency; svc != nil {
+			svc.wake()
+		}
+	})
 	h.wsServer.SetNodeOnlineHook(h.onNodeOnline)
 	h.wsServer.SetNodeMetricHook(func(nodeID int64, info ws.SystemInfo) {
 		if info.AgentUpdate != nil && info.AgentUpdate.Phase == "checking" {
@@ -144,6 +158,12 @@ func New(repo *repo.Repository, jwtSecret string, trusted ...netip.Prefix) *Hand
 	})
 	h.wsServer.SetUserAuthStateLookup(h.GetUserAuthState)
 	return h
+}
+
+func (h *Handler) Close() {
+	if h != nil && h.geoDB != nil {
+		_ = h.geoDB.Close()
+	}
 }
 
 // storeNodeHostFacts keeps what a node's agent says about its machine.
@@ -217,6 +237,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/tunnel/batch-delete", h.tunnelBatchDelete)
 	mux.HandleFunc("/api/v1/tunnel/batch-redeploy", h.tunnelBatchRedeploy)
 	mux.HandleFunc("/api/v1/forward/list", h.forwardList)
+	mux.HandleFunc("/api/v1/network/snapshot", h.networkSnapshot)
 	mux.HandleFunc("/api/v1/forward/create", h.replayableForward(h.forwardCreate))
 	mux.HandleFunc("/api/v1/forward/update", h.replayableForward(h.forwardUpdate))
 	mux.HandleFunc("/api/v1/forward/delete", h.replayableForward(h.forwardDelete))
@@ -238,6 +259,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/tunnel/user/update", h.userTunnelUpdate)
 	mux.HandleFunc("/api/v1/tunnel/user/remove", h.userTunnelRemove)
 	mux.HandleFunc("/api/v1/flow/statistics", h.flowStatistics)
+	mux.HandleFunc("/api/v1/network/refresh", h.networkRefresh)
 
 	mux.HandleFunc("/flow/test", h.flowTest)
 }
@@ -431,6 +453,12 @@ func (h *Handler) getConfigByName(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if cfg == nil {
+		if defaultValue, ok := repo.LatencyConfigDefault(configName); ok && isAdminRequest(r) {
+			response.WriteJSON(w, response.OK(map[string]interface{}{
+				"id": 0, "name": configName, "value": defaultValue, "time": 0,
+			}))
+			return
+		}
 		response.WriteJSON(w, response.ErrDefault("配置不存在"))
 		return
 	}
@@ -450,6 +478,15 @@ func (h *Handler) getConfigs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	admin := isAdminRequest(r)
+	if admin {
+		for _, name := range []string{repo.LatencyAutoEnabledConfigKey, repo.LatencyCheckIntervalConfigKey} {
+			if _, exists := cfgMap[name]; !exists {
+				if defaultValue, ok := repo.LatencyConfigDefault(name); ok {
+					cfgMap[name] = defaultValue
+				}
+			}
+		}
+	}
 	for name := range cfgMap {
 		if !repo.IsPanelConfigKey(name) || (!admin && !repo.IsUserReadableConfigKey(name)) || strings.EqualFold(strings.TrimSpace(name), "jwt_secret") {
 			delete(cfgMap, name)
@@ -470,6 +507,7 @@ func (h *Handler) nodeList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.applyNodeGeo(items)
 	for _, item := range items {
 		if item["status"] != 1 {
 			continue
@@ -527,6 +565,7 @@ func (h *Handler) forwardList(w http.ResponseWriter, r *http.Request) {
 		if changed && attempt == 0 {
 			continue
 		}
+		h.applyForwardGeo(items, roleID)
 		for _, item := range items {
 			if changed || pending[item["id"].(int64)] {
 				item["savePending"] = true
@@ -640,6 +679,11 @@ func (h *Handler) updateConfigs(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "config/update", err)
 		return
 	}
+	if _, ok := values[repo.LatencyAutoEnabledConfigKey]; ok {
+		h.notifyLatencySettingsChanged()
+	} else if _, ok := values[repo.LatencyCheckIntervalConfigKey]; ok {
+		h.notifyLatencySettingsChanged()
+	}
 
 	response.WriteJSON(w, response.OKEmpty())
 }
@@ -680,6 +724,9 @@ func (h *Handler) updateSingleConfig(w http.ResponseWriter, r *http.Request) {
 		writeInternalError(w, "config/update-single", err)
 		return
 	}
+	if name == repo.LatencyAutoEnabledConfigKey || name == repo.LatencyCheckIntervalConfigKey {
+		h.notifyLatencySettingsChanged()
+	}
 
 	response.WriteJSON(w, response.OKEmpty())
 }
@@ -697,6 +744,30 @@ func normalizeAndValidateConfigValue(key, value string) (string, error) {
 		return "", fmt.Errorf("不支持的配置项")
 	}
 	switch strings.TrimSpace(key) {
+	case repo.LatencyAutoEnabledConfigKey:
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "true":
+			return "true", nil
+		case "false":
+			return "false", nil
+		default:
+			return "", fmt.Errorf("自动延迟检测开关值无效")
+		}
+	case repo.LatencyCheckIntervalConfigKey:
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" {
+			return "", fmt.Errorf("延迟检测间隔必须是 60 至 300 的整数")
+		}
+		for i := 0; i < len(trimmed); i++ {
+			if trimmed[i] < '0' || trimmed[i] > '9' {
+				return "", fmt.Errorf("延迟检测间隔必须是 60 至 300 的整数")
+			}
+		}
+		seconds, err := strconv.Atoi(trimmed)
+		if err != nil || seconds < repo.MinLatencyCheckIntervalSeconds || seconds > repo.MaxLatencyCheckIntervalSeconds {
+			return "", fmt.Errorf("延迟检测间隔必须是 60 至 300 的整数")
+		}
+		return strconv.Itoa(seconds), nil
 	case "ip":
 		normalized := strings.TrimSpace(value)
 		if normalized == "" {

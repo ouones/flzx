@@ -1,5 +1,6 @@
 import type { Dispatch, SetStateAction } from "react";
 
+import { CountryFlag } from "@/components/country";
 import { Button } from "@/shadcn-bridge/heroui/button";
 import { Select, SelectItem } from "@/shadcn-bridge/heroui/select";
 import {
@@ -187,9 +188,14 @@ export function AddressListModal({
                 key={item.id}
                 className="flex justify-between items-center py-2"
               >
-                <code className="font-mono text-sm flex-1 mr-3 text-foreground">
-                  {item.address}
-                </code>
+                <span className="flex min-w-0 flex-1 items-center gap-1.5 mr-3">
+                  {item.location?.countryCode && (
+                    <CountryFlag code={item.location.countryCode} />
+                  )}
+                  <code className="min-w-0 truncate font-mono text-sm text-foreground">
+                    {item.address}
+                  </code>
+                </span>
                 <Button
                   isLoading={item.copying}
                   size="sm"

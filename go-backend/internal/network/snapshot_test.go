@@ -1,0 +1,486 @@
+package network
+
+import (
+	"context"
+	"testing"
+)
+
+func strPtr(v string) *string { return &v }
+
+func baseInput() Input {
+	return Input{
+		ActorID:   1,
+		ActorRole: 0,
+		Now:       1700000000000,
+		Tunnels: map[int64]Tunnel{
+			10: {ID: 10, Name: "hk", Status: 1},
+			11: {ID: 11, Name: "jp", Status: 1},
+		},
+		Nodes: map[int64]Node{
+			1: {ID: 1, Name: "HK-01", Status: 1, ServerIP: "192.0.2.1", ServerIPv4: "192.0.2.1"},
+			2: {ID: 2, Name: "HK-02", Status: 1, ServerIP: "192.0.2.2", ServerIPv4: "192.0.2.2"},
+			3: {ID: 3, Name: "JP-01", Status: 1, ServerIP: "198.51.100.8", ServerIPv4: "198.51.100.8"},
+			4: {ID: 4, Name: "US-01", Status: 1, ServerIP: "203.0.113.9", ServerIPv4: "203.0.113.9"},
+		},
+		Forwards: []Forward{
+			{ID: 101, UserID: 1, UserName: "admin", Name: "HK A -> JP", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.8:22001", Strategy: "round", Status: 1},
+			{ID: 102, UserID: 1, UserName: "admin", Name: "HK B -> JP", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.8:22001", Strategy: "round", Status: 1},
+			{ID: 103, UserID: 1, UserName: "admin", Name: "JP -> US", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Strategy: "round", Status: 1},
+		},
+		Ports: map[int64][]EntryPort{
+			101: {{ForwardID: 101, NodeID: 1, Port: 31001}},
+			102: {{ForwardID: 102, NodeID: 2, Port: 31002}},
+			103: {{ForwardID: 103, NodeID: 3, Port: 22001}},
+		},
+		Resolve: func(context.Context, string, int) ([]string, error) { return nil, nil },
+	}
+}
+
+func findSegment(s Snapshot, id string) *Segment {
+	for i := range s.Segments {
+		if s.Segments[i].ID == id {
+			return &s.Segments[i]
+		}
+	}
+	return nil
+}
+
+func TestBuildSnapshotMergesTwoEntriesIntoOneSharedDownstream(t *testing.T) {
+	s := BuildSnapshot(baseInput())
+
+	if len(s.Segments) != 3 {
+		t.Fatalf("expected 3 segments, got %d: %+v", len(s.Segments), s.Segments)
+	}
+	if len(s.Links) != 2 {
+		t.Fatalf("expected 2 links into shared downstream, got %+v", s.Links)
+	}
+	entry103 := "f103-n3-p22001"
+	for _, link := range s.Links {
+		if link.EntryID != entry103 || link.ForwardID != 103 {
+			t.Fatalf("expected links into shared downstream %s, got %+v", entry103, link)
+		}
+	}
+	// The three independent rules are preserved, and the shared downstream segment is unique.
+	ruleIDs := map[int64]bool{}
+	for _, seg := range s.Segments {
+		ruleIDs[seg.ForwardID] = true
+		if seg.ForwardID == 103 {
+			if seg.LinkState != "terminal" {
+				t.Fatalf("expected external landing terminal, got %s state=%s", seg.ID, seg.LinkState)
+			}
+		} else if seg.LinkState != "linked" {
+			t.Fatalf("expected upstream segments linked, got %s state=%s", seg.ID, seg.LinkState)
+		}
+		if len(seg.Protocols) == 0 || !seg.TCPSupported {
+			t.Fatalf("expected default TCP+UDP protocol facts, got %+v", seg)
+		}
+	}
+	if len(ruleIDs) != 3 {
+		t.Fatalf("expected 3 distinct rules, got %v", ruleIDs)
+	}
+	if seg := findSegment(s, "f101-n1-p31001-t0-ip:198.51.100.8:22001"); seg == nil {
+		t.Fatalf("expected entry+target based segment id, got %+v", s.Segments)
+	}
+}
+
+func TestBuildSnapshotRevisionChangesWithConfigButNotGeneratedAt(t *testing.T) {
+	a := baseInput()
+	s1 := BuildSnapshot(a)
+	b := baseInput()
+	b.Now = a.Now + 5000
+	s2 := BuildSnapshot(b)
+	if s1.Revision == "" || s1.Revision != s2.Revision {
+		t.Fatalf("revision must ignore generatedAt: %q vs %q", s1.Revision, s2.Revision)
+	}
+	c := baseInput()
+	c.Forwards[0].RemoteAddr = "198.51.100.8:22002"
+	s3 := BuildSnapshot(c)
+	if s3.Revision == s1.Revision {
+		t.Fatalf("revision must change after target change")
+	}
+	if len(s3.Links) != 1 || s3.Links[0].UpstreamSegmentID != "f102-n2-p31002-t0-ip:198.51.100.8:22001" {
+		t.Fatalf("old relation must disappear after target port change, got %+v", s3.Links)
+	}
+	d := baseInput()
+	d.Ports[103] = []EntryPort{{ForwardID: 103, NodeID: 3, Port: 22002}}
+	s4 := BuildSnapshot(d)
+	if len(s4.Links) != 0 {
+		t.Fatalf("old relation must disappear after entry port change, got %+v", s4.Links)
+	}
+}
+
+func TestBuildSnapshotSeparatesSameRuleDifferentEntryPortsAndOnlyMatchesSecond(t *testing.T) {
+	in := baseInput()
+	in.Forwards = []Forward{
+		{ID: 101, UserID: 1, Name: "upstream", TunnelID: 10, TunnelName: "hk", RemoteAddr: "203.0.113.9:31002", Strategy: "round", Status: 1},
+		{ID: 102, UserID: 1, Name: "downstream", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Strategy: "round", Status: 1},
+	}
+	in.Ports = map[int64][]EntryPort{
+		101: {{ForwardID: 101, NodeID: 1, Port: 31000}},
+		102: {
+			{ForwardID: 102, NodeID: 3, Port: 31001},
+			{ForwardID: 102, NodeID: 4, Port: 31002},
+		},
+	}
+	s := BuildSnapshot(in)
+	if len(s.Links) != 1 {
+		t.Fatalf("expected only the 31002 entry to match, got %+v", s.Links)
+	}
+	if s.Links[0].EntryID != "f102-n4-p31002" {
+		t.Fatalf("matched wrong entry: %+v", s.Links[0])
+	}
+	// Two entry segments of one rule are preserved independently.
+	if got := len(filterSegmentsByForward(s.Segments, 102)); got != 2 {
+		t.Fatalf("expected 2 segments for the multi-entry rule, got %d", got)
+	}
+}
+
+func filterSegmentsByForward(segments []Segment, forwardID int64) []Segment {
+	out := make([]Segment, 0)
+	for _, seg := range segments {
+		if seg.ForwardID == forwardID {
+			out = append(out, seg)
+		}
+	}
+	return out
+}
+
+var _ = strPtr
+
+func TestBuildSnapshotWildcardExpansionIPv6AndMappedAddresses(t *testing.T) {
+	in := baseInput()
+	in.Nodes = map[int64]Node{
+		1: {ID: 1, Name: "dual", Status: 1, ServerIP: "192.0.2.1", ServerIPv4: "192.0.2.1", ServerIPv6: "2001:db8::1", ExtraIPs: "192.0.2.9, ::ffff:192.0.2.10"},
+		2: {ID: 2, Name: "v6", Status: 1, ServerIP: "2001:db8::2", ServerIPv6: "2001:db8::2"},
+	}
+	in.Forwards = []Forward{
+		{ID: 1, UserID: 1, Name: "up", TunnelID: 10, TunnelName: "hk", RemoteAddr: "[2001:db8::2]:8443", Status: 1},
+		{ID: 2, UserID: 1, Name: "down", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Status: 1},
+	}
+	in.Ports = map[int64][]EntryPort{
+		1: {{ForwardID: 1, NodeID: 1, Port: 8444}},
+		2: {{ForwardID: 2, NodeID: 2, Port: 8443}},
+	}
+	s := BuildSnapshot(in)
+	seg := findSegment(s, "f1-n1-p8444-t0-ip:2001:db8::2:8443")
+	if seg == nil || seg.LinkState != LinkLinked {
+		t.Fatalf("expected wildcard IPv6 entry to link to mapped downstream, got %+v", s.Segments)
+	}
+	entry := seg.Entry
+	if !entry.Wildcard || len(entry.Addresses) != 4 {
+		t.Fatalf("wildcard must expand all usable node addresses, got %+v", entry.Addresses)
+	}
+	// IPv4-mapped IPv6 is normalized to IPv4 and 0.0.0.0/:: never appear.
+	if !containsString(entry.Addresses, "192.0.2.10") || containsString(entry.Addresses, "0.0.0.0") || containsString(entry.Addresses, "::") {
+		t.Fatalf("unexpected expanded addresses: %+v", entry.Addresses)
+	}
+
+	// Explicit bind only uses that address, not the node's other addresses.
+	in.Ports[2] = []EntryPort{{ForwardID: 2, NodeID: 2, Port: 8443, BindIP: "2001:db8::2"}}
+	s2 := BuildSnapshot(in)
+	seg2 := filterSegmentsByForward(s2.Segments, 2)[0]
+	if seg2.Entry.Wildcard || len(seg2.Entry.Addresses) != 1 || seg2.Entry.Addresses[0] != "2001:db8::2" {
+		t.Fatalf("explicit bind must not expand: %+v", seg2.Entry)
+	}
+}
+
+func TestBuildSnapshotAmbiguitySameAddressAndProtocols(t *testing.T) {
+	in := baseInput()
+	in.Nodes[5] = Node{ID: 5, Name: "HK-03", Status: 1, ServerIP: "192.0.2.1", ServerIPv4: "192.0.2.1"}
+	in.Ports[102] = []EntryPort{{ForwardID: 102, NodeID: 2, Port: 22001}}
+	in.Ports[103] = []EntryPort{{ForwardID: 103, NodeID: 5, Port: 22001}}
+	in.Forwards[0].RemoteAddr = "198.51.100.8:22001"
+	in.Forwards[1].RemoteAddr = "203.0.113.9:443"
+	in.Forwards[2].RemoteAddr = "203.0.113.9:443"
+	in.Tunnels[10] = Tunnel{ID: 10, Name: "hk", Status: 1}
+	in.Ports[102] = []EntryPort{{ForwardID: 102, NodeID: 2, Port: 22001}}
+	// f102 listens on 198.51.100.8? node2 is 192.0.2.2; add alias to node2 matching JP address.
+	in.Nodes[2] = Node{ID: 2, Name: "HK-02", Status: 1, ServerIP: "198.51.100.8", ServerIPv4: "198.51.100.8"}
+	in.Nodes[5] = Node{ID: 5, Name: "JP-02", Status: 1, ServerIP: "198.51.100.8", ServerIPv4: "198.51.100.8"}
+	in.Ports = map[int64][]EntryPort{
+		101: {{ForwardID: 101, NodeID: 1, Port: 31001}},
+		102: {{ForwardID: 102, NodeID: 2, Port: 22001}},
+		103: {{ForwardID: 103, NodeID: 5, Port: 22001}},
+	}
+	s := BuildSnapshot(in)
+	var upstream *Segment
+	for i := range s.Segments {
+		if s.Segments[i].ForwardID == 101 {
+			upstream = &s.Segments[i]
+		}
+	}
+	if upstream == nil || upstream.LinkState != LinkAmbiguous || len(s.Links) != 0 {
+		t.Fatalf("same address+port on two rules must be ambiguous without links: %+v links=%+v", upstream, s.Links)
+	}
+}
+
+func TestBuildSnapshotDomainResolutionRules(t *testing.T) {
+	in := baseInput()
+	in.Forwards = []Forward{
+		{ID: 1, UserID: 1, Name: "domain up", TunnelID: 10, TunnelName: "hk", RemoteAddr: "relay.example:22001", Status: 1},
+		{ID: 2, UserID: 1, Name: "down", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Status: 1},
+	}
+	in.Ports = map[int64][]EntryPort{
+		1: {{ForwardID: 1, NodeID: 1, Port: 31001}},
+		2: {{ForwardID: 2, NodeID: 3, Port: 22001}},
+	}
+	in.Resolve = func(_ context.Context, host string, port int) ([]string, error) {
+		if host == "relay.example" {
+			return []string{"198.51.100.8", "::ffff:198.51.100.8"}, nil
+		}
+		return nil, nil
+	}
+	s := BuildSnapshot(in)
+	seg := filterSegmentsByForward(s.Segments, 1)
+	if len(seg) != 1 || seg[0].LinkState != LinkLinked || seg[0].Target.Host != "relay.example" || seg[0].Target.Raw != "relay.example:22001" {
+		t.Fatalf("unique domain resolution must preserve domain and link: %+v", seg)
+	}
+	if seg[0].Target.IP != "198.51.100.8" || seg[0].Target.Kind != "domain" {
+		t.Fatalf("expected normalized actual target IP: %+v", seg[0].Target)
+	}
+	if len(s.Links) != 1 {
+		t.Fatalf("expected one link, got %+v", s.Links)
+	}
+
+	// One IP hits, the other does not: partial match must stop and mark ambiguous.
+	in.Resolve = func(context.Context, string, int) ([]string, error) {
+		return []string{"198.51.100.8", "203.0.113.9"}, nil
+	}
+	s2 := BuildSnapshot(in)
+	seg2 := filterSegmentsByForward(s2.Segments, 1)
+	if len(seg2) != 2 || len(s2.Links) != 0 {
+		t.Fatalf("partial domain match must keep both IP segments with no links: seg=%+v links=%+v", seg2, s2.Links)
+	}
+	for _, item := range seg2 {
+		if item.LinkState != LinkAmbiguous {
+			t.Fatalf("expected ambiguous, got %+v", item)
+		}
+	}
+
+	// Resolution failure invalidates old relation and keeps the rule visible.
+	in.Resolve = func(context.Context, string, int) ([]string, error) {
+		return nil, context.DeadlineExceeded
+	}
+	s3 := BuildSnapshot(in)
+	seg3 := filterSegmentsByForward(s3.Segments, 1)
+	if len(seg3) != 1 || seg3[0].LinkState != LinkUnresolved || len(s3.Links) != 0 {
+		t.Fatalf("unresolved domain must keep rule with pending state: %+v links=%+v", seg3, s3.Links)
+	}
+	if s3.Revision == s.Revision {
+		t.Fatalf("resolution change must change revision")
+	}
+}
+
+func TestBuildSnapshotOnlyVisibleScopeAndNoLeaks(t *testing.T) {
+	in := baseInput()
+	in.ActorID = 2
+	in.ActorRole = 1
+	in.Nodes = map[int64]Node{
+		1: {ID: 1, Name: "HK-01", Status: 1, ServerIP: "192.0.2.1", ServerIPv4: "192.0.2.1"},
+		3: {ID: 3, Name: "JP-01", Status: 1, ServerIP: "198.51.100.8", ServerIPv4: "198.51.100.8"},
+		4: {ID: 4, Name: "US-secret", Status: 1, ServerIP: "203.0.113.9", ServerIPv4: "203.0.113.9"},
+	}
+	in.Forwards = []Forward{
+		{ID: 101, UserID: 1, UserName: "admin", Name: "hidden admin rule", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.8:22001", Status: 1},
+		{ID: 102, UserID: 2, UserName: "alice", Name: "alice rule", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.8:22001", Status: 1},
+		{ID: 103, UserID: 1, UserName: "admin", Name: "hidden downstream", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Status: 1},
+	}
+	in.Ports = map[int64][]EntryPort{
+		101: {{ForwardID: 101, NodeID: 1, Port: 31001}},
+		102: {{ForwardID: 102, NodeID: 1, Port: 31002}},
+		103: {{ForwardID: 103, NodeID: 3, Port: 22001}},
+	}
+	s := BuildSnapshot(in)
+	if s.Scope != ScopeVisible {
+		t.Fatalf("expected visible scope, got %q", s.Scope)
+	}
+	for _, seg := range s.Segments {
+		if seg.ForwardID == 101 || seg.ForwardID == 103 || seg.ForwardName == "hidden admin rule" {
+			t.Fatalf("leaked hidden rule: %+v", seg)
+		}
+	}
+	// Hidden downstream entry must not be linked or mentioned; node 4 must not leak.
+	if len(s.Links) != 0 {
+		t.Fatalf("must not link to hidden downstream rule: %+v", s.Links)
+	}
+	if len(s.Nodes) != 1 || s.Nodes[0].ID != 1 {
+		t.Fatalf("expected only visible entry node, got %+v", s.Nodes)
+	}
+	if seg := filterSegmentsByForward(s.Segments, 102)[0]; seg.Target.NodeID != nil {
+		t.Fatalf("target must not attach hidden managed node id: %+v", seg.Target)
+	}
+
+	in.ScopeKey = "grant-revoked"
+	revoked := BuildSnapshot(in)
+	if revoked.Revision == s.Revision {
+		t.Fatalf("scope/permission change must change revision")
+	}
+}
+
+func TestBuildSnapshotCycleSelfLoopPausedOfflineAndTargetNode(t *testing.T) {
+	in := baseInput()
+	in.Nodes = map[int64]Node{
+		1: {ID: 1, Name: "A", Status: 1, ServerIP: "192.0.2.1", ServerIPv4: "192.0.2.1"},
+		2: {ID: 2, Name: "B", Status: 0, ServerIP: "192.0.2.2", ServerIPv4: "192.0.2.2"},
+		3: {ID: 3, Name: "shared", ServerIP: "198.51.100.8", ServerIPv4: "198.51.100.8", Status: 0},
+		4: {ID: 4, Name: "shared2", ServerIP: "198.51.100.8", ServerIPv4: "198.51.100.8", Status: 1},
+		5: {ID: 5, Name: "unused", Status: 1, ServerIP: "203.0.113.9", ServerIPv4: "203.0.113.9"},
+	}
+	in.Forwards = []Forward{
+		{ID: 1, UserID: 1, Name: "A->B", TunnelID: 10, TunnelName: "a", RemoteAddr: "192.0.2.2:1000", Status: 1},
+		{ID: 2, UserID: 1, Name: "B->A", TunnelID: 10, TunnelName: "a", RemoteAddr: "192.0.2.1:2000", Strategy: "hash", Status: 1},
+		{ID: 3, UserID: 1, Name: "self", TunnelID: 10, TunnelName: "a", RemoteAddr: "203.0.113.9:3000", Status: 0, PauseReason: "manual", PausePending: 1},
+		{ID: 4, UserID: 1, Name: "landing", TunnelID: 10, TunnelName: "a", RemoteAddr: "198.51.100.8:443", Status: 1},
+	}
+	in.Ports = map[int64][]EntryPort{
+		1: {{ForwardID: 1, NodeID: 1, Port: 2000}},
+		2: {{ForwardID: 2, NodeID: 2, Port: 1000}},
+		3: {{ForwardID: 3, NodeID: 1, Port: 3000}},
+		4: {{ForwardID: 4, NodeID: 2, Port: 443}},
+	}
+	// Self-loop: make forward 3 target its own entry address.
+	in.Forwards[2].RemoteAddr = "192.0.2.1:3000"
+	// Forward 4 targets 198.51.100.8, which is a shared IP of two nodes; no node ref.
+	s := BuildSnapshot(in)
+	if len(s.Segments) != 4 {
+		t.Fatalf("expected all 4 segments retained, got %+v", s.Segments)
+	}
+	if len(s.Links) != 3 { // A->B, B->A, self->self
+		t.Fatalf("expected cycle links retained, got %+v", s.Links)
+	}
+	self := filterSegmentsByForward(s.Segments, 3)[0]
+	if !self.Paused || self.Entry.Protocols == nil {
+		t.Fatalf("paused self-loop must retain rule and protocols: %+v", self)
+	}
+	if self.ResultsStatus(s.Results) != ResultPaused {
+		t.Fatalf("expected paused result, got %+v", s.Results[self.ID])
+	}
+	landing := filterSegmentsByForward(s.Segments, 4)[0]
+	if landing.Target.NodeID != nil {
+		t.Fatalf("shared IP must not attach arbitrary node override: %+v", landing.Target)
+	}
+	if landing.ResultsStatus(s.Results) != ResultOffline {
+		t.Fatalf("offline entry node must result offline, got %+v", s.Results[landing.ID])
+	}
+	for _, seg := range filterSegmentsByForward(s.Segments, 2) {
+		if seg.Target.NodeID == nil || *seg.Target.NodeID != 1 {
+			t.Fatalf("unique managed target must attach visible node id: %+v", seg.Target)
+		}
+	}
+	// Unique server IP on unused node is still reported to admin.
+	foundUnused := false
+	for _, n := range s.Nodes {
+		if n.ID == 5 {
+			foundUnused = true
+		}
+	}
+	if !foundUnused {
+		t.Fatalf("admin snapshot must include managed unused nodes: %+v", s.Nodes)
+	}
+}
+
+func TestBuildSnapshotProtocolCompatibilityAndUDPOnly(t *testing.T) {
+	in := baseInput()
+	in.Forwards = []Forward{
+		{ID: 1, UserID: 1, Name: "tcp only up", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.8:22002", Status: 1},
+	}
+	in.Ports = map[int64][]EntryPort{
+		1:   {{ForwardID: 1, NodeID: 1, Port: 31001, Protocol: "tcp-only"}},
+		103: {{ForwardID: 103, NodeID: 3, Port: 22002, Protocol: "udp-only"}},
+	}
+	in.Forwards = append(in.Forwards, Forward{ID: 103, UserID: 1, Name: "udp only down", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Status: 1})
+	// Need node 3 entry at 198.51.100.8:22002
+	in.Nodes[3] = Node{ID: 3, Name: "JP", Status: 1, ServerIP: "198.51.100.8", ServerIPv4: "198.51.100.8"}
+	s := BuildSnapshot(in)
+	seg := filterSegmentsByForward(s.Segments, 1)[0]
+	if seg.LinkState != LinkTerminal || len(s.Links) != 0 {
+		t.Fatalf("tcp-only upstream must not link to udp-only downstream: %+v", seg)
+	}
+	if !seg.TCPSupported || len(seg.Protocols) != 1 || seg.Protocols[0] != "tcp" {
+		t.Fatalf("unexpected upstream protocols: %+v", seg.Protocols)
+	}
+	down := filterSegmentsByForward(s.Segments, 103)[0]
+	if down.TCPSupported || down.ResultStatus(s.Results) != ResultUnsupported {
+		t.Fatalf("udp-only segment must report unsupported TCP: %+v result=%+v", down, s.Results[down.ID])
+	}
+
+	// Both sides support UDP: compatible link, segment narrows to udp.
+	in.Forwards[0].TunnelID = 10
+	in.Ports[1] = []EntryPort{{ForwardID: 1, NodeID: 1, Port: 31001, Protocol: "tcp+udp"}}
+	in.Ports[103] = []EntryPort{{ForwardID: 103, NodeID: 3, Port: 22002, Protocol: "udp-only"}}
+	// entryProtocols for "tcp+udp" explicit unknown -> defaults both.
+	s2 := BuildSnapshot(in)
+	seg2 := filterSegmentsByForward(s2.Segments, 1)[0]
+	if seg2.LinkState != LinkLinked || len(seg2.Protocols) != 1 || seg2.Protocols[0] != "udp" || seg2.TCPSupported {
+		t.Fatalf("compatible udp subset should link with narrowed protocols: %+v", seg2)
+	}
+}
+
+func containsString(list []string, want string) bool {
+	for _, item := range list {
+		if item == want {
+			return true
+		}
+	}
+	return false
+}
+
+func (seg Segment) ResultsStatus(results map[string]SegmentResult) string {
+	return results[seg.ID].Status
+}
+
+func (seg Segment) ResultStatus(results map[string]SegmentResult) string {
+	return results[seg.ID].Status
+}
+
+func TestBuildSnapshotRepeatedMergeAndMultiTargetStrategy(t *testing.T) {
+	in := baseInput()
+	in.Nodes = map[int64]Node{
+		1: {ID: 1, Name: "A", Status: 1, ServerIP: "192.0.2.1", ServerIPv4: "192.0.2.1"},
+		2: {ID: 2, Name: "B", Status: 1, ServerIP: "192.0.2.2", ServerIPv4: "192.0.2.2"},
+		3: {ID: 3, Name: "C", Status: 1, ServerIP: "192.0.2.3", ServerIPv4: "192.0.2.3"},
+		4: {ID: 4, Name: "D", Status: 1, ServerIP: "192.0.2.4", ServerIPv4: "192.0.2.4"},
+		5: {ID: 5, Name: "E", Status: 1, ServerIP: "192.0.2.5", ServerIPv4: "192.0.2.5"},
+	}
+	in.Forwards = []Forward{
+		{ID: 1, UserID: 1, Name: "A->B", TunnelID: 10, RemoteAddr: "192.0.2.2:2000", Status: 1},
+		{ID: 2, UserID: 1, Name: "C->D", TunnelID: 10, RemoteAddr: "192.0.2.4:2001", Status: 1},
+		{ID: 3, UserID: 1, Name: "B->E", TunnelID: 10, RemoteAddr: "192.0.2.5:3000", Status: 1},
+		{ID: 4, UserID: 1, Name: "D->E", TunnelID: 10, RemoteAddr: "192.0.2.5:3000", Status: 1},
+		{ID: 5, UserID: 1, Name: "E->landing", TunnelID: 10, RemoteAddr: "203.0.113.9:443", Status: 1},
+		{ID: 6, UserID: 1, Name: "multi-hash", TunnelID: 10, RemoteAddr: "192.0.2.2:2000,192.0.2.4:2001,203.0.113.9:443", Strategy: "hash", Status: 1},
+	}
+	in.Ports = map[int64][]EntryPort{
+		1: {{ForwardID: 1, NodeID: 1, Port: 1000}},
+		2: {{ForwardID: 2, NodeID: 3, Port: 1001}},
+		3: {{ForwardID: 3, NodeID: 2, Port: 2000}},
+		4: {{ForwardID: 4, NodeID: 4, Port: 2001}},
+		5: {{ForwardID: 5, NodeID: 5, Port: 3000}},
+		6: {{ForwardID: 6, NodeID: 1, Port: 1002}},
+	}
+	s := BuildSnapshot(in)
+	// Repeated merge: B->E and D->E both link to the same single E entry.
+	shared := "f5-n5-p3000"
+	linksIntoShared := 0
+	for _, link := range s.Links {
+		if link.EntryID == shared && link.ForwardID == 5 {
+			linksIntoShared++
+		}
+	}
+	if linksIntoShared != 2 {
+		t.Fatalf("expected two upstream links into repeated merge %s, got %+v", shared, s.Links)
+	}
+	// Multi-target rule has three separate target branches, all still one rule.
+	multi := filterSegmentsByForward(s.Segments, 6)
+	if len(multi) != 3 {
+		t.Fatalf("expected 3 target branches for multi-target rule, got %+v", multi)
+	}
+	for _, seg := range multi {
+		if seg.Target.Count != 3 || seg.Strategy != "hash" {
+			t.Fatalf("expected count 3 and hash strategy, got %+v", seg)
+		}
+	}
+	if multi[0].LinkState != LinkLinked || multi[1].LinkState != LinkLinked || multi[2].LinkState != LinkTerminal {
+		t.Fatalf("unexpected multi-target link states: %+v", multi)
+	}
+}

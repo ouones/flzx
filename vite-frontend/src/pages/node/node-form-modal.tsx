@@ -13,8 +13,11 @@ import {
   ModalFooter,
 } from "@/shadcn-bridge/heroui/modal";
 import { Accordion, AccordionItem } from "@/shadcn-bridge/heroui/accordion";
+import { Radio, RadioGroup } from "@/shadcn-bridge/heroui/radio";
 import { Select, SelectItem } from "@/shadcn-bridge/heroui/select";
 import { Switch } from "@/shadcn-bridge/heroui/switch";
+import { CountryBadge } from "@/components/country";
+import { REGION_OPTIONS } from "@/lib/regions";
 import {
   cycleFrom,
   cycleParts,
@@ -98,6 +101,23 @@ export function NodeFormModal({
   const snapshot = getNodeRenewalSnapshot(form.expiryTime, form.renewalCycle);
   const setCycle = (n: number, u: "m" | "y") =>
     set("renewalCycle", n > 0 ? cycleFrom(n, u) : "");
+  const setCountryMode = (mode: string) => {
+    if (mode === "auto") {
+      set("countryManual", false);
+
+      return;
+    }
+    setForm((prev) => ({
+      ...prev,
+      countryManual: true,
+      countryOverride:
+        prev.countryOverride ||
+        (node?.countryCode &&
+        REGION_OPTIONS.some((item) => item.code === node.countryCode)
+          ? node.countryCode
+          : ""),
+    }));
+  };
 
   return (
     <Modal
@@ -137,6 +157,81 @@ export function NodeFormModal({
                   variant="bordered"
                   onChange={(e) => set("remark", e.target.value)}
                 />
+              </div>
+            </Section>
+
+            <Section
+              hint="手动指定优先于 IP 自动识别，保存不重启服务器"
+              title="归属地"
+            >
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <RadioGroup
+                    label="地区来源"
+                    orientation="horizontal"
+                    value={form.countryManual ? "manual" : "auto"}
+                    onValueChange={setCountryMode}
+                  >
+                    <Radio value="auto">自动识别</Radio>
+                    <Radio value="manual">手动指定</Radio>
+                  </RadioGroup>
+                  {form.countryManual && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs text-muted-data">
+                          手动指定地区
+                        </span>
+                        <button
+                          className="text-xs text-primary underline underline-offset-2"
+                          type="button"
+                          onClick={() => setCountryMode("auto")}
+                        >
+                          恢复自动识别
+                        </button>
+                      </div>
+                      <select
+                        aria-label="手动指定地区"
+                        className="select-chevron h-9 w-full rounded-lg border border-input bg-content1 px-3 text-sm text-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/15"
+                        value={form.countryOverride}
+                        onChange={(e) => set("countryOverride", e.target.value)}
+                      >
+                        <option value="">请选择地区</option>
+                        {REGION_OPTIONS.map((region) => (
+                          <option key={region.code} value={region.code}>
+                            {region.name} ({region.code})
+                          </option>
+                        ))}
+                      </select>
+                      {errors.countryOverride && (
+                        <p className="text-xs text-danger-600">
+                          {errors.countryOverride}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+                <div className="space-y-1 rounded-lg border border-divider bg-default-50/40 px-3 py-2 text-xs text-muted-data dark:bg-default-50/20">
+                  <p>
+                    {form.countryManual
+                      ? "保存后使用手动指定的地区"
+                      : "保存后按主地址（IPv4 → IPv6 → 通用地址）自动识别"}
+                  </p>
+                  <p className="flex items-center gap-1.5">
+                    当前显示：
+                    <CountryBadge
+                      code={
+                        form.countryManual
+                          ? form.countryOverride
+                          : node?.countryCode
+                      }
+                      source={
+                        form.countryManual
+                          ? "manual"
+                          : node?.countrySource || "unknown"
+                      }
+                    />
+                  </p>
+                </div>
               </div>
             </Section>
 

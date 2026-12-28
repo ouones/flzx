@@ -67,6 +67,7 @@ func (r *Repository) ListNodes() ([]map[string]interface{}, error) {
 			"ip":           n.ServerIP, "serverIp": n.ServerIP,
 			"serverIpV4":              nullableString(n.ServerIPV4),
 			"serverIpV6":              nullableString(n.ServerIPV6),
+			"countryOverride":         nullableString(n.CountryOverride),
 			"extraIPs":                nullableString(n.ExtraIPs),
 			"port":                    n.Port,
 			"tcpListenAddr":           n.TCPListenAddr,

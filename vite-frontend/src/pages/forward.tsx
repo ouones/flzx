@@ -3,7 +3,7 @@ import type { Forward, Node, Tunnel } from "@/pages/forward/types";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
-import { List, Table2 } from "lucide-react";
+import { GitBranch, List, Table2 } from "lucide-react";
 
 import {
   getForwardList,
@@ -13,6 +13,13 @@ import {
   userTunnel,
 } from "@/api";
 import { BatchActionResultModal } from "@/components/batch-action-result-modal";
+import { GeoAttribution } from "@/components/country";
+import { NetworkGlobe } from "@/components/globe/network-globe";
+import {
+  buildGlobeModel,
+  selectionMatchesForward,
+  type GlobeSelection,
+} from "@/components/globe/model";
 import {
   EmptyHint,
   PageHeader,
@@ -28,6 +35,7 @@ import {
   useCachedState,
 } from "@/hooks/use-cached-state";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
+import { useNetworkSnapshot } from "@/hooks/use-network-snapshot";
 import { useI18n } from "@/i18n";
 import {
   AddressListModal,
@@ -48,6 +56,8 @@ import {
   getAddressCount,
 } from "@/pages/forward/forward-views";
 import { mapForwardApiItems } from "@/pages/forward/grouping";
+import { withNetworkLatency } from "@/pages/forward/network-latency-context";
+import { NetworkPathView } from "@/pages/forward/network-path-view";
 import { ExportModal, ImportModal } from "@/pages/forward/import-export";
 import { buildForwardOrder, FORWARD_ORDER_KEY } from "@/pages/forward/order";
 import { useForwardBatchActions } from "@/pages/forward/use-forward-batch-actions";
@@ -59,6 +69,7 @@ import { Button } from "@/shadcn-bridge/heroui/button";
 import { Progress } from "@/shadcn-bridge/heroui/progress";
 import { saveOrder } from "@/utils/order-storage";
 import { getRoleId, getUserId } from "@/utils/session";
+import { MAX_RENDERED_SEGMENTS } from "@/lib/render-limit";
 
 // A revisit shows the last data at once and reloads in the background.
 const PAGE = "forward";
@@ -83,10 +94,67 @@ export default function ForwardPage() {
       .catch(() => {});
   }, [isAdmin]);
 
-  const [viewMode, setViewMode] = useLocalStorageState<"list" | "table">(
-    "forward-view-mode",
-    "list",
+  const [viewMode, setViewMode] = useLocalStorageState<
+    "path" | "list" | "table"
+  >("forward-view-mode", "path");
+  const {
+    snapshot: networkSnapshot,
+    loading: networkSnapshotLoading,
+    error: networkSnapshotError,
+    reload: reloadNetworkSnapshot,
+    refreshSegment,
+  } = useNetworkSnapshot();
+  const [globeSelection, setGlobeSelection] = useState<GlobeSelection | null>(
+    null,
   );
+  const globeModel = useMemo(
+    () =>
+      buildGlobeModel({
+        servers: (networkSnapshot?.nodes ?? []).map((node) => ({
+          id: node.id,
+          name: node.name,
+          status: node.status,
+          countryCode: node.countryCode,
+          countrySource: node.countrySource,
+        })),
+        segments: networkSnapshot?.segments ?? [],
+        results: networkSnapshot?.results ?? {},
+      }),
+    [networkSnapshot],
+  );
+  const globeForwardIds = useMemo(
+    () =>
+      globeSelection
+        ? selectionMatchesForward(globeModel, globeSelection)
+        : null,
+    [globeModel, globeSelection],
+  );
+
+  useEffect(() => {
+    setGlobeSelection(null);
+  }, [tokenUserId, tokenRoleId]);
+
+  useEffect(() => {
+    if (!globeSelection || !networkSnapshot) return;
+    const valid =
+      globeSelection.kind === "region"
+        ? globeModel.regions.some(
+            (region) => region.regionCode === globeSelection.regionCode,
+          )
+        : globeSelection.kind === "server"
+          ? globeModel.servers.some(
+              (server) => server.id === globeSelection.serverId,
+            )
+          : globeSelection.kind === "line"
+            ? globeModel.lines.some(
+                (line) =>
+                  line.from === globeSelection.from &&
+                  line.to === globeSelection.to,
+              )
+            : globeModel.unlocatedServers.length > 0;
+
+    if (!valid) setGlobeSelection(null);
+  }, [globeModel, globeSelection, networkSnapshot]);
   const [loading, setLoading] = useState(true);
   const [forwards, setForwards] = useCachedState<Forward[]>(
     PAGE,
@@ -124,7 +192,7 @@ export default function ForwardPage() {
   );
 
   const refreshForwardList = useCallback(
-    async (lod = true) => {
+    async (lod = true, syncNetwork = true) => {
       if (lod) {
         setLoading(true);
       }
@@ -134,6 +202,9 @@ export default function ForwardPage() {
 
         if (forwardsRes.code === 0) {
           applyForwardList(mapForwardApiItems(forwardsRes.data || []));
+          if (syncNetwork) {
+            void reloadNetworkSnapshot();
+          }
         } else {
           toast.error(forwardsRes.msg || "获取规则列表失败");
         }
@@ -145,7 +216,7 @@ export default function ForwardPage() {
         }
       }
     },
-    [applyForwardList],
+    [applyForwardList, reloadNetworkSnapshot],
   );
 
   const loadData = useCallback(
@@ -156,7 +227,7 @@ export default function ForwardPage() {
         const [tunnelsRes, [allTunnelsRes, nodesRes]] = await Promise.all([
           userTunnel(),
           Promise.allSettled([getTunnelList(), getNodeList()]),
-          refreshForwardList(false),
+          refreshForwardList(false, false),
         ]);
 
         if (tunnelsRes.code === 0) {
@@ -210,6 +281,7 @@ export default function ForwardPage() {
     tokenUserId,
     forwards,
     forwardOrder,
+    allowedForwardIds: globeForwardIds,
     refreshForwardList,
   });
 
@@ -325,6 +397,84 @@ export default function ForwardPage() {
     refreshForwardList,
   });
 
+  const pathFilterIds = useMemo(() => {
+    if (sortedForwards.length === forwards.length) {
+      return undefined;
+    }
+
+    return new Set(sortedForwards.map((forward) => forward.id));
+  }, [forwards.length, sortedForwards]);
+
+  const limitedSortedForwards = useMemo(
+    () => sortedForwards.slice(0, MAX_RENDERED_SEGMENTS),
+    [sortedForwards],
+  );
+  const limitedForwardIds = useMemo(
+    () => new Set(limitedSortedForwards.map((forward) => forward.id)),
+    [limitedSortedForwards],
+  );
+  const limitedSortableForwardIds = useMemo(
+    () => sortableForwardIds.filter((id) => limitedForwardIds.has(id)),
+    [limitedForwardIds, sortableForwardIds],
+  );
+  const limitedGroupedForwards = useMemo(() => {
+    let remaining = MAX_RENDERED_SEGMENTS;
+    const groups = [];
+
+    for (const group of groupedForwards) {
+      if (remaining <= 0) break;
+      const tunnels = [];
+
+      for (const tunnel of group.tunnels) {
+        if (remaining <= 0) break;
+        const items = tunnel.items.slice(0, remaining);
+
+        remaining -= items.length;
+        if (items.length > 0) {
+          tunnels.push({ ...tunnel, items });
+        }
+      }
+      if (tunnels.length > 0) {
+        groups.push({ ...group, tunnels });
+      }
+    }
+
+    return groups;
+  }, [groupedForwards]);
+  const hiddenForwardCount = Math.max(
+    0,
+    sortedForwards.length - limitedSortedForwards.length,
+  );
+
+  const groupedOrCompactList = compactMode ? (
+    <ForwardCompactListView
+      forwards={limitedSortedForwards}
+      selectMode={selectMode}
+      selectedIds={selectedIds}
+      sensors={sensors}
+      sortableForwardIds={limitedSortableForwardIds}
+      onDragEnd={handleDragEnd}
+      onOpenSheet={setSheetForwardId}
+      onToggleSelect={toggleSelect}
+      onToggleService={handleServiceToggle}
+    />
+  ) : (
+    <ForwardGroupedListView
+      collapsedTunnelGroups={sanitizedCollapsedTunnelGroups}
+      groupedForwards={limitedGroupedForwards}
+      isAdmin={isAdmin}
+      selectMode={selectMode}
+      selectedIds={selectedIds}
+      sensors={sensors}
+      tokenUserId={tokenUserId}
+      onDragEnd={handleDragEnd}
+      onOpenSheet={setSheetForwardId}
+      onToggleGroupCollapsed={toggleTunnelGroupCollapsed}
+      onToggleSelect={toggleSelect}
+      onToggleService={handleServiceToggle}
+    />
+  );
+
   const selectAll = () => {
     selectAllIds(sortedForwards.map((f) => f.id));
   };
@@ -347,7 +497,8 @@ export default function ForwardPage() {
     return <PageLoadingState message="正在加载..." />;
   }
 
-  return (
+  return withNetworkLatency(
+    { snapshot: networkSnapshot, refreshSegment },
     <PageShell>
       <PageHeader primary={addAction} title={tr("转发规则")} />
 
@@ -434,6 +585,11 @@ export default function ForwardPage() {
             ariaLabel={tr("视图模式")}
             options={[
               {
+                key: "path",
+                label: tr("完整路径"),
+                icon: <GitBranch className="h-3.5 w-3.5" />,
+              },
+              {
                 key: "list",
                 label: tr("分组"),
                 icon: <List className="h-3.5 w-3.5" />,
@@ -467,6 +623,15 @@ export default function ForwardPage() {
         </div>
       )}
 
+      <NetworkGlobe
+        className="mb-3"
+        model={globeModel}
+        pageKey="forward"
+        scope={networkSnapshot?.scope}
+        selection={globeSelection}
+        onSelectionChange={setGlobeSelection}
+      />
+
       {forwards.length === 0 ? (
         <EmptyHint
           action={addAction}
@@ -479,46 +644,80 @@ export default function ForwardPage() {
             label: tr("清空条件"),
             onPress: () => {
               resetSearchParams();
+              setGlobeSelection(null);
             },
           }}
           text={tr("没有匹配的规则")}
         />
+      ) : viewMode === "path" ? (
+        <div className="space-y-3">
+          {networkSnapshotError && (
+            <Alert
+              color="warning"
+              description={tr("路径快照加载失败，已保留原规则管理列表")}
+              variant="flat"
+            />
+          )}
+          {networkSnapshot ? (
+            <NetworkPathView
+              filterForwardIds={pathFilterIds}
+              snapshot={networkSnapshot}
+              onOpenSheet={setSheetForwardId}
+            />
+          ) : (
+            <>
+              {networkSnapshotLoading && (
+                <div className="text-xs text-muted-data">
+                  {tr("正在加载完整路径...")}
+                </div>
+              )}
+              {groupedOrCompactList}
+            </>
+          )}
+        </div>
       ) : viewMode === "table" ? (
-        <ForwardTableView
-          forwards={sortedForwards}
-          selectMode={selectMode}
-          selectedIds={selectedIds}
-          onOpenSheet={setSheetForwardId}
-          onToggleSelect={toggleSelect}
-          onToggleService={handleServiceToggle}
-        />
-      ) : compactMode ? (
-        <ForwardCompactListView
-          forwards={sortedForwards}
-          selectMode={selectMode}
-          selectedIds={selectedIds}
-          sensors={sensors}
-          sortableForwardIds={sortableForwardIds}
-          onDragEnd={handleDragEnd}
-          onOpenSheet={setSheetForwardId}
-          onToggleSelect={toggleSelect}
-          onToggleService={handleServiceToggle}
-        />
+        <>
+          {hiddenForwardCount > 0 && (
+            <div
+              className="mb-3 rounded-xl border border-warning/40 bg-warning/5 px-4 py-2.5 text-xs text-warning"
+              data-testid="forward-render-limit-notice"
+            >
+              {tr(
+                "共 {total} 条规则，当前仅渲染前 {count} 条。请使用搜索或筛选缩小范围。",
+                {
+                  total: sortedForwards.length,
+                  count: MAX_RENDERED_SEGMENTS,
+                },
+              )}
+            </div>
+          )}
+          <ForwardTableView
+            forwards={limitedSortedForwards}
+            selectMode={selectMode}
+            selectedIds={selectedIds}
+            onOpenSheet={setSheetForwardId}
+            onToggleSelect={toggleSelect}
+            onToggleService={handleServiceToggle}
+          />
+        </>
       ) : (
-        <ForwardGroupedListView
-          collapsedTunnelGroups={sanitizedCollapsedTunnelGroups}
-          groupedForwards={groupedForwards}
-          isAdmin={isAdmin}
-          selectMode={selectMode}
-          selectedIds={selectedIds}
-          sensors={sensors}
-          tokenUserId={tokenUserId}
-          onDragEnd={handleDragEnd}
-          onOpenSheet={setSheetForwardId}
-          onToggleGroupCollapsed={toggleTunnelGroupCollapsed}
-          onToggleSelect={toggleSelect}
-          onToggleService={handleServiceToggle}
-        />
+        <>
+          {hiddenForwardCount > 0 && (
+            <div
+              className="mb-3 rounded-xl border border-warning/40 bg-warning/5 px-4 py-2.5 text-xs text-warning"
+              data-testid="forward-render-limit-notice"
+            >
+              {tr(
+                "共 {total} 条规则，当前仅渲染前 {count} 条。请使用搜索或筛选缩小范围。",
+                {
+                  total: sortedForwards.length,
+                  count: MAX_RENDERED_SEGMENTS,
+                },
+              )}
+            </div>
+          )}
+          {groupedOrCompactList}
+        </>
       )}
 
       <ForwardActionSheet
@@ -663,6 +862,7 @@ export default function ForwardPage() {
         title={batchResultModal.title}
         onOpenChange={handleBatchResultModalOpenChange}
       />
-    </PageShell>
+      <GeoAttribution />
+    </PageShell>,
   );
 }

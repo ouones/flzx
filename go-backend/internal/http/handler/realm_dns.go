@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"net"
 	"sync"
@@ -59,6 +60,23 @@ func (c *realmDNSCache) update(host string, ips []net.IP, err error, now time.Ti
 
 type realmRenderDNS struct {
 	lookup, fresh func(string) ([]net.IP, error)
+}
+
+// lookupContext performs a single host lookup with request cancellation while
+// preserving the temporary-failure fallback and validation semantics.
+func (c *realmDNSCache) lookupContext(ctx context.Context, resolve func(context.Context, string) ([]net.IP, error), host string) ([]net.IP, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	ips, err := resolve(ctx, host)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	fallback := c.update(host, ips, err, time.Now())
+	if len(fallback) > 0 {
+		return fallback, nil
+	}
+	return ips, err
 }
 
 // Share one lookup per host per render. A create, edit or resume must always

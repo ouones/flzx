@@ -1,6 +1,11 @@
 # Built from the repository root: docker build -f go-backend/Dockerfile .
 # Files sent to the build are listed in Dockerfile.dockerignore.
 
+FROM alpine:3.25 AS geo
+RUN apk upgrade --no-cache && apk add --no-cache ca-certificates curl gzip
+COPY go-backend/geo/fetch.sh /usr/local/bin/fetch-geo
+RUN sh /usr/local/bin/fetch-geo /out/geo
+
 FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm AS builder
 WORKDIR /src
 
@@ -22,6 +27,8 @@ WORKDIR /app
 RUN apk upgrade --no-cache && apk add --no-cache ca-certificates tzdata
 COPY --chmod=755 go-backend/health-wget.sh /usr/local/bin/wget
 COPY --from=builder /out/paneld /app/paneld
+COPY --from=geo /out/geo/country.mmdb /app/geo/country.mmdb
+COPY go-backend/geo/VERSION go-backend/geo/NOTICE.md go-backend/geo/LICENSE-DB-IP.txt /app/geo/
 
 ENV SERVER_ADDR=:6365
 EXPOSE 6365

@@ -1,15 +1,43 @@
+import type { GeoLocation } from "@/lib/regions";
+
 export interface ForwardAddressItem {
   id: number;
   address: string;
+  host: string;
+  location?: GeoLocation;
   copying: boolean;
 }
+
+/** Extract the host (without port/brackets) for matching addressGeo keys. */
+export const addressHost = (raw: string): string => {
+  const trimmed = raw.trim();
+
+  if (!trimmed) return "";
+  if (trimmed.startsWith("[")) {
+    const end = trimmed.indexOf("]");
+
+    if (end > 1) return trimmed.slice(1, end).toLowerCase();
+  }
+
+  const colons = (trimmed.match(/:/g) || []).length;
+
+  if (colons > 1) return trimmed.toLowerCase();
+
+  const colon = trimmed.lastIndexOf(":");
+
+  if (colon > 0 && /^\d+$/.test(trimmed.slice(colon + 1))) {
+    return trimmed.slice(0, colon).toLowerCase();
+  }
+
+  return trimmed.toLowerCase();
+};
 
 export type ForwardAddressAction =
   | { type: "none" }
   | { type: "copy"; text: string; label: string }
   | { type: "modal"; title: string; items: ForwardAddressItem[] };
 
-const splitAddressEntries = (value: string): string[] => {
+export const splitAddressEntries = (value: string): string[] => {
   return value
     .split(",")
     .map((item) => item.trim())
@@ -86,6 +114,7 @@ export const resolveForwardAddressAction = (
   addressString: string,
   port: number | null,
   title: string,
+  locations?: Record<string, GeoLocation>,
 ): ForwardAddressAction => {
   if (!addressString) {
     return { type: "none" };
@@ -124,10 +153,16 @@ export const resolveForwardAddressAction = (
   return {
     type: "modal",
     title: `${title} (${addresses.length}个)`,
-    items: addresses.map((address, index) => ({
-      id: index,
-      address,
-      copying: false,
-    })),
+    items: addresses.map((address, index) => {
+      const host = addressHost(address);
+
+      return {
+        id: index,
+        address,
+        host,
+        location: locations?.[host],
+        copying: false,
+      };
+    }),
   };
 };

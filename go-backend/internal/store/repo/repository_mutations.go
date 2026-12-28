@@ -79,29 +79,34 @@ func (r *Repository) GetUsernameByID(userID int64) string {
 	return user.User
 }
 
-func (r *Repository) CreateNode(name, secret, serverIP string, serverIPV4, serverIPV6, port, interfaceName, version, remark, expiryTime, renewalCycle interface{}, now int64, status int, tcpAddr, udpAddr string, inx int, extraIPs interface{}) error {
+func (r *Repository) CreateNode(name, secret, serverIP string, serverIPV4, serverIPV6, port, interfaceName, version, remark, expiryTime, renewalCycle interface{}, now int64, status int, tcpAddr, udpAddr string, inx int, extraIPs interface{}, countryOverride ...interface{}) error {
 	if err := r.ensureReady(); err != nil {
 		return err
 	}
+	var override sql.NullString
+	if len(countryOverride) > 0 {
+		override = nullStringFromInterface(countryOverride[0])
+	}
 	node := model.Node{
-		Name:          name,
-		Remark:        nullStringFromInterface(remark),
-		ExpiryTime:    nullInt64FromInterface(expiryTime),
-		RenewalCycle:  nullStringFromInterface(renewalCycle),
-		Secret:        secret,
-		ServerIP:      serverIP,
-		ServerIPV4:    nullStringFromInterface(serverIPV4),
-		ServerIPV6:    nullStringFromInterface(serverIPV6),
-		ExtraIPs:      nullStringFromInterface(extraIPs),
-		Port:          stringFromInterface(port),
-		InterfaceName: nullStringFromInterface(interfaceName),
-		Version:       nullStringFromInterface(version),
-		CreatedTime:   now,
-		UpdatedTime:   sql.NullInt64{Int64: now, Valid: true},
-		Status:        status,
-		TCPListenAddr: tcpAddr,
-		UDPListenAddr: udpAddr,
-		Inx:           inx,
+		Name:            name,
+		Remark:          nullStringFromInterface(remark),
+		ExpiryTime:      nullInt64FromInterface(expiryTime),
+		RenewalCycle:    nullStringFromInterface(renewalCycle),
+		Secret:          secret,
+		ServerIP:        serverIP,
+		ServerIPV4:      nullStringFromInterface(serverIPV4),
+		ServerIPV6:      nullStringFromInterface(serverIPV6),
+		ExtraIPs:        nullStringFromInterface(extraIPs),
+		CountryOverride: override,
+		Port:            stringFromInterface(port),
+		InterfaceName:   nullStringFromInterface(interfaceName),
+		Version:         nullStringFromInterface(version),
+		CreatedTime:     now,
+		UpdatedTime:     sql.NullInt64{Int64: now, Valid: true},
+		Status:          status,
+		TCPListenAddr:   tcpAddr,
+		UDPListenAddr:   udpAddr,
+		Inx:             inx,
 	}
 	return r.db.Create(&node).Error
 }
@@ -109,49 +114,51 @@ func (r *Repository) CreateNode(name, secret, serverIP string, serverIPV4, serve
 // NodePatchMask marks which editable node columns were supplied by a request
 // or actually modified by ApplyNodePatch.
 type NodePatchMask struct {
-	Name          bool
-	ServerIP      bool
-	ServerIPV4    bool
-	ServerIPV6    bool
-	Port          bool
-	InterfaceName bool
-	ExtraIPs      bool
-	Remark        bool
-	ExpiryTime    bool
-	RenewalCycle  bool
-	TCPListenAddr bool
-	UDPListenAddr bool
-	BlockHTTP     bool
-	BlockTLS      bool
-	BlockSOCKS    bool
+	Name            bool
+	ServerIP        bool
+	ServerIPV4      bool
+	ServerIPV6      bool
+	Port            bool
+	InterfaceName   bool
+	ExtraIPs        bool
+	Remark          bool
+	ExpiryTime      bool
+	RenewalCycle    bool
+	TCPListenAddr   bool
+	UDPListenAddr   bool
+	BlockHTTP       bool
+	BlockTLS        bool
+	BlockSOCKS      bool
+	CountryOverride bool
 }
 
 func (m NodePatchMask) Any() bool {
 	return m.Name || m.ServerIP || m.ServerIPV4 || m.ServerIPV6 ||
 		m.Port || m.InterfaceName || m.ExtraIPs || m.Remark ||
 		m.ExpiryTime || m.RenewalCycle || m.TCPListenAddr || m.UDPListenAddr ||
-		m.BlockHTTP || m.BlockTLS || m.BlockSOCKS
+		m.BlockHTTP || m.BlockTLS || m.BlockSOCKS || m.CountryOverride
 }
 
 // NodePatch describes a partial node update. Nil pointers mean the field was
 // omitted and must remain untouched; non-nil pointers carry the explicit value
 // (including valid empty/false/NULL values).
 type NodePatch struct {
-	Name          *string
-	ServerIP      *string
-	ServerIPV4    *sql.NullString
-	ServerIPV6    *sql.NullString
-	Port          *string
-	InterfaceName *sql.NullString
-	ExtraIPs      *sql.NullString
-	Remark        *sql.NullString
-	ExpiryTime    *sql.NullInt64
-	RenewalCycle  *sql.NullString
-	TCPListenAddr *string
-	UDPListenAddr *string
-	BlockHTTP     *bool
-	BlockTLS      *bool
-	BlockSOCKS    *bool
+	Name            *string
+	ServerIP        *string
+	ServerIPV4      *sql.NullString
+	ServerIPV6      *sql.NullString
+	Port            *string
+	InterfaceName   *sql.NullString
+	ExtraIPs        *sql.NullString
+	Remark          *sql.NullString
+	ExpiryTime      *sql.NullInt64
+	RenewalCycle    *sql.NullString
+	TCPListenAddr   *string
+	UDPListenAddr   *string
+	BlockHTTP       *bool
+	BlockTLS        *bool
+	BlockSOCKS      *bool
+	CountryOverride *sql.NullString
 }
 
 // NodeRollback records the exact columns changed by ApplyNodePatch so a failed
@@ -291,6 +298,11 @@ func (r *Repository) ApplyNodePatchIf(id int64, patch NodePatch, now int64, matc
 			rb.NewNode.BlockSOCKS = *patch.BlockSOCKS
 			rb.Changed.BlockSOCKS = true
 		}
+		if patch.CountryOverride != nil && !nullStringEqual(*patch.CountryOverride, cur.CountryOverride) {
+			updates["country_override"] = *patch.CountryOverride
+			rb.NewNode.CountryOverride = *patch.CountryOverride
+			rb.Changed.CountryOverride = true
+		}
 
 		// Reopen the expiry reminder only when this update actually changes the
 		// stored expiry schedule; leave concurrent dismissals untouched otherwise.
@@ -395,6 +407,9 @@ func (r *Repository) RollbackNodePatch(rb *NodeRollback) error {
 		}
 		if rb.Changed.BlockSOCKS && cur.BlockSOCKS == rb.NewNode.BlockSOCKS {
 			updates["block_socks"] = rb.OldNode.BlockSOCKS
+		}
+		if rb.Changed.CountryOverride && nullStringEqual(cur.CountryOverride, rb.NewNode.CountryOverride) {
+			updates["country_override"] = rb.OldNode.CountryOverride
 		}
 		// Restore expiry_reminder_dismissed only if this update reset it, it
 		// has not been dismissed again concurrently, and the schedule changes

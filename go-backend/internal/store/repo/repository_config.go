@@ -1,6 +1,9 @@
 package repo
 
 import (
+	"strconv"
+	"strings"
+
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
@@ -14,6 +17,40 @@ func (r *Repository) GetConfigByName(name string) (*model.ViteConfig, error) {
 		return nil, err
 	}
 	return firstOrNil[model.ViteConfig](r.db.Where("name = ?", name))
+}
+
+// GetLatencySettings returns the persisted global latency detection settings,
+// applying defaults for missing or unreadable stored values.
+func (r *Repository) GetLatencySettings() (bool, int, error) {
+	if err := r.ensureReady(); err != nil {
+		return false, 0, err
+	}
+	auto := DefaultLatencyAutoEnabled
+	interval := DefaultLatencyCheckIntervalSeconds
+
+	autoConfig, err := r.GetConfigByName(LatencyAutoEnabledConfigKey)
+	if err != nil {
+		return false, 0, err
+	}
+	if autoConfig != nil {
+		switch strings.ToLower(strings.TrimSpace(autoConfig.Value)) {
+		case "true":
+			auto = true
+		case "false":
+			auto = false
+		}
+	}
+
+	intervalConfig, err := r.GetConfigByName(LatencyCheckIntervalConfigKey)
+	if err != nil {
+		return false, 0, err
+	}
+	if intervalConfig != nil {
+		if parsed, parseErr := strconv.Atoi(strings.TrimSpace(intervalConfig.Value)); parseErr == nil && parsed >= MinLatencyCheckIntervalSeconds && parsed <= MaxLatencyCheckIntervalSeconds {
+			interval = parsed
+		}
+	}
+	return auto, interval, nil
 }
 
 func (r *Repository) ListConfigs() (map[string]string, error) {

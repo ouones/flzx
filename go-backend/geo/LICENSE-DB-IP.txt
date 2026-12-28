@@ -1,0 +1,13 @@
+DB-IP IP to Country Lite data
+
+Copyright (c) DB-IP (https://db-ip.com)
+
+Licensed under the Creative Commons Attribution 4.0 International License
+(CC BY 4.0): https://creativecommons.org/licenses/by/4.0/
+
+You are free to share and adapt the data for any purpose, provided you give
+appropriate credit to DB-IP, provide a link to the license, and indicate if
+changes were made. Attribution: "IP Geolocation by DB-IP" linking to
+https://db-ip.com.
+
+The database is provided "as is", without warranty of any kind.
