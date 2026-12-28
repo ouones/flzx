@@ -3,7 +3,7 @@ import type { Forward, Node, Tunnel } from "@/pages/forward/types";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
-import { List, Table2 } from "lucide-react";
+import { GitBranch, List, Table2 } from "lucide-react";
 
 import {
   getForwardList,
@@ -28,6 +28,7 @@ import {
   useCachedState,
 } from "@/hooks/use-cached-state";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
+import { useNetworkSnapshot } from "@/hooks/use-network-snapshot";
 import { useI18n } from "@/i18n";
 import {
   AddressListModal,
@@ -48,6 +49,7 @@ import {
   getAddressCount,
 } from "@/pages/forward/forward-views";
 import { mapForwardApiItems } from "@/pages/forward/grouping";
+import { NetworkPathView } from "@/pages/forward/network-path-view";
 import { ExportModal, ImportModal } from "@/pages/forward/import-export";
 import { buildForwardOrder, FORWARD_ORDER_KEY } from "@/pages/forward/order";
 import { useForwardBatchActions } from "@/pages/forward/use-forward-batch-actions";
@@ -83,10 +85,15 @@ export default function ForwardPage() {
       .catch(() => {});
   }, [isAdmin]);
 
-  const [viewMode, setViewMode] = useLocalStorageState<"list" | "table">(
-    "forward-view-mode",
-    "list",
-  );
+  const [viewMode, setViewMode] = useLocalStorageState<
+    "path" | "list" | "table"
+  >("forward-view-mode", "path");
+  const {
+    snapshot: networkSnapshot,
+    loading: networkSnapshotLoading,
+    error: networkSnapshotError,
+    reload: reloadNetworkSnapshot,
+  } = useNetworkSnapshot();
   const [loading, setLoading] = useState(true);
   const [forwards, setForwards] = useCachedState<Forward[]>(
     PAGE,
@@ -124,7 +131,7 @@ export default function ForwardPage() {
   );
 
   const refreshForwardList = useCallback(
-    async (lod = true) => {
+    async (lod = true, syncNetwork = true) => {
       if (lod) {
         setLoading(true);
       }
@@ -134,6 +141,9 @@ export default function ForwardPage() {
 
         if (forwardsRes.code === 0) {
           applyForwardList(mapForwardApiItems(forwardsRes.data || []));
+          if (syncNetwork) {
+            void reloadNetworkSnapshot();
+          }
         } else {
           toast.error(forwardsRes.msg || "获取规则列表失败");
         }
@@ -145,7 +155,7 @@ export default function ForwardPage() {
         }
       }
     },
-    [applyForwardList],
+    [applyForwardList, reloadNetworkSnapshot],
   );
 
   const loadData = useCallback(
@@ -156,7 +166,7 @@ export default function ForwardPage() {
         const [tunnelsRes, [allTunnelsRes, nodesRes]] = await Promise.all([
           userTunnel(),
           Promise.allSettled([getTunnelList(), getNodeList()]),
-          refreshForwardList(false),
+          refreshForwardList(false, false),
         ]);
 
         if (tunnelsRes.code === 0) {
@@ -325,6 +335,43 @@ export default function ForwardPage() {
     refreshForwardList,
   });
 
+  const pathFilterIds = useMemo(() => {
+    if (sortedForwards.length === forwards.length) {
+      return undefined;
+    }
+
+    return new Set(sortedForwards.map((forward) => forward.id));
+  }, [forwards.length, sortedForwards]);
+
+  const groupedOrCompactList = compactMode ? (
+    <ForwardCompactListView
+      forwards={sortedForwards}
+      selectMode={selectMode}
+      selectedIds={selectedIds}
+      sensors={sensors}
+      sortableForwardIds={sortableForwardIds}
+      onDragEnd={handleDragEnd}
+      onOpenSheet={setSheetForwardId}
+      onToggleSelect={toggleSelect}
+      onToggleService={handleServiceToggle}
+    />
+  ) : (
+    <ForwardGroupedListView
+      collapsedTunnelGroups={sanitizedCollapsedTunnelGroups}
+      groupedForwards={groupedForwards}
+      isAdmin={isAdmin}
+      selectMode={selectMode}
+      selectedIds={selectedIds}
+      sensors={sensors}
+      tokenUserId={tokenUserId}
+      onDragEnd={handleDragEnd}
+      onOpenSheet={setSheetForwardId}
+      onToggleGroupCollapsed={toggleTunnelGroupCollapsed}
+      onToggleSelect={toggleSelect}
+      onToggleService={handleServiceToggle}
+    />
+  );
+
   const selectAll = () => {
     selectAllIds(sortedForwards.map((f) => f.id));
   };
@@ -434,6 +481,11 @@ export default function ForwardPage() {
             ariaLabel={tr("视图模式")}
             options={[
               {
+                key: "path",
+                label: tr("完整路径"),
+                icon: <GitBranch className="h-3.5 w-3.5" />,
+              },
+              {
                 key: "list",
                 label: tr("分组"),
                 icon: <List className="h-3.5 w-3.5" />,
@@ -483,6 +535,32 @@ export default function ForwardPage() {
           }}
           text={tr("没有匹配的规则")}
         />
+      ) : viewMode === "path" ? (
+        <div className="space-y-3">
+          {networkSnapshotError && (
+            <Alert
+              color="warning"
+              description={tr("路径快照加载失败，已保留原规则管理列表")}
+              variant="flat"
+            />
+          )}
+          {networkSnapshot ? (
+            <NetworkPathView
+              filterForwardIds={pathFilterIds}
+              snapshot={networkSnapshot}
+              onOpenSheet={setSheetForwardId}
+            />
+          ) : (
+            <>
+              {networkSnapshotLoading && (
+                <div className="text-xs text-muted-data">
+                  {tr("正在加载完整路径...")}
+                </div>
+              )}
+              {groupedOrCompactList}
+            </>
+          )}
+        </div>
       ) : viewMode === "table" ? (
         <ForwardTableView
           forwards={sortedForwards}
@@ -492,33 +570,8 @@ export default function ForwardPage() {
           onToggleSelect={toggleSelect}
           onToggleService={handleServiceToggle}
         />
-      ) : compactMode ? (
-        <ForwardCompactListView
-          forwards={sortedForwards}
-          selectMode={selectMode}
-          selectedIds={selectedIds}
-          sensors={sensors}
-          sortableForwardIds={sortableForwardIds}
-          onDragEnd={handleDragEnd}
-          onOpenSheet={setSheetForwardId}
-          onToggleSelect={toggleSelect}
-          onToggleService={handleServiceToggle}
-        />
       ) : (
-        <ForwardGroupedListView
-          collapsedTunnelGroups={sanitizedCollapsedTunnelGroups}
-          groupedForwards={groupedForwards}
-          isAdmin={isAdmin}
-          selectMode={selectMode}
-          selectedIds={selectedIds}
-          sensors={sensors}
-          tokenUserId={tokenUserId}
-          onDragEnd={handleDragEnd}
-          onOpenSheet={setSheetForwardId}
-          onToggleGroupCollapsed={toggleTunnelGroupCollapsed}
-          onToggleSelect={toggleSelect}
-          onToggleService={handleServiceToggle}
-        />
+        groupedOrCompactList
       )}
 
       <ForwardActionSheet

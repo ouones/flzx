@@ -1,0 +1,517 @@
+import type {
+  NetworkSegmentApiItem,
+  NetworkSnapshotApiData,
+} from "@/api/types";
+import type { PathNodeGroup, PathRuleEntry } from "@/pages/forward/path-view";
+
+import { useMemo, useState } from "react";
+
+import { useI18n } from "@/i18n";
+import {
+  buildPathModel,
+  formatHostPort,
+  traceDownstream,
+  traceUpstream,
+} from "@/pages/forward/path-view";
+import { Chip } from "@/shadcn-bridge/heroui/chip";
+
+interface NetworkPathViewProps {
+  snapshot: NetworkSnapshotApiData;
+  onOpenSheet: (forwardId: number) => void;
+  filterForwardIds?: Set<number>;
+}
+
+interface EntryLabelInfo {
+  entryId: string;
+  nodeName: string;
+  address: string;
+  forwardName: string;
+}
+
+interface SelectionTrace {
+  entryId: string;
+  upstreamEntries: EntryLabelInfo[];
+  downstreamEntries: EntryLabelInfo[];
+  downstreamSegments: NetworkSegmentApiItem[];
+}
+
+function entryAddress(segment: NetworkSegmentApiItem): string {
+  return formatHostPort(segment.entry.ip, segment.entry.port);
+}
+
+export function NetworkPathView({
+  snapshot,
+  onOpenSheet,
+  filterForwardIds,
+}: NetworkPathViewProps) {
+  const { t: tr } = useI18n();
+  const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
+
+  const model = useMemo(
+    () => buildPathModel(snapshot, { filterForwardIds }),
+    [snapshot, filterForwardIds],
+  );
+
+  const entryInfoById = useMemo(() => {
+    const map = new Map<string, EntryLabelInfo>();
+
+    for (const seg of snapshot.segments ?? []) {
+      if (!map.has(seg.entry.id)) {
+        map.set(seg.entry.id, {
+          entryId: seg.entry.id,
+          nodeName: seg.entry.nodeName,
+          address: entryAddress(seg),
+          forwardName: seg.forwardName,
+        });
+      }
+    }
+
+    return map;
+  }, [snapshot.segments]);
+
+  const segmentById = useMemo(() => {
+    const map = new Map<string, NetworkSegmentApiItem>();
+
+    for (const seg of snapshot.segments ?? []) map.set(seg.id, seg);
+
+    return map;
+  }, [snapshot.segments]);
+
+  const sharedCountByEntry = useMemo(() => {
+    const counts = new Map<string, number>();
+    const segments = new Set<string>();
+
+    for (const link of snapshot.links ?? []) {
+      const key = `${link.entryId}|${link.upstreamSegmentId}`;
+
+      if (segments.has(key)) continue;
+      segments.add(key);
+      counts.set(link.entryId, (counts.get(link.entryId) ?? 0) + 1);
+    }
+
+    return counts;
+  }, [snapshot.links]);
+
+  const selection = useMemo<SelectionTrace | null>(() => {
+    if (!selectedEntryId) return null;
+    const upstream = traceUpstream(snapshot, selectedEntryId);
+    const downstream = traceDownstream(snapshot, selectedEntryId);
+
+    return {
+      entryId: selectedEntryId,
+      upstreamEntries: upstream.entryIds
+        .map((id) => entryInfoById.get(id))
+        .filter((item): item is EntryLabelInfo => Boolean(item)),
+      downstreamEntries: downstream.entryIds
+        .map((id) => entryInfoById.get(id))
+        .filter((item): item is EntryLabelInfo => Boolean(item)),
+      downstreamSegments: downstream.segmentIds
+        .map((id) => segmentById.get(id))
+        .filter((item): item is NetworkSegmentApiItem => Boolean(item)),
+    };
+  }, [entryInfoById, segmentById, selectedEntryId, snapshot]);
+
+  const downstreamSegmentIds = useMemo(
+    () => new Set(selection?.downstreamSegments.map((seg) => seg.id) ?? []),
+    [selection],
+  );
+  const downstreamEntryIds = useMemo(
+    () => new Set(selection?.downstreamEntries.map((e) => e.entryId) ?? []),
+    [selection],
+  );
+  const upstreamEntryIds = useMemo(
+    () => new Set(selection?.upstreamEntries.map((e) => e.entryId) ?? []),
+    [selection],
+  );
+
+  const entryCount = useMemo(
+    () => new Set((snapshot.segments ?? []).map((seg) => seg.entry.id)).size,
+    [snapshot.segments],
+  );
+
+  const toggleEntry = (entryId: string) => {
+    setSelectedEntryId((current) => (current === entryId ? null : entryId));
+  };
+
+  const renderRule = (member: PathRuleEntry, options: { inCycle: boolean }) => {
+    const selected = selectedEntryId === member.entryId;
+    const sharedCount = sharedCountByEntry.get(member.entryId) ?? 0;
+    const isUpstreamRelated = upstreamEntryIds.has(member.entryId);
+    const isDownstreamRelated = downstreamEntryIds.has(member.entryId);
+    const cardClass = [
+      "rounded-xl border bg-content1 p-3 transition-shadow",
+      member.offline ? "border-danger/40" : "border-divider",
+      member.paused ? "border-dashed" : "",
+      selected ? "ring-2 ring-primary" : "",
+      !selected && isDownstreamRelated ? "ring-1 ring-primary/50" : "",
+      !selected && isUpstreamRelated ? "ring-1 ring-warning/60" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    const firstBranch = member.branches[0];
+    const targetCount = firstBranch?.segment.target.count ?? 1;
+    const udpOnly =
+      !member.branches.some((b) => b.segment.tcpSupported) &&
+      member.branches.some(
+        (b) =>
+          b.segment.protocols.length === 1 && b.segment.protocols[0] === "udp",
+      );
+    const cardSelectedPanel = selected && selection;
+
+    return (
+      <div
+        key={member.entryId}
+        className={cardClass}
+        data-entry-id={member.entryId}
+        data-forward-id={member.forwardId}
+        data-testid="network-rule-card"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <button
+            aria-expanded={selected}
+            aria-label={`追踪入口 ${member.entry.nodeName} ${formatHostPort(member.entry.ip, member.entry.port)}`}
+            className="min-w-0 text-left"
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              toggleEntry(member.entryId);
+            }}
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="truncate text-[0.8125rem] font-medium">
+                {member.entry.nodeName}
+              </span>
+              {member.entry.countryCode && (
+                <span className="text-xs text-muted-data">
+                  {member.entry.countryCode}
+                </span>
+              )}
+              {member.offline && (
+                <Chip color="danger" size="sm" variant="flat">
+                  {tr("离线")}
+                </Chip>
+              )}
+              {member.paused && (
+                <Chip color="default" size="sm" variant="flat">
+                  {tr("暂停")}
+                </Chip>
+              )}
+            </div>
+            <div className="mt-0.5 break-all font-mono text-xs tabular-nums text-muted-data">
+              {formatHostPort(member.entry.ip, member.entry.port)}
+            </div>
+          </button>
+          <button
+            aria-label={`查看${member.forwardName}详情`}
+            className="shrink-0 rounded-md px-2 py-1 text-xs text-default-600 hover:bg-default-100 hover:text-foreground"
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpenSheet(member.forwardId);
+            }}
+          >
+            {tr("详情")}
+          </button>
+        </div>
+
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <button
+            aria-label={`打开规则 ${member.forwardName}`}
+            className="min-w-0 truncate text-left text-[0.875rem] font-medium hover:underline"
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpenSheet(member.forwardId);
+            }}
+          >
+            {member.forwardName}
+          </button>
+          {sharedCount > 1 && (
+            <Chip color="primary" size="sm" variant="flat">
+              {tr("共享规则")}
+            </Chip>
+          )}
+          {member.isBranching && (
+            <>
+              <Chip color="secondary" size="sm" variant="flat">
+                {member.strategyLabel}
+              </Chip>
+              <span className="text-xs text-muted-data">
+                {tr("{count} 个候选去向", { count: targetCount })}
+              </span>
+            </>
+          )}
+          {member.isDNSMulti && (
+            <Chip color="secondary" size="sm" variant="flat">
+              {tr("DNS 多地址")}
+            </Chip>
+          )}
+          {udpOnly && (
+            <Chip color="warning" size="sm" variant="flat">
+              {tr("仅 UDP")}
+            </Chip>
+          )}
+          {member.branches.some((b) => b.cycleTarget) && (
+            <Chip color="warning" size="sm" variant="flat">
+              {tr("循环")}
+            </Chip>
+          )}
+          {member.branches.some((b) => b.pending) && (
+            <Chip color="warning" size="sm" variant="flat">
+              {tr("待确认")}
+            </Chip>
+          )}
+        </div>
+
+        <div className="mt-2 space-y-1.5">
+          {member.branches.map((branch) => {
+            const highlighted = downstreamSegmentIds.has(branch.segment.id);
+
+            return (
+              <button
+                key={branch.segment.id}
+                className={[
+                  "block w-full rounded-lg border px-2 py-1.5 text-left text-xs transition-colors hover:bg-default-50",
+                  branch.dashed
+                    ? "border-dashed border-warning/70"
+                    : "border-divider",
+                  highlighted ? "border-primary/50 bg-primary/5" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                data-segment-id={branch.segment.id}
+                data-testid="network-branch"
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onOpenSheet(member.forwardId);
+                }}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate font-mono text-[0.75rem] text-foreground">
+                      {branch.targetLabel || branch.targetAddress || "-"}
+                    </div>
+                    {branch.segment.target.kind === "domain" &&
+                      branch.segment.target.ip && (
+                        <div className="truncate font-mono text-[0.7rem] text-muted-data">
+                          → {branch.targetAddress}
+                        </div>
+                      )}
+                    {branch.downstreamNodeName && (
+                      <div className="truncate text-[0.7rem] text-muted-data">
+                        {tr("接续 {name}", {
+                          name: branch.downstreamNodeName,
+                        })}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                    {branch.pending && (
+                      <Chip color="warning" size="sm" variant="flat">
+                        {branch.segment.linkState === "unresolved"
+                          ? tr("解析失效")
+                          : tr("待确认")}
+                      </Chip>
+                    )}
+                    {branch.cycleTarget && (
+                      <Chip color="warning" size="sm" variant="flat">
+                        {tr("循环")}
+                      </Chip>
+                    )}
+                    {branch.offline && (
+                      <Chip color="danger" size="sm" variant="flat">
+                        {tr("离线")}
+                      </Chip>
+                    )}
+                    <span
+                      className={[
+                        "rounded-md px-1.5 py-0.5 tabular-nums",
+                        branch.dashed
+                          ? "border border-dashed border-warning/70 text-warning"
+                          : branch.tone === "ok"
+                            ? "bg-success/10 text-success"
+                            : branch.tone === "danger"
+                              ? "bg-danger/10 text-danger"
+                              : branch.tone === "warning"
+                                ? "bg-warning/10 text-warning"
+                                : "bg-default-100 text-muted-data",
+                      ].join(" ")}
+                    >
+                      {branch.label}
+                    </span>
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+
+        {cardSelectedPanel && (
+          <div
+            className="mt-2 space-y-1.5 rounded-lg bg-default-50 p-2 text-xs text-default-700"
+            data-testid="network-impact-panel"
+          >
+            <div>
+              <span className="font-medium">{tr("影响范围")}：</span>
+              {selection.upstreamEntries.length === 0 ? (
+                <span className="text-muted-data">{tr("无可见上游")}</span>
+              ) : (
+                <span className="text-muted-data">
+                  {tr("{count} 条上游入口", {
+                    count: selection.upstreamEntries.length,
+                  })}
+                </span>
+              )}
+            </div>
+            {selection.upstreamEntries.length > 0 && (
+              <ul className="space-y-0.5 pl-2">
+                {selection.upstreamEntries.map((item) => (
+                  <li key={item.entryId} className="truncate">
+                    {item.nodeName} · {item.address} · {item.forwardName}
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div>
+              <span className="font-medium">{tr("后续去向")}：</span>
+              {selection.downstreamEntries.length === 0 ? (
+                <span className="text-muted-data">
+                  {tr("当前入口之后没有更多规则")}
+                </span>
+              ) : (
+                <span className="text-muted-data">
+                  {tr("{count} 条下游入口", {
+                    count: selection.downstreamEntries.length,
+                  })}
+                </span>
+              )}
+            </div>
+            {selection.downstreamEntries.length > 0 && (
+              <ul className="space-y-0.5 pl-2">
+                {selection.downstreamEntries.map((item) => (
+                  <li key={item.entryId} className="truncate">
+                    {item.nodeName} · {item.address} · {item.forwardName}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {options.inCycle && member.branches.every((b) => !b.cycleTarget) && (
+          <div className="mt-2 text-[0.7rem] text-muted-data">
+            {tr("循环成员，仍可打开规则详情操作")}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderGroup = (group: PathNodeGroup) => {
+    if (group.kind === "cycle") {
+      return (
+        <div
+          key={group.key}
+          className="space-y-2 rounded-xl border border-dashed border-warning/60 bg-warning/5 p-2"
+          data-cycle="true"
+          data-testid="network-cycle-group"
+        >
+          <div className="flex items-center gap-1.5 text-xs text-warning">
+            <Chip color="warning" size="sm" variant="flat">
+              {tr("循环")}
+            </Chip>
+            <span>
+              {tr("检测到循环，保留 {count} 条规则", {
+                count: group.members.length,
+              })}
+            </span>
+          </div>
+          {group.members.map((member) => renderRule(member, { inCycle: true }))}
+        </div>
+      );
+    }
+
+    return group.members.map((member) =>
+      renderRule(member, { inCycle: false }),
+    );
+  };
+
+  if (model.components.length === 0) {
+    return (
+      <div
+        className="rounded-xl bg-content1 p-6 text-center text-sm text-muted-data shadow-panel"
+        data-testid="network-path-view"
+      >
+        {tr("暂无可展示的路径")}
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3" data-testid="network-path-view">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-content1 px-4 py-3 text-[0.8125rem] shadow-panel">
+        <div className="flex flex-wrap items-center gap-2">
+          <Chip
+            color={snapshot.scope === "visible" ? "warning" : "primary"}
+            size="sm"
+            variant="flat"
+          >
+            {snapshot.scope === "visible" ? tr("可见路径") : tr("完整路径")}
+          </Chip>
+          <span className="text-muted-data">
+            {tr("{rules} 条规则 · {entries} 个入口", {
+              rules: model.totalRules,
+              entries: entryCount,
+            })}
+          </span>
+          {model.components.some((component) => component.hasCycle) && (
+            <Chip color="warning" size="sm" variant="flat">
+              {tr("存在循环")}
+            </Chip>
+          )}
+        </div>
+        <div className="text-xs text-muted-data">
+          {snapshot.scope === "visible"
+            ? tr("仅展示当前账号有权查看的规则与地址")
+            : tr("点击入口可追踪后续，点击共享规则可查看影响范围")}
+        </div>
+      </div>
+
+      {model.components.map((component) => (
+        <section
+          key={component.id}
+          className="rounded-xl bg-content1 p-3 shadow-panel"
+          data-has-cycle={component.hasCycle ? "true" : "false"}
+          data-testid="network-path-component"
+        >
+          <div className="flex flex-col gap-3 md:flex-row md:items-start md:overflow-x-auto md:pb-1">
+            {component.levels.map((level, levelIndex) => (
+              <div
+                key={`${component.id}-level-${level.index}`}
+                className="flex min-w-0 flex-1 flex-col gap-2 md:min-w-[15rem]"
+              >
+                <div className="flex items-center gap-1.5 text-[0.7rem] uppercase tracking-wide text-muted-data">
+                  {levelIndex > 0 && (
+                    <>
+                      <span aria-hidden="true" className="hidden md:inline">
+                        →
+                      </span>
+                      <span aria-hidden="true" className="md:hidden">
+                        ↓
+                      </span>
+                    </>
+                  )}
+                  <span>{tr("第 {index} 层", { index: level.index + 1 })}</span>
+                </div>
+                <div className="space-y-2">
+                  {level.groups.map((group) => renderGroup(group))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
