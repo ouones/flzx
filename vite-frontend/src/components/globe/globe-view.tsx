@@ -21,6 +21,7 @@ import {
 } from "./model.ts";
 
 import { CountryFlag } from "@/components/country";
+import { useMobileBreakpoint } from "@/hooks/useMobileBreakpoint";
 import { useI18n } from "@/i18n";
 import { regionName } from "@/lib/regions";
 import { MAX_GLOBE_DETAIL_MEMBERS } from "@/lib/render-limit";
@@ -250,6 +251,7 @@ export default function GlobeView({
 }: GlobeViewProps) {
   const { t } = useI18n();
   const { effectiveMode } = useThemeContext();
+  const mobile = useMobileBreakpoint();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const skyRef = useRef<HTMLDivElement>(null);
   const regionButtonsRef = useRef(new Map<string, HTMLButtonElement>());
@@ -672,9 +674,9 @@ export default function GlobeView({
         ctx.save();
         if (selected) {
           ctx.beginPath();
-          ctx.arc(point.x, point.y, r + 5, 0, Math.PI * 2);
+          ctx.arc(point.x, point.y, r + (mobile ? 2 : 5), 0, Math.PI * 2);
           ctx.strokeStyle = colors.primary;
-          ctx.lineWidth = 2;
+          ctx.lineWidth = mobile ? 1.5 : 2;
           ctx.stroke();
         }
         ctx.beginPath();
@@ -862,7 +864,7 @@ export default function GlobeView({
     } catch {
       reportFailure();
     }
-  }, [reportFailure, setButton, t]);
+  }, [mobile, reportFailure, setButton, t]);
 
   const scheduleDraw = useCallback(() => {
     if (rafRef.current) return;
@@ -973,16 +975,33 @@ export default function GlobeView({
           nearestDistance = distance;
         }
       }
-      if (nearest) return { kind: "region", regionCode: nearest.regionCode };
-      if (targetSelection) return targetSelection;
+      const regionSelection = nearest
+        ? { kind: "region" as const, regionCode: nearest.regionCode }
+        : null;
+
+      // Touch padding helps on empty space, but an arc can pass through it.
+      if (nearest && (!touch || nearestDistance <= nearest.r + 1)) {
+        return regionSelection;
+      }
+      if (targetSelection && (!touch || targetSelection.kind === "line")) {
+        return targetSelection;
+      }
+
+      let closestLine: LineHit | undefined;
+      let closestLineDistance = 11;
 
       for (const line of geometry.hitLines) {
-        if (distanceToPolyline(line.polylines, x, y) <= 11) {
-          return { kind: "line", from: line.from, to: line.to };
+        const distance = distanceToPolyline(line.polylines, x, y);
+
+        if (distance <= closestLineDistance) {
+          closestLine = line;
+          closestLineDistance = distance;
         }
       }
 
-      return null;
+      return closestLine
+        ? { kind: "line", from: closestLine.from, to: closestLine.to }
+        : (regionSelection ?? targetSelection);
     },
     [],
   );

@@ -794,6 +794,18 @@ def test_mobile_globe_prioritizes_touching_nodes(page: Page, frontend_url: str):
         expect(sky.locator('[data-globe-line="HK>JP"]')).to_be_hidden(timeout=2500)
         hk.tap()
         expect(globe.get_by_test_id("globe-region-details")).to_contain_text("香港")
+        start = hk.bounding_box()
+        end = sky.locator('[data-globe-region="JP"]').bounding_box()
+        assert start and end
+        touch_page.touchscreen.tap(
+            (start["x"] + end["x"] + (start["width"] + end["width"]) / 2) / 2,
+            (start["y"] + end["y"] + (start["height"] + end["height"]) / 2) / 2,
+        )
+        expect(globe.get_by_test_id("globe-line-latency-summary")).to_contain_text(
+            "2 条线路", timeout=2500
+        )
+        hk.tap()
+        expect(globe.get_by_test_id("globe-region-details")).to_contain_text("香港")
         globe.get_by_role("combobox", name="选择地区或线路").select_option("line:HK>JP")
         expect(globe.get_by_test_id("globe-line-latency-summary")).to_contain_text(
             "2 条线路"
