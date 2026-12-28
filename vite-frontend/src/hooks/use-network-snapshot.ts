@@ -1,8 +1,11 @@
-import type { NetworkSnapshotApiData } from "@/api/types";
+import type {
+  NetworkSegmentResultApiItem,
+  NetworkSnapshotApiData,
+} from "@/api/types";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { getNetworkSnapshot } from "@/api";
+import { getNetworkSnapshot, refreshNetworkSegment } from "@/api";
 import { getRoleId, getUserId, SESSION_UPDATED_EVENT } from "@/utils/session";
 
 interface SharedSnapshotState {
@@ -89,6 +92,57 @@ function fetchSnapshot(
 }
 
 export function useNetworkSnapshot() {
+  const refreshSegment = useCallback(
+    async (
+      forwardId: number,
+      segmentId: string,
+    ): Promise<NetworkSegmentResultApiItem | null> => {
+      const userKey = syncUserKey();
+
+      if (!shared.snapshot || !shared.snapshot.revision) {
+        await fetchSnapshot(undefined, true);
+        if (currentUserKey() !== userKey || !shared.snapshot) return null;
+      }
+      const revision = shared.snapshot.revision;
+      const response = await refreshNetworkSegment({
+        forwardId,
+        segmentId,
+        revision,
+      });
+
+      if (currentUserKey() !== userKey) return null;
+
+      if (response.code === 0 && response.data) {
+        const { result, revision: resultRevision } = response.data;
+
+        if (!shared.snapshot || resultRevision !== shared.snapshot.revision) {
+          await fetchSnapshot(undefined, true);
+
+          return result;
+        }
+        shared.sequence += 1;
+        shared.inflight = null;
+        shared.snapshot = {
+          ...shared.snapshot,
+          results: {
+            ...(shared.snapshot.results ?? {}),
+            [segmentId]: result,
+          },
+        };
+        notify();
+
+        return result;
+      }
+      if (response.code === 409) {
+        await fetchSnapshot(undefined, true);
+
+        return null;
+      }
+      throw new Error(response.msg || "刷新延迟失败");
+    },
+    [],
+  );
+
   const [snapshot, setSnapshot] = useState<NetworkSnapshotApiData | null>(() =>
     shared.userKey === currentUserKey() ? shared.snapshot : null,
   );
@@ -180,5 +234,5 @@ export function useNetworkSnapshot() {
     };
   }, [reload, syncFromShared]);
 
-  return { snapshot, loading, error, reload };
+  return { snapshot, loading, error, reload, refreshSegment };
 }

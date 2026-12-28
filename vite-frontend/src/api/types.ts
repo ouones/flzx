@@ -373,3 +373,9 @@ export interface NetworkSnapshotApiData {
   links: NetworkLinkApiItem[];
   results: Record<string, NetworkSegmentResultApiItem>;
 }
+
+export interface NetworkRefreshApiData {
+  revision: string;
+  segmentId: string;
+  result: NetworkSegmentResultApiItem;
+}

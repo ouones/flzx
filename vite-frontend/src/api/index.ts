@@ -16,6 +16,7 @@ import type {
   UserTunnelPermissionApiItem,
   UserTunnelUpdatePayload,
   NodeMutationPayload,
+  NetworkRefreshApiData,
   NetworkSnapshotApiData,
   TunnelMutationPayload,
   ForwardMutationPayload,
@@ -30,7 +31,11 @@ import {
 } from "./batches";
 import Network from "./network";
 
-export type { NodeBatchDeleteResult, NetworkSnapshotApiData } from "./types";
+export type {
+  NodeBatchDeleteResult,
+  NetworkRefreshApiData,
+  NetworkSnapshotApiData,
+} from "./types";
 
 // 登陆相关接口
 export interface LoginData {
@@ -208,6 +213,14 @@ export const getNetworkSnapshot = (knownRevision?: string) =>
     "/network/snapshot",
     knownRevision ? { knownRevision } : {},
   );
+export const refreshNetworkSegment = (data: {
+  forwardId: number;
+  segmentId: string;
+  revision: string;
+}) =>
+  Network.post<NetworkRefreshApiData>("/network/refresh", data, {
+    timeout: 30_000,
+  });
 export const updateForward = (data: ForwardMutationPayload) =>
   Network.post("/forward/update", data, forwardWriteOptions());
 export const deleteForward = (id: number) =>

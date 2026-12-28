@@ -96,3 +96,13 @@
 - `results`：以段引用为键的当前状态（`untested`/`ok`/`timeout`/`failed`/`busy`/`expired`/`paused`/`offline`/`unsupported`）、可空 `latencyMs` 和时间戳。
 
 服务端按当前快照重新校验权限；不要复用旧账号或旧版本的段标识。快照不可用时仍可使用原有转发列表和规则管理接口。
+
+## 单段快速刷新与延迟状态
+
+`POST /api/v1/network/refresh` 只刷新当前快照中的一个已授权链路段，请求体为 `{"forwardId":1,"segmentId":"...","revision":"..."}`。服务端不接受客户端指定探测地址，而是从规则和目标段标识重新解析当前有效目标，并复核规则所属账号、隧道授权、配额、规则和隧道状态、节点在线情况与已校验目标。
+
+- 成功响应的 `data` 为 `{"revision":"...","segmentId":"...","result":{...}}`，其中 `result` 与快照 `results` 中的结构一致。
+- `revision` 过期或探测期间配置变化返回业务码 `409`，应重新读取 `/api/v1/network/snapshot`；伪造或越权段统一返回「转发或段不存在」，不派发探测。
+- 快速刷新每个目标只做一次 TCP 建连（与自动调度复用结果）；原 `/api/v1/forward/diagnose` 完整诊断仍测四次。重复刷新在途同一目标会合并为一次探测，并按账号限流（超过每分钟 30 次返回 `429`）。
+- 延迟状态为 `untested`/`ok`/`timeout`/`failed`/`busy`/`expired`/`paused`/`offline`/`unsupported`；`latencyMs` 在无有效数值时为 `null`。失败会立即替换旧值；默认连续两个当前检测周期无新结果过期；暂停、离线、撤权、配额用尽或仅 UDP 段隐藏旧数值并按对应状态返回，恢复后等待新结果。旧节点只返回汇总错误时归类为 `failed`，不推断为超时。
+- 未接入面板的外部目标仍按原权限检测；`paused`/`offline`/`unsupported` 段返回对应状态且不派发探测。

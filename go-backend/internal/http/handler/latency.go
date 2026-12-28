@@ -207,7 +207,10 @@ func (h *Handler) ensureLatency() *latencyService {
 	}
 	h.latencyOnce.Do(func() {
 		if h.latency == nil {
-			h.latency = newLatencyService(h)
+			svc := newLatencyService(h)
+			svc.catalogProvider = h.buildLatencyAdminCatalog
+			svc.actorCatalogProvider = h.buildLatencyActorCatalog
+			h.latency = svc
 		}
 	})
 	return h.latency
