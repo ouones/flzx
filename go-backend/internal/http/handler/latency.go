@@ -90,6 +90,7 @@ type latencySegment struct {
 	Paused       bool
 	Offline      bool
 	Unsupported  bool
+	SkipDispatch bool
 }
 
 func (seg latencySegment) normalized() latencySegment {
@@ -451,7 +452,7 @@ func (s *latencyService) dispatchDue(ctx context.Context, now time.Time, interva
 			continue
 		}
 		allKeys[seg.Key] = struct{}{}
-		if seg.Paused || seg.Offline || seg.Unsupported {
+		if seg.Paused || seg.Offline || seg.Unsupported || seg.SkipDispatch {
 			delete(s.nextDue, seg.Key)
 			continue
 		}
