@@ -1,11 +1,13 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"go-backend/internal/geo"
 	"go-backend/internal/http/response"
@@ -30,8 +32,11 @@ func (h *Handler) networkSnapshot(w http.ResponseWriter, r *http.Request) {
 		}
 		return true
 	})
-	snapshot, err := h.buildNetworkSnapshot(userID, roleID, pending)
+	snapshot, err := h.buildNetworkSnapshotContext(r.Context(), userID, roleID, pending)
 	if err != nil {
+		if r.Context().Err() != nil {
+			return
+		}
 		if errors.Is(err, errForwardNotFound) {
 			response.WriteJSON(w, response.ErrDefault(err.Error()))
 			return
@@ -44,6 +49,16 @@ func (h *Handler) networkSnapshot(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) buildNetworkSnapshot(userID int64, roleID int, pending map[int64]bool) (network.Snapshot, error) {
+	return h.buildNetworkSnapshotContext(context.Background(), userID, roleID, pending)
+}
+
+func (h *Handler) buildNetworkSnapshotContext(ctx context.Context, userID int64, roleID int, pending map[int64]bool) (network.Snapshot, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return network.Snapshot{}, err
+	}
 	scopeUserID := userID
 	if roleID == 0 {
 		scopeUserID = 0
@@ -175,7 +190,7 @@ func (h *Handler) buildNetworkSnapshot(userID int64, roleID int, pending map[int
 
 	scopeKey := fmt.Sprintf("admin:%d:%d", userID, roleID)
 	if roleID != 0 {
-		scopeKey, err = h.networkScopeKey(userID, roleID)
+		scopeKey, err = h.networkScopeKey(userID, roleID, time.Now().UnixMilli())
 		if err != nil {
 			return network.Snapshot{}, err
 		}
@@ -184,7 +199,8 @@ func (h *Handler) buildNetworkSnapshot(userID int64, roleID int, pending map[int
 	if err != nil {
 		return network.Snapshot{}, err
 	}
-	return network.BuildSnapshot(network.Input{
+	return network.BuildSnapshotContext(ctx, network.Input{
+		Context:    ctx,
 		ActorID:    userID,
 		ActorRole:  roleID,
 		ScopeKey:   scopeKey,
@@ -206,10 +222,10 @@ func (h *Handler) buildNetworkSnapshot(userID int64, roleID int, pending map[int
 				CountryName:   geo.DisplayName(location),
 			}
 		},
-	}), nil
+	})
 }
 
-func (h *Handler) networkScopeKey(userID int64, roleID int) (string, error) {
+func (h *Handler) networkScopeKey(userID int64, roleID int, nowMs int64) (string, error) {
 	user, err := h.repo.GetUserByID(userID)
 	if err != nil {
 		return "", err
@@ -217,7 +233,12 @@ func (h *Handler) networkScopeKey(userID int64, roleID int) (string, error) {
 	if user == nil {
 		return "", errForwardNotFound
 	}
-	parts := []string{fmt.Sprintf("u:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d", user.ID, user.RoleID, user.Status, user.ExpTime, user.Num, user.Flow, user.FlowMiB, user.InFlow, user.OutFlow, user.FlowResetTime)}
+	// Traffic counters change constantly; revision only tracks eligibility and
+	// authorization so ordinary accounting reports do not invalidate snapshots.
+	parts := []string{fmt.Sprintf("u:%d:%d:%d:%d:%d:%d:%d:%d:%t:%t",
+		user.ID, user.RoleID, user.Status, user.ExpTime, user.Num,
+		user.Flow, user.FlowMiB, user.FlowResetTime,
+		isUserForwardExpired(user, nowMs), isUserForwardFlowExceeded(user))}
 	if roleID != 0 {
 		grants, err := h.repo.ListNetworkUserTunnels(userID)
 		if err != nil {
@@ -230,7 +251,10 @@ func (h *Handler) networkScopeKey(userID int64, roleID int) (string, error) {
 			return grants[i].ID < grants[j].ID
 		})
 		for _, g := range grants {
-			parts = append(parts, fmt.Sprintf("g:%d:%d:%d:%d:%d:%d:%d:%d:%d:%d", g.TunnelID, g.Status, g.Num, g.Flow, g.FlowMiB, g.InFlow, g.OutFlow, g.ExpTime, g.FlowResetTime, g.FlowResetAt))
+			parts = append(parts, fmt.Sprintf("g:%d:%d:%d:%d:%d:%d:%d:%t:%t",
+				g.TunnelID, g.Status, g.Num, g.Flow, g.FlowMiB,
+				g.ExpTime, g.FlowResetTime,
+				isUserTunnelExpired(&g, nowMs), isUserTunnelFlowExceeded(&g)))
 		}
 	}
 	return strings.Join(parts, "|"), nil

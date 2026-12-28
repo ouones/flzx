@@ -307,6 +307,7 @@ type ForwardRecord struct {
 	TunnelID             int64
 	RemoteAddr           string
 	Strategy             string
+	UpdatedTime          int64
 	Status               int
 	PauseReason          string
 	PausePending         int

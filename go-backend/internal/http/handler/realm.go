@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go-backend/internal/kernel"
+	"go-backend/internal/network"
 	"go-backend/internal/store/model"
 	"go-backend/internal/store/repo"
 )
@@ -129,6 +130,17 @@ func (h *Handler) realmNodeEndpoints(nodeID int64, opts realmRenderOptions) ([]k
 	if err != nil {
 		return nil, nil, err
 	}
+	chainEntries, err := h.repo.ListNetworkChainEntries(tunnelIDs)
+	if err != nil {
+		return nil, nil, err
+	}
+	protocolByTunnelNode := make(map[string]string, len(chainEntries))
+	for _, entry := range chainEntries {
+		key := fmt.Sprintf("%d:%d", entry.TunnelID, entry.NodeID)
+		if _, exists := protocolByTunnelNode[key]; !exists {
+			protocolByTunnelNode[key] = entry.Protocol
+		}
+	}
 
 	dns := h.realmDNS.forRender(h.lookupForwardIPs)
 	var endpoints []kernel.RealmEndpoint
@@ -166,43 +178,83 @@ func (h *Handler) realmNodeEndpoints(nodeID int64, opts realmRenderOptions) ([]k
 			if fp.NodeID != nodeID || fp.Port <= 0 {
 				continue
 			}
+			protocols := network.ProtocolsForChainProtocol(protocolByTunnelNode[fmt.Sprintf("%d:%d", prepared.TunnelID, nodeID)])
+			supportsTCP := false
+			supportsUDP := false
+			for _, proto := range protocols {
+				switch proto {
+				case network.ProtocolTCP:
+					supportsTCP = true
+				case network.ProtocolUDP:
+					supportsUDP = true
+				}
+			}
+			if !supportsTCP && !supportsUDP {
+				continue
+			}
 			tcpListen, udpListen := realmListenAddrs(node, fp.Port, fp.InIP)
-			if tcpListen == udpListen && !node.ProtocolBlock.Enabled() {
+			blockEnabled := node.ProtocolBlock.Enabled()
+			block := kernel.BlockPolicy{HTTP: node.BlockHTTP, TLS: node.BlockTLS, SOCKS: node.BlockSOCKS}
+			if supportsTCP && supportsUDP {
+				if tcpListen == udpListen && !blockEnabled {
+					endpoints = append(endpoints, kernel.RealmEndpoint{
+						ForwardID:   prepared.ID,
+						Listen:      tcpListen,
+						Remotes:     remotes,
+						IPHash:      ipHash,
+						Interface:   iface,
+						AcceptProxy: receive > 0,
+						SendProxy:   send,
+					})
+				} else {
+					endpoints = append(endpoints,
+						kernel.RealmEndpoint{
+							ForwardID:   prepared.ID,
+							Listen:      tcpListen,
+							Remotes:     remotes,
+							IPHash:      ipHash,
+							Interface:   iface,
+							UseUDP:      boolPtr(false),
+							Block:       block,
+							AcceptProxy: receive > 0,
+							SendProxy:   send,
+						},
+						kernel.RealmEndpoint{
+							ForwardID: prepared.ID,
+							Listen:    udpListen,
+							Remotes:   remotes,
+							IPHash:    ipHash,
+							Interface: iface,
+							NoTCP:     true,
+							UseUDP:    boolPtr(true),
+						},
+					)
+				}
+			} else if supportsTCP {
 				endpoints = append(endpoints, kernel.RealmEndpoint{
 					ForwardID:   prepared.ID,
 					Listen:      tcpListen,
 					Remotes:     remotes,
 					IPHash:      ipHash,
 					Interface:   iface,
+					UseUDP:      boolPtr(false),
+					Block:       block,
 					AcceptProxy: receive > 0,
 					SendProxy:   send,
 				})
 			} else {
-				endpoints = append(endpoints,
-					kernel.RealmEndpoint{
-						ForwardID:   prepared.ID,
-						Listen:      tcpListen,
-						Remotes:     remotes,
-						IPHash:      ipHash,
-						Interface:   iface,
-						UseUDP:      boolPtr(false),
-						Block:       kernel.BlockPolicy{HTTP: node.BlockHTTP, TLS: node.BlockTLS, SOCKS: node.BlockSOCKS},
-						AcceptProxy: receive > 0,
-						SendProxy:   send,
-					},
-					kernel.RealmEndpoint{
-						ForwardID: prepared.ID,
-						Listen:    udpListen,
-						Remotes:   remotes,
-						IPHash:    ipHash,
-						Interface: iface,
-						NoTCP:     true,
-						UseUDP:    boolPtr(true),
-					},
-				)
+				endpoints = append(endpoints, kernel.RealmEndpoint{
+					ForwardID: prepared.ID,
+					Listen:    udpListen,
+					Remotes:   remotes,
+					IPHash:    ipHash,
+					Interface: iface,
+					NoTCP:     true,
+					UseUDP:    boolPtr(true),
+				})
 			}
 			ports = append(ports, map[string]interface{}{
-				"inboundId": kernel.RealmCounterID(prepared.ID), "port": fp.Port, "network": "tcp,udp",
+				"inboundId": kernel.RealmCounterID(prepared.ID), "port": fp.Port, "network": strings.Join(protocols, ","),
 			})
 		}
 	}

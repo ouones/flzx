@@ -299,7 +299,9 @@ func TestGeoForwardListFlagsContract(t *testing.T) {
 	}
 	userGeo, _ := userRows["user-flag-rule"]["addressGeo"].(map[string]any)
 	expectGeo(userGeo, "203.0.113.10", "US", "manual")
-	expectGeo(userGeo, "198.51.100.49", "SG", "manual")
+	// The landing server is outside the ordinary user's authorized node scope,
+	// so its manual override must not leak; automatic DB-IP data stays visible.
+	expectGeo(userGeo, "198.51.100.49", "DE", "auto")
 	if _, leaked := userGeo["203.0.113.20"]; leaked {
 		t.Fatalf("normal user received hidden address geo: %+v", userGeo)
 	}

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"go-backend/internal/network"
 	"go-backend/internal/store/model"
 	"go-backend/internal/store/repo"
 )
@@ -38,9 +39,10 @@ const (
 	latencyCatalogRefreshInterval = 5 * time.Second
 	latencySegmentTombstoneTTL    = 10 * time.Minute
 
-	latencyManualRefreshWindow     = time.Minute
-	latencyManualRefreshBurst      = 30
-	latencyManualGlobalConcurrency = 16
+	latencyManualRefreshWindow      = time.Minute
+	latencyManualRefreshBurst       = 30
+	latencyManualGlobalConcurrency  = 16
+	latencyManualRequestConcurrency = 16
 )
 
 type latencyProbeKey struct {
@@ -86,6 +88,7 @@ type latencySegment struct {
 	UserID       int64
 	TunnelID     int64
 	TargetNodeID int64
+	EntryPort    int
 	Key          latencyProbeKey
 	Paused       bool
 	Offline      bool
@@ -125,10 +128,11 @@ type latencyStoredResult struct {
 }
 
 type latencySegmentState struct {
-	Key       latencyProbeKey
-	Blocked   bool
-	MinSeq    uint64
-	MissingAt time.Time
+	Key        latencyProbeKey
+	Blocked    bool
+	Generation uint64
+	MinSeq     uint64
+	MissingAt  time.Time
 }
 
 type latencyFlight struct {
@@ -175,9 +179,13 @@ type latencyService struct {
 
 	wakeCh chan struct{}
 
-	manualMu       sync.Mutex
-	manualHits     map[int64][]int64
-	manualInFlight int
+	generation         uint64
+	settingsGeneration uint64
+
+	manualMu        sync.Mutex
+	manualHits      map[int64][]int64
+	manualInFlight  int
+	requestInFlight int
 }
 
 func newLatencyService(h *Handler) *latencyService {
@@ -275,13 +283,11 @@ func (s *latencyService) tick(ctx context.Context, now time.Time) {
 		s.scheduleInitialized = true
 		s.lastAutoEnabled = autoEnabled
 		s.lastInterval = interval
+		s.settingsGeneration++
 		s.nextDue = make(map[latencyProbeKey]time.Time)
 	}
-	if !autoEnabled {
-		s.mu.Unlock()
-		s.expireResults(now, interval)
-		return
-	}
+	// Even with automatic probes disabled, periodically synchronize the catalog
+	// so deleted rules/results and expired tombstones are reclaimed cheaply.
 	needSync := !s.catalogLoaded || s.lastSync.IsZero() || now.Sub(s.lastSync) >= latencyCatalogRefreshInterval
 	provider := s.catalogProvider
 	s.mu.Unlock()
@@ -294,7 +300,9 @@ func (s *latencyService) tick(ctx context.Context, now time.Time) {
 			s.syncCatalog(catalog, now, interval)
 		}
 	}
-	s.dispatchDue(ctx, now, interval)
+	if autoEnabled {
+		s.dispatchDue(ctx, now, interval)
+	}
 	s.expireResults(now, interval)
 }
 
@@ -315,13 +323,9 @@ func (s *latencyService) syncCatalog(catalog latencyCatalog, now time.Time, inte
 		seen[seg.ID] = struct{}{}
 		keys[seg.Key] = struct{}{}
 		st := s.segmentStateLocked(seg.ID)
-		st.Key = seg.Key
 		st.MissingAt = time.Time{}
 		blocked := seg.Paused || seg.Offline || seg.Unsupported
-		if blocked != st.Blocked {
-			st.Blocked = blocked
-			st.MinSeq = s.seq + 1
-		}
+		s.updateSegmentStateLocked(st, seg.Key, blocked)
 	}
 	for key := range s.results {
 		if _, ok := keys[key]; !ok {
@@ -337,10 +341,7 @@ func (s *latencyService) syncCatalog(catalog latencyCatalog, now time.Time, inte
 		if _, ok := seen[id]; ok {
 			continue
 		}
-		if !st.Blocked {
-			st.Blocked = true
-			st.MinSeq = s.seq + 1
-		}
+		s.updateSegmentStateLocked(st, st.Key, true)
 		if st.MissingAt.IsZero() {
 			st.MissingAt = now
 		}
@@ -357,6 +358,30 @@ func (s *latencyService) segmentStateLocked(id string) *latencySegmentState {
 		s.segments[id] = st
 	}
 	return st
+}
+
+func (s *latencyService) updateSegmentStateLocked(st *latencySegmentState, key latencyProbeKey, blocked bool) {
+	if st == nil {
+		return
+	}
+	if st.Generation == 0 {
+		st.Key = key
+		st.Blocked = blocked
+		s.generation++
+		st.Generation = s.generation
+		if blocked {
+			st.MinSeq = s.seq + 1
+		}
+		return
+	}
+	if st.Key == key && st.Blocked == blocked {
+		return
+	}
+	st.Key = key
+	st.Blocked = blocked
+	s.generation++
+	st.Generation = s.generation
+	st.MinSeq = s.seq + 1
 }
 
 func (s *latencyService) expireResults(now time.Time, interval int) {
@@ -388,12 +413,8 @@ func (s *latencyService) segmentResult(seg latencySegment, now time.Time, interv
 
 func (s *latencyService) projectLocked(seg latencySegment, now time.Time, interval int) latencySegmentResult {
 	st := s.segmentStateLocked(seg.ID)
-	st.Key = seg.Key
 	blocked := seg.Paused || seg.Offline || seg.Unsupported
-	if blocked != st.Blocked {
-		st.Blocked = blocked
-		st.MinSeq = s.seq + 1
-	}
+	s.updateSegmentStateLocked(st, seg.Key, blocked)
 	if seg.Paused {
 		return latencySegmentResult{Status: latencyStatusPaused, Message: "已暂停"}
 	}
@@ -446,23 +467,23 @@ func (s *latencyService) dispatchDue(ctx context.Context, now time.Time, interva
 		due      time.Time
 	}
 	s.mu.Lock()
-	// Group active catalog segments by probe key.
+	// Group active catalog segments by probe key first. A blocked sibling on the
+	// same key must never erase the schedule of an active member.
 	byKey := make(map[latencyProbeKey][]latencySegment)
-	allKeys := make(map[latencyProbeKey]struct{})
 	for _, raw := range s.catalog.Segments {
 		seg := raw.normalized()
 		if strings.TrimSpace(seg.ID) == "" {
 			continue
 		}
-		allKeys[seg.Key] = struct{}{}
 		if seg.Paused || seg.Offline || seg.Unsupported || seg.SkipDispatch {
-			delete(s.nextDue, seg.Key)
 			continue
 		}
+		st := s.segmentStateLocked(seg.ID)
+		s.updateSegmentStateLocked(st, seg.Key, false)
 		byKey[seg.Key] = append(byKey[seg.Key], seg)
 	}
 	for key := range s.nextDue {
-		if _, ok := allKeys[key]; !ok {
+		if _, ok := byKey[key]; !ok {
 			delete(s.nextDue, key)
 		}
 	}
@@ -532,6 +553,50 @@ func (s *latencyService) applyProbeOutcome(key latencyProbeKey, outcome latencyP
 	s.mu.Unlock()
 }
 
+func (s *latencyService) manualRefreshRateLimited(userID int64, now time.Time) bool {
+	if s == nil {
+		return true
+	}
+	nowMs := now.UnixMilli()
+	cutoff := nowMs - latencyManualRefreshWindow.Milliseconds()
+	s.manualMu.Lock()
+	defer s.manualMu.Unlock()
+	hits := s.manualHits[userID]
+	kept := hits[:0]
+	for _, ts := range hits {
+		if ts > cutoff {
+			kept = append(kept, ts)
+		}
+	}
+	s.manualHits[userID] = kept
+	return len(kept) >= latencyManualRefreshBurst
+}
+
+// beginManualRequest bounds expensive refresh work (graph/DNS composition) with
+// a separate resource budget from the per-user probe count window.
+func (s *latencyService) beginManualRequest() (release func(), busy bool) {
+	if s == nil {
+		return func() {}, true
+	}
+	s.manualMu.Lock()
+	if s.requestInFlight >= latencyManualRequestConcurrency || s.manualInFlight >= latencyManualGlobalConcurrency {
+		s.manualMu.Unlock()
+		return nil, true
+	}
+	s.requestInFlight++
+	s.manualMu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			s.manualMu.Lock()
+			if s.requestInFlight > 0 {
+				s.requestInFlight--
+			}
+			s.manualMu.Unlock()
+		})
+	}, false
+}
+
 func (s *latencyService) allowManualRefresh(userID int64, now time.Time) (release func(), limited bool, busy bool) {
 	if s == nil {
 		return func() {}, false, true
@@ -596,15 +661,188 @@ func (s *latencyService) runAutoProbe(ctx context.Context, key latencyProbeKey, 
 	if !valid {
 		return
 	}
+	seg, token, ok := s.autoProbeTokenLocked(chosen)
+	if !ok {
+		return
+	}
+	chosen = seg
+	var runtimeToken latencyAutoRuntimeToken
+	runtimeCaptured := false
+	validateAuto := func(checkCtx context.Context) bool {
+		if checkCtx == nil {
+			checkCtx = context.Background()
+		}
+		if err := checkCtx.Err(); err != nil {
+			return false
+		}
+		if !s.autoProbeTokenCurrent(chosen.ID, token) {
+			return false
+		}
+		if _, busy := s.h.forwardUpdates.Load(chosen.ForwardID); busy {
+			return false
+		}
+		enabled, _, err := s.h.repo.GetLatencySettings()
+		if err != nil || !enabled {
+			return false
+		}
+		return s.validate == nil || s.validate(checkCtx, chosen)
+	}
 	_, _, _ = s.runProbe(ctx, key, latencyProbeOptions{
 		BeforeSend: func() bool {
-			enabled, _, err := s.h.repo.GetLatencySettings()
-			return err == nil && enabled
+			if !validateAuto(ctx) {
+				return false
+			}
+			if captured, ok := s.h.snapshotLatencyRuntime(chosen); ok {
+				runtimeToken = captured
+				runtimeCaptured = true
+			}
+			return true
 		},
 		AllowStore: func() bool {
-			return s.validate == nil || s.validate(context.Background(), chosen)
+			checkCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if !validateAuto(checkCtx) {
+				return false
+			}
+			if runtimeCaptured {
+				current, ok := s.h.snapshotLatencyRuntime(chosen)
+				if !ok || current != runtimeToken {
+					return false
+				}
+			}
+			return true
 		},
 	})
+}
+
+type latencyAutoRuntimeToken struct {
+	ForwardUpdated int64
+	UserID         int64
+	TunnelID       int64
+	RemoteAddr     string
+	Status         int
+	PauseReason    string
+	PausePending   int
+	ResumePending  int
+	Ports          string
+	Protocol       string
+}
+
+func (h *Handler) snapshotLatencyRuntime(seg latencySegment) (latencyAutoRuntimeToken, bool) {
+	if h == nil || h.repo == nil || seg.ForwardID <= 0 || seg.Key.SourceNodeID <= 0 {
+		return latencyAutoRuntimeToken{}, false
+	}
+	forward, err := h.getForwardRecord(seg.ForwardID)
+	if err != nil || forward == nil {
+		return latencyAutoRuntimeToken{}, false
+	}
+	ports, err := h.repo.ListForwardPorts(seg.ForwardID)
+	if err != nil {
+		return latencyAutoRuntimeToken{}, false
+	}
+	portParts := make([]string, 0, len(ports))
+	for _, port := range ports {
+		portParts = append(portParts, fmt.Sprintf("%d:%d:%s", port.NodeID, port.Port, strings.TrimSpace(port.InIP)))
+	}
+	sort.Strings(portParts)
+	entries, err := h.repo.ListNetworkChainEntries([]int64{forward.TunnelID})
+	if err != nil {
+		return latencyAutoRuntimeToken{}, false
+	}
+	protocol := ""
+	found := false
+	for _, entry := range entries {
+		if entry.NodeID == seg.Key.SourceNodeID {
+			protocol = entry.Protocol
+			found = true
+			break
+		}
+	}
+	if !found {
+		return latencyAutoRuntimeToken{}, false
+	}
+	return latencyAutoRuntimeToken{
+		ForwardUpdated: forward.UpdatedTime,
+		UserID:         forward.UserID,
+		TunnelID:       forward.TunnelID,
+		RemoteAddr:     forward.RemoteAddr,
+		Status:         forward.Status,
+		PauseReason:    forward.PauseReason,
+		PausePending:   forward.PausePending,
+		ResumePending:  forward.ResumePending,
+		Ports:          strings.Join(portParts, ";"),
+		Protocol:       protocol,
+	}, true
+}
+
+type latencyAutoProbeToken struct {
+	revision   string
+	generation uint64
+	settings   uint64
+}
+
+func (s *latencyService) autoProbeTokenLocked(seg latencySegment) (latencySegment, latencyAutoProbeToken, bool) {
+	if s == nil || s.h == nil {
+		return latencySegment{}, latencyAutoProbeToken{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var current *latencySegment
+	for i := range s.catalog.Segments {
+		candidate := s.catalog.Segments[i].normalized()
+		if candidate.ID != seg.ID {
+			continue
+		}
+		current = &candidate
+		break
+	}
+	if current == nil || !sameLatencySegment(*current, seg) ||
+		current.Paused || current.Offline || current.Unsupported || current.SkipDispatch {
+		return latencySegment{}, latencyAutoProbeToken{}, false
+	}
+	st := s.segments[current.ID]
+	if st == nil || st.Generation == 0 || st.Blocked || st.Key != current.Key {
+		return latencySegment{}, latencyAutoProbeToken{}, false
+	}
+	token := latencyAutoProbeToken{
+		revision:   s.catalog.Revision,
+		generation: st.Generation,
+		settings:   s.settingsGeneration,
+	}
+	return *current, token, true
+}
+
+func (s *latencyService) autoProbeTokenCurrent(id string, token latencyAutoProbeToken) bool {
+	s.mu.Lock()
+	if s.catalog.Revision != token.revision || s.settingsGeneration != token.settings {
+		s.mu.Unlock()
+		return false
+	}
+	st := s.segments[id]
+	if st == nil || st.Generation != token.generation || st.Blocked {
+		s.mu.Unlock()
+		return false
+	}
+	found := false
+	for i := range s.catalog.Segments {
+		candidate := s.catalog.Segments[i].normalized()
+		if candidate.ID == id && !candidate.Paused && !candidate.Offline && !candidate.Unsupported && !candidate.SkipDispatch && candidate.Key == st.Key {
+			found = true
+			break
+		}
+	}
+	s.mu.Unlock()
+	return found
+}
+
+func sameLatencySegment(a, b latencySegment) bool {
+	a = a.normalized()
+	b = b.normalized()
+	return a.ID == b.ID && a.ForwardID == b.ForwardID && a.UserID == b.UserID &&
+		a.TunnelID == b.TunnelID && a.TargetNodeID == b.TargetNodeID &&
+		a.EntryPort == b.EntryPort && a.Key == b.Key &&
+		a.Paused == b.Paused && a.Offline == b.Offline && a.Unsupported == b.Unsupported &&
+		a.SkipDispatch == b.SkipDispatch
 }
 
 // runProbe merges duplicate probes for the same key. The owner executes one
@@ -647,8 +885,7 @@ func (s *latencyService) runProbe(ctx context.Context, key latencyProbeKey, opts
 		if outcome.Status == latencyStatusOffline {
 			for _, st := range s.segments {
 				if st.Key.SourceNodeID == key.SourceNodeID {
-					st.Blocked = true
-					st.MinSeq = s.seq + 1
+					s.updateSegmentStateLocked(st, st.Key, true)
 				}
 			}
 		}
@@ -779,8 +1016,61 @@ func (h *Handler) validateLatencySegmentRuntime(ctx context.Context, seg latency
 	if seg.TargetNodeID > 0 && !h.nodeOnlineForLatency(seg.TargetNodeID) {
 		return false
 	}
-	current, err := h.latencySegmentTargetCurrent(seg)
-	return err == nil && current
+	current, err := h.latencySegmentTargetCurrentContext(ctx, seg)
+	if err != nil || !current {
+		return false
+	}
+	return h.latencySegmentEntryCurrent(seg)
+}
+
+func (h *Handler) latencySegmentEntryCurrent(seg latencySegment) bool {
+	if h == nil || h.repo == nil || seg.ForwardID <= 0 || seg.Key.SourceNodeID <= 0 || seg.EntryPort <= 0 {
+		return false
+	}
+	if _, busy := h.forwardUpdates.Load(seg.ForwardID); busy {
+		return false
+	}
+	forward, err := h.getForwardRecord(seg.ForwardID)
+	if err != nil || forward == nil {
+		return false
+	}
+	ports, err := h.repo.ListForwardPorts(seg.ForwardID)
+	if err != nil {
+		return false
+	}
+	entryExists := false
+	for _, port := range ports {
+		if port.NodeID == seg.Key.SourceNodeID && port.Port == seg.EntryPort {
+			entryExists = true
+			break
+		}
+	}
+	if !entryExists {
+		return false
+	}
+	entries, err := h.repo.ListNetworkChainEntries([]int64{forward.TunnelID})
+	if err != nil {
+		return false
+	}
+	protocol := ""
+	chainExists := false
+	for _, entry := range entries {
+		if entry.NodeID == seg.Key.SourceNodeID {
+			protocol = entry.Protocol
+			chainExists = true
+			break
+		}
+	}
+	if !chainExists {
+		return false
+	}
+	protocols := network.ProtocolsForChainProtocol(protocol)
+	for _, p := range protocols {
+		if p == network.ProtocolTCP {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Handler) checkLatencySegmentEligibility(seg latencySegment, nowMs int64) error {
@@ -829,6 +1119,16 @@ func (h *Handler) checkLatencySegmentEligibility(seg latencySegment, nowMs int64
 }
 
 func (h *Handler) latencySegmentTargetCurrent(seg latencySegment) (bool, error) {
+	return h.latencySegmentTargetCurrentContext(context.Background(), seg)
+}
+
+func (h *Handler) latencySegmentTargetCurrentContext(ctx context.Context, seg latencySegment) (bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	forward, err := h.getForwardRecord(seg.ForwardID)
 	if err != nil || forward == nil {
 		return false, errForwardNotFound
@@ -842,14 +1142,27 @@ func (h *Handler) latencySegmentTargetCurrent(seg latencySegment) (bool, error) 
 	if owner.RoleID != 0 {
 		dnsLookup := lookup
 		if !DisableSafeRemoteAddrCheckForTesting {
-			dnsLookup = h.realmDNS.forRender(lookup).lookup
+			dnsLookup = func(host string) ([]net.IP, error) {
+				return h.realmDNS.lookupContext(ctx, h.lookupForwardIPsContext, host)
+			}
+		} else {
+			dnsLookup = func(host string) ([]net.IP, error) {
+				return h.lookupForwardIPsContext(ctx, host)
+			}
 		}
 		prepared, err = prepareForwardForRuntimeWithOwner(forward, owner, dnsLookup)
 		if err != nil {
+			if ctx.Err() != nil {
+				return false, ctx.Err()
+			}
 			return false, err
 		}
 	}
-	return forwardContainsLatencyTarget(prepared.RemoteAddr, seg.Key, lookup), nil
+	contains := forwardContainsLatencyTarget(prepared.RemoteAddr, seg.Key, lookup)
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	return contains, nil
 }
 
 func (h *Handler) nodeOnlineForLatency(nodeID int64) bool {

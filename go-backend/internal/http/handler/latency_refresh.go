@@ -84,9 +84,30 @@ func (h *Handler) networkRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	now := svc.now()
+	if svc.manualRefreshRateLimited(userID, now) {
+		writeLatencyRefreshError(w, "network.refresh", errLatencyRefreshRateLimited)
+		return
+	}
+	releaseRequest, requestBusy := svc.beginManualRequest()
+	if requestBusy {
+		response.WriteJSON(w, response.OK(networkRefreshResponse{
+			Revision:  req.Revision,
+			SegmentID: req.SegmentID,
+			Result:    latencySegmentResult{Status: latencyStatusBusy, Message: "检测繁忙，请稍后重试"},
+		}))
+		return
+	}
+	defer releaseRequest()
 	catalog, err := svc.actorCatalogProvider(ctx, userID, roleID)
 	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
 		writeLatencyRefreshError(w, "network.refresh", err)
+		return
+	}
+	if err := ctx.Err(); err != nil {
 		return
 	}
 	if req.Revision == "" || req.Revision != catalog.Revision {
@@ -103,7 +124,7 @@ func (h *Handler) networkRefresh(w http.ResponseWriter, r *http.Request) {
 		writeLatencyRefreshError(w, "network.refresh", err)
 		return
 	}
-	now := svc.now()
+	now = svc.now()
 	projected := svc.segmentResult(seg, now, interval)
 	if projected.Status == latencyStatusPaused || projected.Status == latencyStatusOffline || projected.Status == latencyStatusUnsupported {
 		response.WriteJSON(w, response.OK(networkRefreshResponse{Revision: catalog.Revision, SegmentID: seg.ID, Result: projected}))
@@ -120,7 +141,7 @@ func (h *Handler) networkRefresh(w http.ResponseWriter, r *http.Request) {
 		writeLatencyRefreshError(w, "network.refresh", err)
 		return
 	}
-	current, err := h.latencySegmentTargetCurrent(seg)
+	current, err := h.latencySegmentTargetCurrentContext(ctx, seg)
 	if err != nil {
 		writeLatencyRefreshError(w, "network.refresh", err)
 		return
@@ -159,7 +180,7 @@ func (h *Handler) networkRefresh(w http.ResponseWriter, r *http.Request) {
 		if err := h.checkLatencySegmentEligibility(currentSeg, svc.now().UnixMilli()); err != nil {
 			return false
 		}
-		current, err := h.latencySegmentTargetCurrent(currentSeg)
+		current, err := h.latencySegmentTargetCurrentContext(checkCtx, currentSeg)
 		return err == nil && current
 	}
 	outcome, stored, err := svc.runProbe(ctx, seg.Key, latencyProbeOptions{AllowStore: allowStore})
@@ -171,6 +192,9 @@ func (h *Handler) networkRefresh(w http.ResponseWriter, r *http.Request) {
 	}
 	postCatalog, err := svc.actorCatalogProvider(ctx, userID, roleID)
 	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
 		writeLatencyRefreshError(w, "network.refresh", err)
 		return
 	}

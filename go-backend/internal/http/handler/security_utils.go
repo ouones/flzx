@@ -98,6 +98,33 @@ func (h *Handler) lookupForwardIPs(host string) ([]net.IP, error) {
 	return lookupForwardIPs(host)
 }
 
+func (h *Handler) lookupForwardIPsContext(ctx context.Context, host string) ([]net.IP, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if h != nil && h.forwardLookup != nil {
+		type lookupResult struct {
+			ips []net.IP
+			err error
+		}
+		done := make(chan lookupResult, 1)
+		go func() {
+			ips, err := h.forwardLookup(host)
+			done <- lookupResult{ips: ips, err: err}
+		}()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case result := <-done:
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return result.ips, result.err
+		}
+	}
+	return net.DefaultResolver.LookupIP(ctx, "ip", host)
+}
+
 func resolveSafeRemoteAddr(addr string, lookup func(string) ([]net.IP, error)) (string, error) {
 	if DisableSafeRemoteAddrCheckForTesting {
 		return addr, nil

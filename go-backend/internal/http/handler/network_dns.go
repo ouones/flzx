@@ -22,7 +22,6 @@ type networkLookupResult struct {
 type networkResolver struct {
 	h             *Handler
 	owners        map[int64]*model.User
-	dns           realmRenderDNS
 	disabled      bool
 	adminCache    map[string]networkLookupResult
 	seenByForward map[int64]map[string]struct{}
@@ -49,9 +48,6 @@ func (h *Handler) newNetworkResolver(forwards []model.NetworkForward) (*networkR
 		adminCache:    make(map[string]networkLookupResult),
 		seenByForward: make(map[int64]map[string]struct{}),
 	}
-	if !r.disabled {
-		r.dns = h.realmDNS.forRender(h.lookupForwardIPs)
-	}
 	return r, nil
 }
 
@@ -67,22 +63,34 @@ func (r *networkResolver) resolve(ctx context.Context, forwardID, ownerUserID in
 	if owner.RoleID == 0 {
 		key := strings.ToLower(host)
 		if cached, ok := r.adminCache[key]; ok {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 			return cached.ips, cached.err
 		}
-		ips, err := r.h.lookupForwardIPs(host)
-		var out []string
-		if err == nil {
-			out = normalizeResolvedIPStrings(ips)
+		ips, err := r.h.lookupForwardIPsContext(ctx, host)
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			r.adminCache[key] = networkLookupResult{err: err}
+			return nil, err
 		}
-		r.adminCache[key] = networkLookupResult{ips: out, err: err}
-		return out, err
+		out := normalizeResolvedIPStrings(ips)
+		r.adminCache[key] = networkLookupResult{ips: out}
+		return out, nil
 	}
 
-	lookup := r.h.lookupForwardIPs
-	if !r.disabled {
-		lookup = r.dns.lookup
+	var ips []net.IP
+	var err error
+	if r.disabled {
+		ips, err = r.h.lookupForwardIPsContext(ctx, host)
+	} else {
+		ips, err = r.h.realmDNS.lookupContext(ctx, r.h.lookupForwardIPsContext, host)
 	}
-	ips, err := lookup(host)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
 	if err != nil || len(ips) == 0 {
 		if err == nil {
 			err = fmt.Errorf("no DNS answer")

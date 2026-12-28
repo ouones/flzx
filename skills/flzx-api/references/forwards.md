@@ -67,7 +67,7 @@
 
 创建成功有时只返回空成功或 `warnings`，通过列表确认新规则和实际分配端口。更新前读取当前配置，保留未修改字段。用户配额与隧道授权见 [用户与配额](users-limits.md)。
 
-列表中的 `inIp` 展示入口地址及端口，`listenIp` 表示单入口配置的监听 IP，默认监听或多入口时为空字符串。每条规则另返回 `addressGeo`，以规范化主机名（不含端口、IPv6 不含方括号）为键，值为 `{"countryCode":"HK","countrySource":"manual"}` 形式的归属地。只包含当前用户在该规则中本来可见的入口和目标地址；来源可为 `manual`、`auto`、`private` 或 `unknown`。手动归属地只覆盖该服务器明确作为入口的地址，或唯一归属于该服务器、未被共享的目标 IP；共享 IP 不扩散手动修正。旗帜展示不影响地址复制，复制内容仍只包含原地址和端口。归属地数据来自随镜像打包的本地 DB-IP Country Lite 2026-12（IP Geolocation by DB-IP，https://db-ip.com，CC BY 4.0），页面提供 DB-IP 署名链接。创建或更新期间，列表可能临时返回 `savePending: true`。连接中断后，应等该标记消失，再核对名称、隧道、目标、指定的端口及监听 IP、策略和 PROXY Protocol 配置。仅凭 `updatedTime` 变化无法确认保存成功。
+列表中的 `inIp` 展示入口地址及端口，`listenIp` 表示单入口配置的监听 IP，默认监听或多入口时为空字符串。每条规则另返回 `addressGeo`，以规范化主机名（不含端口、IPv6 不含方括号）为键，值为 `{"countryCode":"HK","countrySource":"manual"}` 形式的归属地。只包含当前用户在该规则中本来可见的入口和目标地址；来源可为 `manual`、`auto`、`private` 或 `unknown`。普通用户只使用授权范围内（其可见规则入口节点）的手动归属地，隐藏节点的手动国家码不会通过目标唯一归属或监听地址旁路泄露；手动归属地覆盖其明确作为入口的地址，以及唯一归属于授权节点且未被共享的目标 IP，共享 IP 不扩散手动修正。旗帜展示不影响地址复制，复制内容仍只包含原地址和端口。归属地数据来自随镜像打包的本地 DB-IP Country Lite 2026-12（IP Geolocation by DB-IP，https://db-ip.com，CC BY 4.0），页面提供 DB-IP 署名链接。创建或更新期间，列表可能临时返回 `savePending: true`。连接中断后，应等该标记消失，再核对名称、隧道、目标、指定的端口及监听 IP、策略和 PROXY Protocol 配置。仅凭 `updatedTime` 变化无法确认保存成功。
 
 重新下发启用的规则时检查所属账号和授权的状态、到期时间及剩余流量。迁移需由新版 Agent 明确确认旧计数快照。确认前原计费归属会保留，查看 `warnings` 并等待重试。主控和 Agent 均升级后，节点可在重启后补交待结算回执，主控按节点和回执编号去重，入账后再确认。每批成功、待同步和失败数之和应等于该批去重后的请求项数。
 
@@ -89,9 +89,9 @@
 
 响应 `data` 包含：
 
-- `revision`：授权范围、规则、入口地址、目标解析、地区及状态计算出的版本。配置、端口、解析或授权变化都会改变版本；延迟结果不参与版本。
+- `revision`：授权范围、规则、入口地址、目标解析、地区及状态计算出的版本。配置、端口、解析、授权、到期/额度资格变化都会改变版本；未导致资格变化的流量累计上报和延迟结果不参与版本。
 - `nodes`：可见受管服务器引用，只含 `id`、`name`、`status` 和可选地区字段 `countryCode`/`countrySource`/`countryName`，不含密钥、备注或管理地址。地区按主地址自动识别或管理员手动指定计算。
-- `segments`：链路段，按「规则入口 × 配置目标 × 实际解析 IP」标识。`entry.id` 形如 `f<规则ID>-n<节点ID>-p<端口>`，`segment.id` 形如 `<entryId>-t<目标序号>-ip:<目标IP>:<目标端口>`（未解析域名使用 `host:<域名>:<端口>`）。字段包含规则/隧道引用、入口地址与协议 `protocols`/`tcpSupported`、原域名 `target.host` 与实际目标 `target.ip`、可选唯一归属 `target.nodeId`、`linkState`（`linked`/`terminal`/`ambiguous`/`unresolved`）和暂停状态。`entry` 与 `target` 都带 `countryCode`/`countrySource`：入口按实际监听地址并优先使用所属服务器的手动地区；目标按每个实际 IP 定位，仅在唯一命中一个带手动地区的下游入口，或 IP 唯一归属一台可见服务器时继承手动地区，共享 IP 不扩散手动修正，内网和未知分别返回 `private`/`unknown`。`target.host`/`target.raw` 保留原域名和端口，DNS 多地址以同一目标序号的多个实际 IP 段表示并带 `resolvedCount`，与配置的多目标分支（不同 `target.index`/`target.count`）区分。
+- `segments`：链路段，按「规则入口 × 配置目标 × 实际解析 IP」标识。`entry.id` 形如 `f<规则ID>-n<节点ID>-p<端口>`，`segment.id` 形如 `<entryId>-t<目标序号>-ip:<目标IP>:<目标端口>`（未解析域名使用 `host:<域名>:<端口>`）。字段包含规则/隧道引用、入口地址与协议 `protocols`/`tcpSupported`、原域名 `target.host` 与实际目标 `target.ip`、可选唯一归属 `target.nodeId`、`linkState`（`linked`/`terminal`/`ambiguous`/`unresolved`）和暂停状态。`entry` 与 `target` 都带 `countryCode`/`countrySource`：入口按实际监听地址并优先使用所属服务器的手动地区；目标按每个实际 IP 定位，仅在唯一命中一个带手动地区的下游入口，或 IP 唯一归属一台可见服务器时继承手动地区，共享 IP 不扩散手动修正，内网和未知分别返回 `private`/`unknown`。`target.host`/`target.raw` 保留原域名和端口，DNS 多地址以同一目标序号的多个实际 IP 段表示并带 `resolvedCount`，与配置的多目标分支（不同 `target.index`/`target.count`）区分。入口实际监听与 realm 渲染对齐：未绑定规则地址时按服务器 TCP/UDP 监听地址分别计算，TCP 与 UDP、IPv4 与 IPv6 分开匹配（`0.0.0.0` 不覆盖 IPv6，`::` 覆盖双栈）；显式协议 `udp`/`tcp` 时报告与实际渲染都只保留对应协议。
 - `links`：仅将上游 `upstreamSegmentId` 指向唯一命中的下游入口 `entryId`；多入口或域名歧义、协议不兼容时不建立关联。
 - `results`：以段引用为键的当前状态（`untested`/`ok`/`timeout`/`failed`/`busy`/`expired`/`paused`/`offline`/`unsupported`）、可空 `latencyMs` 和时间戳。
 
@@ -103,6 +103,6 @@
 
 - 成功响应的 `data` 为 `{"revision":"...","segmentId":"...","result":{...}}`，其中 `result` 与快照 `results` 中的结构一致。
 - `revision` 过期或探测期间配置变化返回业务码 `409`，应重新读取 `/api/v1/network/snapshot`；伪造或越权段统一返回「转发或段不存在」，不派发探测。
-- 快速刷新每个目标只做一次 TCP 建连（与自动调度复用结果）；原 `/api/v1/forward/diagnose` 完整诊断仍测四次。重复刷新在途同一目标会合并为一次探测，并按账号限流（滚动 60 秒内最多 30 次，超出返回 `429`；全局同时最多 16 个手动探测，超出返回 `busy` 状态）。
-- 延迟状态为 `untested`/`ok`/`timeout`/`failed`/`busy`/`expired`/`paused`/`offline`/`unsupported`；`latencyMs` 在无有效数值时为 `null`。失败会立即替换旧值；默认连续两个当前检测周期无新结果过期；暂停、离线、撤权、配额用尽或仅 UDP 段隐藏旧数值并按对应状态返回，恢复后等待新结果。旧节点只返回汇总错误时归类为 `failed`，不推断为超时。
+- 快速刷新每个目标只做一次 TCP 建连（与自动调度复用结果）；原 `/api/v1/forward/diagnose` 完整诊断仍测四次。重复刷新在途同一目标会合并为一次探测，并按账号限流（滚动 60 秒内最多 30 次探测，超出返回 `429`）；限流、昂贵请求并发预算和探测并发预算在构图/DNS 前检查，请求取消会传入构图和 DNS。全局同时最多 16 个手动请求/探测，超出返回 `busy` 状态；普通用户解析仍沿用其账号的公网地址校验、60 秒运行时 DNS 容错快照和单规则 64 个结果上限。
+- 延迟状态为 `untested`/`ok`/`timeout`/`failed`/`busy`/`expired`/`paused`/`offline`/`unsupported`；`latencyMs` 在无有效数值时为 `null`。失败会立即替换旧值；默认连续两个当前检测周期无新结果过期；暂停、离线、撤权、配额用尽或仅 UDP 段隐藏旧数值并按对应状态返回，恢复后等待新结果；同键段分别按各自资格投影，前端刷新以授权快照结果为准，不把单段状态盲写全部同键段。旧节点只返回汇总错误时归类为 `failed`，不推断为超时。
 - 未接入面板的外部目标仍按原权限检测；`paused`/`offline`/`unsupported` 段返回对应状态且不派发探测。

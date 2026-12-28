@@ -123,6 +123,7 @@ func (h *Handler) latencySegmentsFromSnapshot(snapshot network.Snapshot, now tim
 			UserID:       seg.UserID,
 			TunnelID:     seg.TunnelID,
 			TargetNodeID: targetNodeID,
+			EntryPort:    seg.Entry.Port,
 			Key:          key,
 			Paused:       seg.Paused || (seg.UserID > 0 && !eligible[pair]),
 			Offline:      offline,
@@ -140,16 +141,16 @@ func (h *Handler) latencyCatalogFromSnapshot(snapshot network.Snapshot, now time
 	}
 }
 
-func (h *Handler) buildLatencyActorCatalog(_ context.Context, userID int64, roleID int) (latencyCatalog, error) {
-	snapshot, err := h.buildNetworkSnapshot(userID, roleID, h.pendingLatencyForwardIDs())
+func (h *Handler) buildLatencyActorCatalog(ctx context.Context, userID int64, roleID int) (latencyCatalog, error) {
+	snapshot, err := h.buildNetworkSnapshotContext(ctx, userID, roleID, h.pendingLatencyForwardIDs())
 	if err != nil {
 		return latencyCatalog{}, err
 	}
 	return h.latencyCatalogFromSnapshot(snapshot, h.ensureLatency().now()), nil
 }
 
-func (h *Handler) buildLatencyAdminCatalog(_ context.Context) (latencyCatalog, error) {
-	snapshot, err := h.buildNetworkSnapshot(0, 0, h.pendingLatencyForwardIDs())
+func (h *Handler) buildLatencyAdminCatalog(ctx context.Context) (latencyCatalog, error) {
+	snapshot, err := h.buildNetworkSnapshotContext(ctx, 0, 0, h.pendingLatencyForwardIDs())
 	if err != nil {
 		return latencyCatalog{}, err
 	}

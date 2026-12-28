@@ -547,6 +547,7 @@ func mapForwardToRecord(f model.Forward) model.ForwardRecord {
 		TunnelID:             f.TunnelID,
 		RemoteAddr:           f.RemoteAddr,
 		Strategy:             defaultString(f.Strategy, "round"),
+		UpdatedTime:          f.UpdatedTime,
 		Status:               f.Status,
 		PauseReason:          f.PauseReason,
 		PausePending:         f.PausePending,

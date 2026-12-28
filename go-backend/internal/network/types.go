@@ -91,6 +91,7 @@ type SegmentResult struct {
 // Input is the data loaded inside one authorized read. The builder performs no
 // database access; DNS goes through Resolve so tests can supply fixed answers.
 type Input struct {
+	Context   context.Context
 	ActorID   int64
 	ActorRole int
 	ScopeKey  string

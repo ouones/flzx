@@ -565,7 +565,7 @@ func (h *Handler) forwardList(w http.ResponseWriter, r *http.Request) {
 		if changed && attempt == 0 {
 			continue
 		}
-		h.applyForwardGeo(items)
+		h.applyForwardGeo(items, roleID)
 		for _, item := range items {
 			if changed || pending[item["id"].(int64)] {
 				item["savePending"] = true

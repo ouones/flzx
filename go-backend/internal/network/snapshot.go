@@ -68,6 +68,22 @@ type resolvedTarget struct {
 // single-hop rules. It never mutates configuration and never drops a rule for a
 // graph ambiguity; ambiguous/unresolved targets stay visible as segments.
 func BuildSnapshot(in Input) Snapshot {
+	snap, _ := BuildSnapshotContext(in.Context, in)
+	return snap
+}
+
+// BuildSnapshotContext builds a snapshot while honoring cancellation during
+// graph composition and DNS resolution.
+func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
+	if ctx == nil {
+		ctx = in.Context
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return Snapshot{}, err
+	}
 	now := in.Now
 	if now <= 0 {
 		now = time.Now().UnixMilli()
@@ -79,6 +95,9 @@ func BuildSnapshot(in Input) Snapshot {
 
 	forwards := make([]Forward, 0, len(in.Forwards))
 	for _, f := range in.Forwards {
+		if err := ctx.Err(); err != nil {
+			return Snapshot{}, err
+		}
 		if in.ActorRole != 0 && f.UserID != in.ActorID {
 			continue
 		}
@@ -117,6 +136,9 @@ func BuildSnapshot(in Input) Snapshot {
 	index := make(map[entryKey][]entryCandidate)
 
 	for _, f := range forwards {
+		if err := ctx.Err(); err != nil {
+			return Snapshot{}, err
+		}
 		tunnel := in.Tunnels[f.TunnelID]
 		basePaused := f.Status != 1 || f.PausePending != 0
 		if tunnel.ID != 0 && tunnel.Status != 1 {
@@ -137,7 +159,9 @@ func BuildSnapshot(in Input) Snapshot {
 			}
 			bindIP := strings.TrimSpace(p.BindIP)
 			wildcard := bindIP == "" || isWildcardIP(bindIP)
-			addresses := entryAddresses(node, hasNode, bindIP, wildcard)
+			protocols := entryProtocols(p.Protocol)
+			addressesByProtocol := entryAddressesByProtocol(node, hasNode, bindIP, protocols)
+			addresses := unionProtocolAddresses(protocols, addressesByProtocol)
 			displayIP := ""
 			if !wildcard {
 				if addr, ok := normalizeIP(bindIP); ok {
@@ -147,7 +171,6 @@ func BuildSnapshot(in Input) Snapshot {
 			if displayIP == "" && len(addresses) > 0 {
 				displayIP = addresses[0]
 			}
-			protocols := entryProtocols(p.Protocol)
 			entryCountryCode, entryCountrySource := node.CountryCode, node.CountrySource
 			if in.ResolveLocation != nil && displayIP != "" {
 				loc := in.ResolveLocation(displayIP, p.NodeID)
@@ -169,7 +192,19 @@ func BuildSnapshot(in Input) Snapshot {
 				CountrySource: entryCountrySource,
 			}
 			state := &entryState{entry: entry, forward: f, paused: basePaused}
+			addressProtocols := make(map[string][]string)
+			for _, proto := range protocols {
+				for _, addr := range addressesByProtocol[proto] {
+					if !containsProtocol(addressProtocols[addr], proto) {
+						addressProtocols[addr] = append(addressProtocols[addr], proto)
+					}
+				}
+			}
 			for _, addr := range addresses {
+				ps := addressProtocols[addr]
+				if len(ps) == 0 {
+					continue
+				}
 				key := entryKey{addr: addr, port: p.Port}
 				exists := false
 				for _, existing := range index[key] {
@@ -179,7 +214,7 @@ func BuildSnapshot(in Input) Snapshot {
 					}
 				}
 				if !exists {
-					index[key] = append(index[key], entryCandidate{entryID: entryID, forwardID: f.ID, protocols: protocols})
+					index[key] = append(index[key], entryCandidate{entryID: entryID, forwardID: f.ID, protocols: ps})
 				}
 			}
 			entriesByForward[f.ID] = append(entriesByForward[f.ID], state)
@@ -214,9 +249,9 @@ func BuildSnapshot(in Input) Snapshot {
 		var ips []string
 		var err error
 		if in.ResolveFor != nil {
-			ips, err = in.ResolveFor(context.Background(), forwardID, ownerUserID, host, port)
+			ips, err = in.ResolveFor(ctx, forwardID, ownerUserID, host, port)
 		} else {
-			ips, err = resolver(context.Background(), host, port)
+			ips, err = resolver(ctx, host, port)
 		}
 		normalized := normalizeIPList(ips)
 		resolveCache[key] = normalized
@@ -229,6 +264,9 @@ func BuildSnapshot(in Input) Snapshot {
 	var links []Link
 
 	for _, f := range forwards {
+		if err := ctx.Err(); err != nil {
+			return Snapshot{}, err
+		}
 		tunnel := in.Tunnels[f.TunnelID]
 		tunnelName := strings.TrimSpace(f.TunnelName)
 		if tunnelName == "" {
@@ -237,6 +275,9 @@ func BuildSnapshot(in Input) Snapshot {
 		rawTargets := splitTargets(f.RemoteAddr)
 		parsedTargets := make([]resolvedTarget, 0, len(rawTargets))
 		for i, raw := range rawTargets {
+			if err := ctx.Err(); err != nil {
+				return Snapshot{}, err
+			}
 			host, port, err := parseTarget(raw)
 			rt := resolvedTarget{index: i, raw: raw, host: host, port: port}
 			if err != nil || port <= 0 {
@@ -263,15 +304,12 @@ func BuildSnapshot(in Input) Snapshot {
 			}
 			entry := es.entry
 			for _, rt := range parsedTargets {
+				if err := ctx.Err(); err != nil {
+					return Snapshot{}, err
+				}
 				linkState, downstreamEntryIDs := matchTarget(entry, rt, index)
 				// matchTarget returns one entry id per resolved IP when linked;
 				// otherwise a single state applies to all segments of this target.
-				if rt.kind == "domain" && len(rt.ips) == 0 {
-					seg := buildSegment(f, tunnelName, es, rt, len(parsedTargets), 0, "unresolved", entry.Protocols, nil, visibleNodes, nodeByAddress, in.ResolveLocation)
-					seg.ID = fmt.Sprintf("%s-t%d-host:%s:%d", entry.ID, rt.index, strings.ToLower(rt.host), rt.port)
-					segments = append(segments, seg)
-					continue
-				}
 				if len(rt.ips) == 0 {
 					seg := buildSegment(f, tunnelName, es, rt, len(parsedTargets), 0, "unresolved", entry.Protocols, nil, visibleNodes, nodeByAddress, in.ResolveLocation)
 					seg.ID = fmt.Sprintf("%s-t%d-host:%s:%d", entry.ID, rt.index, strings.ToLower(rt.host), rt.port)
@@ -362,7 +400,10 @@ func BuildSnapshot(in Input) Snapshot {
 	if snap.Nodes == nil {
 		snap.Nodes = []NodeRef{}
 	}
-	return snap
+	if err := ctx.Err(); err != nil {
+		return Snapshot{}, err
+	}
+	return snap, nil
 }
 
 func buildSegment(f Forward, tunnelName string, es *entryState, rt resolvedTarget, targetCount, ipIdx int, state string, protocols []string, actualIP *string, visibleNodes map[int64]Node, nodeByAddress map[string][]int64, resolveLocation func(string, int64) GeoLocation) Segment {
@@ -526,6 +567,12 @@ func compatibleCandidates(candidates []entryCandidate, protocols []string) []ent
 }
 
 func entryProtocols(explicit string) []string {
+	return ProtocolsForChainProtocol(explicit)
+}
+
+// ProtocolsForChainProtocol maps the stored chain protocol to actual L4
+// listeners. Empty/tls/unknown keep realm's historical TCP+UDP behavior.
+func ProtocolsForChainProtocol(explicit string) []string {
 	switch strings.ToLower(strings.TrimSpace(explicit)) {
 	case "udp", "udp-only", "udponly":
 		return []string{ProtocolUDP}
@@ -599,17 +646,83 @@ func normalizeIPList(values []string) []string {
 	return out
 }
 
-func entryAddresses(node Node, hasNode bool, bindIP string, wildcard bool) []string {
-	if !wildcard {
-		if ip, ok := normalizeIP(bindIP); ok {
-			return []string{ip}
+func entryAddressesByProtocol(node Node, hasNode bool, bindIP string, protocols []string) map[string][]string {
+	out := make(map[string][]string, len(protocols))
+	for _, proto := range protocols {
+		host := strings.TrimSpace(bindIP)
+		if host == "" {
+			if !hasNode {
+				out[proto] = nil
+				continue
+			}
+			host = protocolListenHost(node, proto)
 		}
+		out[proto] = addressesForListenHost(node, hasNode, host)
+	}
+	return out
+}
+
+func protocolListenHost(node Node, proto string) string {
+	tcpHost := strings.TrimSpace(node.TCPListenAddr)
+	if tcpHost == "" {
+		tcpHost = "[::]"
+	}
+	if proto == ProtocolTCP {
+		return tcpHost
+	}
+	udpHost := strings.TrimSpace(node.UDPListenAddr)
+	if udpHost == "" {
+		return tcpHost
+	}
+	return udpHost
+}
+
+func addressesForListenHost(node Node, hasNode bool, host string) []string {
+	host = strings.Trim(strings.TrimSpace(host), "[]")
+	if host == "" {
 		return nil
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		addr = addr.Unmap()
+		if !addr.IsUnspecified() {
+			return []string{addr.String()}
+		}
+		if !hasNode {
+			return nil
+		}
+		addrs := nodeAddresses(node)
+		if addr.Is4() {
+			out := make([]string, 0, len(addrs))
+			for _, item := range addrs {
+				if parsed, parseErr := netip.ParseAddr(item); parseErr == nil && parsed.Is4() {
+					out = append(out, item)
+				}
+			}
+			return out
+		}
+		return addrs
 	}
 	if !hasNode {
-		return nil
+		return []string{strings.ToLower(host)}
 	}
-	return nodeAddresses(node)
+	// Non-IP listen hosts are not produced by validation, but keep the actual
+	// configured host visible rather than silently expanding node addresses.
+	return []string{strings.ToLower(host)}
+}
+
+func unionProtocolAddresses(protocols []string, byProtocol map[string][]string) []string {
+	out := make([]string, 0)
+	seen := make(map[string]struct{})
+	for _, proto := range protocols {
+		for _, addr := range byProtocol[proto] {
+			if _, ok := seen[addr]; ok {
+				continue
+			}
+			seen[addr] = struct{}{}
+			out = append(out, addr)
+		}
+	}
+	return out
 }
 
 func nodeAddresses(n Node) []string {

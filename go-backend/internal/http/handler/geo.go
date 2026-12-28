@@ -71,6 +71,13 @@ type geoContext struct {
 }
 
 func (h *Handler) newGeoContext() *geoContext {
+	return h.newScopedGeoContext(nil)
+}
+
+// newScopedGeoContext keeps every node in the ownership index (so shared IPs
+// never inherit a manual override) but only exposes manual overrides for
+// authorized nodes. A nil set authorizes all nodes.
+func (h *Handler) newScopedGeoContext(allowed map[int64]bool) *geoContext {
 	ctx := &geoContext{
 		index:     geo.NewAddressIndex(h.geoDB, nil),
 		nodesByID: make(map[int64]map[string]interface{}),
@@ -88,9 +95,13 @@ func (h *Handler) newGeoContext() *geoContext {
 		}
 		ctx.nodesByID[id] = node
 		ownerIndex[id] = len(owners)
+		override := ""
+		if allowed == nil || allowed[id] {
+			override = mapString(node["countryOverride"])
+		}
 		owners = append(owners, geo.Owner{
 			NodeID:    id,
-			Override:  mapString(node["countryOverride"]),
+			Override:  override,
 			Addresses: nodeItemAddresses(node),
 		})
 	}
@@ -165,17 +176,10 @@ func nodeOwnsHost(node map[string]interface{}, bindIP, host string) bool {
 
 // applyForwardGeo adds per-address flags only for addresses already present in
 // the authorized forward rows. Unrelated servers are never returned.
-func (h *Handler) applyForwardGeo(items []map[string]interface{}) {
+func (h *Handler) applyForwardGeo(items []map[string]interface{}, actorRole int) {
 	if len(items) == 0 {
 		return
 	}
-	ctx := h.newGeoContext()
-	if len(ctx.nodesByID) == 0 {
-		return
-	}
-	index := ctx.index
-	nodesByID := ctx.nodesByID
-
 	ids := make([]int64, 0, len(items))
 	for _, item := range items {
 		if id := asInt64(item["id"], 0); id > 0 {
@@ -186,6 +190,23 @@ func (h *Handler) applyForwardGeo(items []map[string]interface{}) {
 	if err != nil {
 		return
 	}
+	var allowed map[int64]bool
+	if actorRole != 0 {
+		allowed = make(map[int64]bool)
+		for _, ports := range portsByForward {
+			for _, port := range ports {
+				if port.NodeID > 0 {
+					allowed[port.NodeID] = true
+				}
+			}
+		}
+	}
+	ctx := h.newScopedGeoContext(allowed)
+	if len(ctx.nodesByID) == 0 {
+		return
+	}
+	index := ctx.index
+	nodesByID := ctx.nodesByID
 	for _, item := range items {
 		id := asInt64(item["id"], 0)
 		ports := portsByForward[id]
