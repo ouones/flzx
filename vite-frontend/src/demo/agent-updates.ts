@@ -1,7 +1,7 @@
 import type { AgentStatus } from "@/api";
 
 // Isolated demo state. No installation commands or remote operations.
-const targetVersion = "1.0.6";
+const targetVersion = "1.0.7";
 const agents = new Map<number, AgentStatus>();
 const started = new Map<number, number>();
 
