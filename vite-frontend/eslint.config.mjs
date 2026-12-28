@@ -36,6 +36,7 @@ export default defineConfig([
     "**/*.config.js",
     "**/.DS_Store",
     "**/node_modules",
+    "**/components/globe/land-dots.ts",
     "**/coverage",
     "**/.next",
     "**/build",

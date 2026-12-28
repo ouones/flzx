@@ -151,6 +151,26 @@ export function NetworkPathView({
     [snapshot.segments],
   );
 
+  const visibleRuleCount = useMemo(() => {
+    if (!filterForwardIds) return model.totalRules;
+    const ids = new Set<number>();
+
+    for (const component of model.components) {
+      for (const level of component.levels) {
+        for (const group of level.groups) {
+          for (const member of group.members) {
+            if (filterForwardIds.has(member.forwardId)) {
+              ids.add(member.forwardId);
+            }
+          }
+        }
+      }
+    }
+
+    return ids.size;
+  }, [filterForwardIds, model]);
+  const hasFilter = Boolean(filterForwardIds);
+
   const toggleEntry = (entryId: string) => {
     setSelectedEntryId((current) => (current === entryId ? null : entryId));
   };
@@ -435,6 +455,32 @@ export function NetworkPathView({
     );
   };
 
+  const renderContextRule = (member: PathRuleEntry) => (
+    <div
+      key={member.entryId}
+      className="rounded-lg border border-dashed border-divider/80 px-2.5 py-1.5 text-[0.7rem] text-muted-data"
+      data-testid="network-context-rule"
+    >
+      <span className="block truncate font-medium text-default-700">
+        {member.forwardName}
+      </span>
+      <span className="block truncate">
+        {member.entry.nodeName} ·{" "}
+        {formatHostPort(member.entry.ip, member.entry.port)}
+        {" · "}
+        {tr("路径上下文")}
+      </span>
+    </div>
+  );
+
+  const renderGroupMember = (group: PathNodeGroup, member: PathRuleEntry) => {
+    if (filterForwardIds && !filterForwardIds.has(member.forwardId)) {
+      return renderContextRule(member);
+    }
+
+    return renderRule(member, { inCycle: group.kind === "cycle" });
+  };
+
   const renderGroup = (group: PathNodeGroup) => {
     if (group.kind === "cycle") {
       return (
@@ -454,14 +500,12 @@ export function NetworkPathView({
               })}
             </span>
           </div>
-          {group.members.map((member) => renderRule(member, { inCycle: true }))}
+          {group.members.map((member) => renderGroupMember(group, member))}
         </div>
       );
     }
 
-    return group.members.map((member) =>
-      renderRule(member, { inCycle: false }),
-    );
+    return group.members.map((member) => renderGroupMember(group, member));
   };
 
   if (model.components.length === 0) {
@@ -488,10 +532,15 @@ export function NetworkPathView({
           </Chip>
           <span className="text-muted-data">
             {tr("{rules} 条规则 · {entries} 个入口", {
-              rules: model.totalRules,
+              rules: visibleRuleCount,
               entries: entryCount,
             })}
           </span>
+          {hasFilter && (
+            <Chip color="default" size="sm" variant="flat">
+              {tr("保留路径上下文")}
+            </Chip>
+          )}
           {model.components.some((component) => component.hasCycle) && (
             <Chip color="warning" size="sm" variant="flat">
               {tr("存在循环")}

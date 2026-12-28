@@ -14,6 +14,12 @@ import {
 } from "@/api";
 import { BatchActionResultModal } from "@/components/batch-action-result-modal";
 import { GeoAttribution } from "@/components/country";
+import { NetworkGlobe } from "@/components/globe/network-globe";
+import {
+  buildGlobeModel,
+  selectionMatchesForward,
+  type GlobeSelection,
+} from "@/components/globe/model";
 import {
   EmptyHint,
   PageHeader,
@@ -95,6 +101,57 @@ export default function ForwardPage() {
     error: networkSnapshotError,
     reload: reloadNetworkSnapshot,
   } = useNetworkSnapshot();
+  const [globeSelection, setGlobeSelection] = useState<GlobeSelection | null>(
+    null,
+  );
+  const globeModel = useMemo(
+    () =>
+      buildGlobeModel({
+        servers: (networkSnapshot?.nodes ?? []).map((node) => ({
+          id: node.id,
+          name: node.name,
+          status: node.status,
+          countryCode: node.countryCode,
+          countrySource: node.countrySource,
+        })),
+        segments: networkSnapshot?.segments ?? [],
+        results: networkSnapshot?.results ?? {},
+      }),
+    [networkSnapshot],
+  );
+  const globeForwardIds = useMemo(
+    () =>
+      globeSelection
+        ? selectionMatchesForward(globeModel, globeSelection)
+        : null,
+    [globeModel, globeSelection],
+  );
+
+  useEffect(() => {
+    setGlobeSelection(null);
+  }, [tokenUserId, tokenRoleId]);
+
+  useEffect(() => {
+    if (!globeSelection || !networkSnapshot) return;
+    const valid =
+      globeSelection.kind === "region"
+        ? globeModel.regions.some(
+            (region) => region.regionCode === globeSelection.regionCode,
+          )
+        : globeSelection.kind === "server"
+          ? globeModel.servers.some(
+              (server) => server.id === globeSelection.serverId,
+            )
+          : globeSelection.kind === "line"
+            ? globeModel.lines.some(
+                (line) =>
+                  line.from === globeSelection.from &&
+                  line.to === globeSelection.to,
+              )
+            : globeModel.unlocatedServers.length > 0;
+
+    if (!valid) setGlobeSelection(null);
+  }, [globeModel, globeSelection, networkSnapshot]);
   const [loading, setLoading] = useState(true);
   const [forwards, setForwards] = useCachedState<Forward[]>(
     PAGE,
@@ -221,6 +278,7 @@ export default function ForwardPage() {
     tokenUserId,
     forwards,
     forwardOrder,
+    allowedForwardIds: globeForwardIds,
     refreshForwardList,
   });
 
@@ -520,6 +578,15 @@ export default function ForwardPage() {
         </div>
       )}
 
+      <NetworkGlobe
+        className="mb-3"
+        model={globeModel}
+        pageKey="forward"
+        scope={networkSnapshot?.scope}
+        selection={globeSelection}
+        onSelectionChange={setGlobeSelection}
+      />
+
       {forwards.length === 0 ? (
         <EmptyHint
           action={addAction}
@@ -532,6 +599,7 @@ export default function ForwardPage() {
             label: tr("清空条件"),
             onPress: () => {
               resetSearchParams();
+              setGlobeSelection(null);
             },
           }}
           text={tr("没有匹配的规则")}
