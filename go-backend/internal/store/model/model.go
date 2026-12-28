@@ -127,6 +127,7 @@ type Node struct {
 	ServerIPV4              sql.NullString `gorm:"column:server_ip_v4;type:varchar(100)"`
 	ServerIPV6              sql.NullString `gorm:"column:server_ip_v6;type:varchar(100)"`
 	ExtraIPs                sql.NullString `gorm:"column:extra_ips;type:text"`
+	CountryOverride         sql.NullString `gorm:"column:country_override;type:varchar(2)"`
 	Port                    string         `gorm:"type:text;not null"`
 	InterfaceName           sql.NullString `gorm:"column:interface_name;type:varchar(200)"`
 	Version                 sql.NullString `gorm:"type:varchar(100)"`
@@ -334,17 +335,18 @@ type ForwardPortRecord struct {
 // NodeRecord is a node view used by control plane.
 type NodeRecord struct {
 	ProtocolBlock
-	ID            int64
-	Name          string
-	ServerIP      string
-	ServerIPv4    string
-	ServerIPv6    string
-	ExtraIPs      string
-	Status        int
-	PortRange     string
-	TCPListenAddr string
-	UDPListenAddr string
-	InterfaceName string
+	ID              int64
+	Name            string
+	ServerIP        string
+	ServerIPv4      string
+	ServerIPv6      string
+	ExtraIPs        string
+	Status          int
+	PortRange       string
+	TCPListenAddr   string
+	UDPListenAddr   string
+	InterfaceName   string
+	CountryOverride string
 }
 
 type ChainNodeRecord struct {

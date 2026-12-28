@@ -179,3 +179,28 @@ func TestAdvanceNodeRenewalCyclesRejectsStaleScan(t *testing.T) {
 		})
 	}
 }
+
+func TestApplyAndRollbackNodePatchCountryOverride(t *testing.T) {
+	r := openTestNodeRepo(t)
+	override := sql.NullString{String: "US", Valid: true}
+	rb, err := r.ApplyNodePatch(1, NodePatch{CountryOverride: &override}, 2000)
+	if err != nil {
+		t.Fatalf("apply country override: %v", err)
+	}
+	got, _ := r.GetNodeByID(1)
+	if got == nil || !got.CountryOverride.Valid || got.CountryOverride.String != "US" || !rb.Changed.CountryOverride {
+		t.Fatalf("country override not applied: %+v %+v", got, rb.Changed)
+	}
+	// A newer manual value must survive rollback of the older patch.
+	newer := sql.NullString{String: "HK", Valid: true}
+	if _, err := r.ApplyNodePatch(1, NodePatch{CountryOverride: &newer}, 3000); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RollbackNodePatch(rb); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = r.GetNodeByID(1)
+	if got == nil || got.CountryOverride.String != "HK" {
+		t.Fatalf("rollback clobbered newer override: %+v", got)
+	}
+}

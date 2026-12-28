@@ -5,6 +5,7 @@ go 1.26.0
 require (
 	github.com/glebarez/sqlite v1.11.0
 	github.com/gorilla/websocket v1.5.3
+	github.com/oschwald/maxminddb-golang/v2 v2.10.1
 	github.com/pquerna/otp v1.5.0
 	golang.org/x/crypto v0.62.0
 	gorm.io/gorm v1.31.1

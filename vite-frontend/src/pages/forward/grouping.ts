@@ -350,6 +350,10 @@ export const mapForwardApiItems = (items: ForwardApiItem[]): Forward[] => {
     listenIp: forward.listenIp,
     inPort: forward.inPort ?? 0,
     remoteAddr: forward.remoteAddr || "",
+    addressGeo:
+      forward.addressGeo && typeof forward.addressGeo === "object"
+        ? forward.addressGeo
+        : undefined,
     strategy: typeof forward.strategy === "string" ? forward.strategy : "round",
     status: typeof forward.status === "number" ? forward.status : 0,
     inFlow: forward.inFlow ?? 0,

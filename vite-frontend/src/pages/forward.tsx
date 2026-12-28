@@ -13,6 +13,7 @@ import {
   userTunnel,
 } from "@/api";
 import { BatchActionResultModal } from "@/components/batch-action-result-modal";
+import { GeoAttribution } from "@/components/country";
 import {
   EmptyHint,
   PageHeader,
@@ -663,6 +664,7 @@ export default function ForwardPage() {
         title={batchResultModal.title}
         onOpenChange={handleBatchResultModalOpenChange}
       />
+      <GeoAttribution />
     </PageShell>
   );
 }

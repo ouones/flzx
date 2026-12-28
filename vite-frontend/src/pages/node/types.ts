@@ -18,6 +18,9 @@ export interface Node {
   tcpListenAddr?: string;
   udpListenAddr?: string;
   interfaceName?: string;
+  countryOverride?: string | null;
+  countryCode?: string;
+  countrySource?: string;
   blockHttp?: boolean;
   blockTls?: boolean;
   blockSocks?: boolean;
@@ -66,6 +69,8 @@ export interface NodeForm {
   blockSocks: boolean;
   interfaceName: string;
   extraIPs: string;
+  countryOverride: string;
+  countryManual: boolean;
 }
 
 export type NodeExpiryState =

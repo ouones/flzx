@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"go-backend/internal/geo"
 	"go-backend/internal/http/response"
 	"go-backend/internal/kernel"
 	"go-backend/internal/portrange"
@@ -34,21 +35,22 @@ const (
 )
 
 type nodeFieldVersions struct {
-	name          uint64
-	serverIP      uint64
-	serverIPV4    uint64
-	serverIPV6    uint64
-	port          uint64
-	interfaceName uint64
-	extraIPs      uint64
-	remark        uint64
-	expiryTime    uint64
-	renewalCycle  uint64
-	tcpListenAddr uint64
-	udpListenAddr uint64
-	blockHTTP     uint64
-	blockTLS      uint64
-	blockSOCKS    uint64
+	name            uint64
+	serverIP        uint64
+	serverIPV4      uint64
+	serverIPV6      uint64
+	port            uint64
+	interfaceName   uint64
+	extraIPs        uint64
+	remark          uint64
+	expiryTime      uint64
+	renewalCycle    uint64
+	tcpListenAddr   uint64
+	udpListenAddr   uint64
+	blockHTTP       uint64
+	blockTLS        uint64
+	blockSOCKS      uint64
+	countryOverride uint64
 }
 
 func (v *nodeFieldVersions) bump(mask repo.NodePatchMask) {
@@ -96,6 +98,9 @@ func (v *nodeFieldVersions) bump(mask repo.NodePatchMask) {
 	}
 	if mask.BlockSOCKS {
 		v.blockSOCKS++
+	}
+	if mask.CountryOverride {
+		v.countryOverride++
 	}
 }
 
@@ -191,18 +196,19 @@ func (l *nodeMutationLock) Release() {
 
 type nodeMutationInput struct {
 	model.ProtocolBlock
-	Name          string
-	ServerIP      string
-	ServerIPV4    interface{}
-	ServerIPV6    interface{}
-	PortSpec      string
-	InterfaceName string
-	ExtraIPs      interface{}
-	Remark        interface{}
-	ExpiryTime    sql.NullInt64
-	RenewalCycle  interface{}
-	TCPListenAddr string
-	UDPListenAddr string
+	Name            string
+	ServerIP        string
+	ServerIPV4      interface{}
+	ServerIPV6      interface{}
+	PortSpec        string
+	InterfaceName   string
+	ExtraIPs        interface{}
+	Remark          interface{}
+	ExpiryTime      sql.NullInt64
+	RenewalCycle    interface{}
+	TCPListenAddr   string
+	UDPListenAddr   string
+	CountryOverride interface{}
 }
 
 func optionalNodeStringField(req map[string]interface{}, key, typeErrMsg string) (string, bool, error) {
@@ -446,6 +452,23 @@ func parseNodeMutation(req map[string]interface{}, existing *model.Node) (nodeMu
 		out.UDPListenAddr = defaultString(udpVal, defaultNodeListenAddr)
 	}
 
+	countryVal, hasCountry, err := optionalNodeStringField(req, "countryOverride", "地区代码格式错误")
+	if err != nil {
+		return out, present, err
+	}
+	present.CountryOverride = hasCountry
+	if hasCountry {
+		normalized, normErr := geo.NormalizeCountryOverride(countryVal)
+		if normErr != nil {
+			return out, present, normErr
+		}
+		out.CountryOverride = nullableText(normalized)
+	} else if existing != nil {
+		out.CountryOverride = nullableText(nullStringTrimmed(existing.CountryOverride))
+	} else {
+		out.CountryOverride = nil
+	}
+
 	return out, present, nil
 }
 
@@ -519,7 +542,15 @@ func buildNodePatch(input nodeMutationInput, present repo.NodePatchMask) repo.No
 		v := input.BlockSOCKS
 		p.BlockSOCKS = &v
 	}
+	if present.CountryOverride {
+		v := nullStringFromValue(input.CountryOverride)
+		p.CountryOverride = &v
+	}
 	return p
+}
+
+func nodeNullStringEqual(a, b sql.NullString) bool {
+	return a.Valid == b.Valid && (!a.Valid || a.String == b.String)
 }
 
 func hasNodeFieldConflict(before, after *model.Node, beforeVer, afterVer nodeFieldVersions, present repo.NodePatchMask) bool {
@@ -573,6 +604,9 @@ func hasNodeFieldConflict(before, after *model.Node, beforeVer, afterVer nodeFie
 	if present.BlockSOCKS && (beforeVer.blockSOCKS != afterVer.blockSOCKS || before.BlockSOCKS != after.BlockSOCKS) {
 		return true
 	}
+	if present.CountryOverride && (beforeVer.countryOverride != afterVer.countryOverride || !nodeNullStringEqual(before.CountryOverride, after.CountryOverride)) {
+		return true
+	}
 	return false
 }
 
@@ -613,6 +647,7 @@ func (h *Handler) nodeCreate(w http.ResponseWriter, r *http.Request) {
 		input.UDPListenAddr,
 		inx,
 		input.ExtraIPs,
+		input.CountryOverride,
 	); err != nil {
 		response.WriteJSON(w, response.Err(-2, err.Error()))
 		return

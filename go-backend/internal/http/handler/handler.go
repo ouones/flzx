@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"go-backend/internal/auth"
+	"go-backend/internal/geo"
 	"go-backend/internal/http/middleware"
 	"go-backend/internal/http/response"
 	"go-backend/internal/security"
@@ -45,6 +46,7 @@ type Handler struct {
 	repo      *repo.Repository
 	jwtSecret string
 	wsServer  *ws.Server
+	geoDB     *geo.DB
 
 	quotaControlMu        sync.Mutex
 	forwardReplays        forwardReplayCache
@@ -122,6 +124,7 @@ func New(repo *repo.Repository, jwtSecret string, trusted ...netip.Prefix) *Hand
 		repo:                     repo,
 		jwtSecret:                jwtSecret,
 		wsServer:                 ws.NewServer(repo, jwtSecret),
+		geoDB:                    geo.Load(geoDBPath()),
 		nodeOnlineRedeployAt:     make(map[int64]time.Time),
 		nodeOnlineRedeployQueued: make(map[int64]struct{}),
 		nodeOnlineRedeploying:    make(map[int64]struct{}),
@@ -144,6 +147,12 @@ func New(repo *repo.Repository, jwtSecret string, trusted ...netip.Prefix) *Hand
 	})
 	h.wsServer.SetUserAuthStateLookup(h.GetUserAuthState)
 	return h
+}
+
+func (h *Handler) Close() {
+	if h != nil && h.geoDB != nil {
+		_ = h.geoDB.Close()
+	}
 }
 
 // storeNodeHostFacts keeps what a node's agent says about its machine.
@@ -470,6 +479,7 @@ func (h *Handler) nodeList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.applyNodeGeo(items)
 	for _, item := range items {
 		if item["status"] != 1 {
 			continue
@@ -527,6 +537,7 @@ func (h *Handler) forwardList(w http.ResponseWriter, r *http.Request) {
 		if changed && attempt == 0 {
 			continue
 		}
+		h.applyForwardGeo(items)
 		for _, item := range items {
 			if changed || pending[item["id"].(int64)] {
 				item["savePending"] = true

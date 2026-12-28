@@ -19,11 +19,8 @@ import {
 
 import { formatDate, ListGroup, ListRow } from "@/components/page-kit";
 import { useI18n } from "@/i18n";
-import {
-  formatInAddress,
-  formatRemoteAddress,
-  hasMultipleAddresses,
-} from "@/pages/forward/address";
+import { hasMultipleAddresses } from "@/pages/forward/address";
+import { InlineAddress } from "@/pages/forward/address-flags";
 import {
   buildTunnelGroupCollapseKey,
   buildTunnelGroupSortableId,
@@ -129,11 +126,22 @@ function ForwardSortableListRow({
           }
           footer={
             <div className="forward-address flex flex-wrap items-baseline gap-x-1 gap-y-0.5 text-xs tabular-nums text-muted-data [overflow-wrap:anywhere] sm:gap-x-[1ch] sm:font-mono sm:text-[0.8125rem] @min-[44rem]:justify-center">
-              <span>
-                {formatInAddress(forward.inIp, forward.inPort) || "-"}
+              <span className="min-w-0 max-w-full">
+                <InlineAddress
+                  locations={forward.addressGeo}
+                  mode="in"
+                  port={forward.inPort}
+                  value={forward.inIp}
+                />
               </span>
-              <span>
-                →&nbsp;{formatRemoteAddress(forward.remoteAddr) || "-"}
+              <span className="inline-flex min-w-0 max-w-full items-center gap-1">
+                →&nbsp;
+                <InlineAddress
+                  locations={forward.addressGeo}
+                  mode="remote"
+                  port={null}
+                  value={forward.remoteAddr}
+                />
               </span>
             </div>
           }
@@ -331,8 +339,19 @@ export function ForwardTableView({
                   {forward.tunnelName || UNCATEGORIZED_FORWARD_TUNNEL_NAME}
                 </td>
                 <td className="max-w-[18rem] px-3 py-2.5 font-mono text-muted-data [overflow-wrap:anywhere]">
-                  {formatInAddress(forward.inIp, forward.inPort) || "-"} →{" "}
-                  {formatRemoteAddress(forward.remoteAddr) || "-"}
+                  <InlineAddress
+                    locations={forward.addressGeo}
+                    mode="in"
+                    port={forward.inPort}
+                    value={forward.inIp}
+                  />{" "}
+                  →{" "}
+                  <InlineAddress
+                    locations={forward.addressGeo}
+                    mode="remote"
+                    port={null}
+                    value={forward.remoteAddr}
+                  />
                 </td>
                 <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-foreground">
                   {formatTraffic(getForwardDisplayFlow(forward))}

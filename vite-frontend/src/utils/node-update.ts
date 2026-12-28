@@ -5,9 +5,16 @@ export interface NodeEditSnapshot {
   node: Node;
 }
 
-export function nodeFields({ id: _id, serverHost, ...form }: NodeForm) {
+export function nodeFields({
+  id: _id,
+  serverHost,
+  countryManual,
+  countryOverride,
+  ...form
+}: NodeForm) {
   return {
     ...form,
+    countryOverride: countryManual ? countryOverride.trim().toUpperCase() : "",
     remark: form.remark.trim(),
     serverIp:
       form.serverIpV4.trim() || form.serverIpV6.trim() || serverHost.trim(),

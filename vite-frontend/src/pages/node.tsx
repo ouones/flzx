@@ -92,6 +92,7 @@ import {
 } from "@/pages/node/agent-update-modal";
 import { inProgress, updateLabel } from "@/pages/node/agent-update";
 import { NodeRow } from "@/pages/node/node-row";
+import { CountryBadge, GeoAttribution } from "@/components/country";
 import {
   NodeCard,
   NodeTable,
@@ -174,6 +175,8 @@ export default function NodePage({
     blockSocks: false,
     interfaceName: "",
     extraIPs: "",
+    countryOverride: "",
+    countryManual: false,
   });
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -502,6 +505,13 @@ export default function NodePage({
       newErrors.port = portValidation.error || "端口格式错误";
     }
 
+    if (
+      form.countryManual &&
+      !/^[A-Za-z]{2}$/.test(form.countryOverride.trim())
+    ) {
+      newErrors.countryOverride = "请选择有效的两位地区代码";
+    }
+
     setErrors(newErrors);
 
     return Object.keys(newErrors).length === 0;
@@ -544,6 +554,8 @@ export default function NodePage({
       blockTls: !!node.blockTls,
       blockSocks: !!node.blockSocks,
       extraIPs: node.extraIPs || "",
+      countryOverride: node.countryOverride || "",
+      countryManual: Boolean(node.countryOverride),
     };
 
     setEditSnapshot({ node, form: initial });
@@ -735,6 +747,8 @@ export default function NodePage({
       blockSocks: false,
       interfaceName: "",
       extraIPs: "",
+      countryOverride: "",
+      countryManual: false,
     });
     setErrors({});
   };
@@ -1385,6 +1399,14 @@ export default function NodePage({
                   .filter(Boolean)
                   .join(" / ") || node.serverIp.trim(),
               ],
+              [
+                "归属地",
+                <CountryBadge
+                  key="country"
+                  code={node.countryCode}
+                  source={node.countrySource}
+                />,
+              ],
               ["版本", node.version || "未知"],
               ...(online && node.systemInfo
                 ? ([["已运行", formatUptime(node.systemInfo.uptime)]] as Array<
@@ -1544,6 +1566,7 @@ export default function NodePage({
         setIsFilterModalOpen={setIsFilterModalOpen}
         setNodeFilterMode={setNodeFilterMode}
       />
+      <GeoAttribution />
     </PageShell>
   );
 }

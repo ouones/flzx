@@ -1,8 +1,13 @@
+import type { GeoLocation } from "@/lib/regions";
+
 export interface NodeApiItem {
   id: number;
   name: string;
   status: number;
   inx?: number;
+  countryOverride?: string | null;
+  countryCode?: string;
+  countrySource?: string;
   /** Why the agent cannot use nftables (no permission, not installed). */
   nftError?: string;
   remark?: string;
@@ -40,6 +45,7 @@ export interface ForwardApiItem {
   strategy?: string;
   inPort?: number;
   remoteAddr?: string;
+  addressGeo?: Record<string, GeoLocation>;
   inFlow?: number;
   outFlow?: number;
   rawInFlow?: number;
@@ -241,6 +247,7 @@ export interface NodeMutationPayload {
   blockTls?: boolean;
   blockSocks?: boolean;
   interfaceName?: string;
+  countryOverride?: string;
 }
 
 export interface TunnelChainNodePayload {

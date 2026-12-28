@@ -2,6 +2,7 @@ import { Fragment, memo, type ReactNode } from "react";
 import { GripVertical } from "lucide-react";
 
 import { Chip } from "@/shadcn-bridge/heroui/chip";
+import { CountryBadge } from "@/components/country";
 import { ListRow } from "@/components/page-kit";
 import { useI18n } from "@/i18n";
 import { getConnectionStatusMeta } from "@/pages/node/display";
@@ -65,11 +66,18 @@ const NodeRowContent = memo(function NodeRowContent({
   // The machine right after the agent version, before the uptime, so a
   // narrow row truncates the uptime first.
   const host = hostSummary(node);
-  const metaParts: ReactNode[] = meta.filter(Boolean);
+  const metaParts: ReactNode[] = [
+    <CountryBadge
+      key="country"
+      code={node.countryCode}
+      source={node.countrySource}
+    />,
+    ...meta.filter(Boolean),
+  ];
 
   if (host) {
     metaParts.splice(
-      Math.min(2, metaParts.length),
+      Math.min(3, metaParts.length),
       0,
       <span key="host" title={host.full}>
         {host.short}

@@ -32,6 +32,8 @@ const opened: NodeEditSnapshot = {
     blockSocks: false,
     interfaceName: "",
     extraIPs: "",
+    countryOverride: "",
+    countryManual: false,
   },
 };
 
@@ -106,4 +108,36 @@ test("switching from a legacy IP to a host guards the stored address columns", (
   assert.equal(create.blockTls, false);
   assert.equal("expected" in create, false);
   assert.equal("serverHost" in create, false);
+});
+
+test("country override round-trips manual and restores auto explicitly", () => {
+  const manual = { ...opened.form, countryManual: true, countryOverride: "us" };
+  const create = nodeFields(manual);
+
+  assert.equal(create.countryOverride, "US");
+  assert.equal("countryManual" in create, false);
+
+  const openedManual: NodeEditSnapshot = {
+    ...opened,
+    node: { ...opened.node, countryOverride: "HK" },
+    form: { ...opened.form, countryManual: true, countryOverride: "HK" },
+  };
+
+  assert.deepEqual(nodeEditPayload(manual, openedManual), {
+    id: 7,
+    countryOverride: "US",
+    expected: { countryOverride: "HK" },
+  });
+  const auto = { ...openedManual.form, countryManual: false };
+  const restore = nodeEditPayload(auto, openedManual);
+
+  assert.deepEqual(restore, {
+    id: 7,
+    countryOverride: "",
+    expected: { countryOverride: "HK" },
+  });
+  assert.deepEqual(nodeEditPayload(openedManual.form, openedManual), {
+    id: 7,
+    expected: {},
+  });
 });

@@ -1,6 +1,7 @@
 import { GripVertical } from "lucide-react";
 import { memo } from "react";
 
+import { CountryBadge } from "@/components/country";
 import { useI18n } from "@/i18n";
 import { getConnectionStatusMeta } from "@/pages/node/display";
 import { formatSpeed, formatUptime } from "@/pages/node/format";
@@ -170,6 +171,9 @@ const NodeCardBody = memo(function NodeCardBody({
               </span>
             )}
           </div>
+        </div>
+        <div className="pl-4 text-xs text-muted-data">
+          <CountryBadge code={node.countryCode} source={node.countrySource} />
         </div>
         <div className="flex items-center justify-between gap-2 text-xs text-muted-data">
           <span className="truncate font-mono" title={address}>
@@ -416,6 +420,12 @@ export function NodeTable({
                         {expiryMeta.label}
                       </Chip>
                     )}
+                  </div>
+                  <div className="pl-4 text-xs text-muted-data">
+                    <CountryBadge
+                      code={node.countryCode}
+                      source={node.countrySource}
+                    />
                   </div>
                   <div className="truncate pl-4 font-mono text-xs text-muted-data">
                     {address}

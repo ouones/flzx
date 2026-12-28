@@ -1,4 +1,5 @@
 import type { BatchOperationFailure, PortRange } from "@/api/types";
+import type { GeoLocation } from "@/lib/regions";
 
 /** Shapes used by the forward page. */
 export interface Forward {
@@ -11,6 +12,7 @@ export interface Forward {
   listenIp?: string;
   inPort: number;
   remoteAddr: string;
+  addressGeo?: Record<string, GeoLocation>;
   interfaceName?: string;
   strategy: string;
   status: number;
@@ -53,6 +55,9 @@ export interface Node {
   serverIpV4?: string;
   serverIpV6?: string;
   extraIPs?: string;
+  countryOverride?: string | null;
+  countryCode?: string;
+  countrySource?: string;
 }
 
 export interface ForwardForm {

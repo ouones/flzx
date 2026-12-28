@@ -329,3 +329,42 @@ func TestUpgradeV11WithBusinessRowsAndRevokedSessions(t *testing.T) {
 		t.Fatal("revoked session survived restart")
 	}
 }
+
+func TestUpgradeV12NodeCountryOverride(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "country.db")
+	r, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := model.Node{Name: "existing", ServerIP: "192.0.2.1", Secret: "fixture", Port: "10000"}
+	if err := r.DB().Create(&n).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := r.DB().Exec("ALTER TABLE node DROP COLUMN country_override").Error; err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+
+	r, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.GetNodeByID(n.ID)
+	if err != nil || got == nil || got.Name != n.Name || got.CountryOverride.Valid {
+		t.Fatalf("first upgrade: %+v err=%v", got, err)
+	}
+	if err := r.DB().Exec("UPDATE node SET country_override = ? WHERE id = ?", "HK", n.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+
+	r, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	got, err = r.GetNodeByID(n.ID)
+	if err != nil || got == nil || !got.CountryOverride.Valid || got.CountryOverride.String != "HK" {
+		t.Fatalf("reopen lost override: %+v err=%v", got, err)
+	}
+}

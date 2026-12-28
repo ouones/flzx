@@ -27,6 +27,10 @@
 
 可维护 `serverIpV4`、`serverIpV6`、`extraIPs`、`tcpListenAddr`、`udpListenAddr`、`interfaceName`、`remark`、`expiryTime`、`renewalCycle`。续期周期可为 `month`、`quarter`、`year` 或 `<n>m` / `<n>y`。
 
+`countryOverride` 是可选的手动归属地（两位 ISO 3166-1 alpha-2 地区码，自动转为大写，如 `HK`、`US`）。创建时可省略；更新时省略保留原值，传空字符串或 `null` 恢复自动识别，非法值整次写入失败。只有管理员有权写入。仅修改归属地不会重新下发转发配置或重启节点，更换服务器 IP 也会保留手动值。
+
+`/api/v1/node/list` 额外返回 `countryOverride`（自动时为 `null`）、`countryCode`（有效两位地区码，未定位为空字符串）和 `countrySource`（`manual`、`auto`、`private`、`unknown`）。自动识别按 `serverIpV4` → `serverIpV6` → `serverIp` 选择主地址；内网显示 `private`，本地面向数据的归属地库缺失或损坏时自动结果为 `unknown`，手动归属地和服务器管理仍可用。归属地来自随镜像打包并校验摘要的本地 DB-IP Country Lite MMDB，运行时不向外部服务查询 IP。
+
 管理员通过 `/api/v1/node/update` 设置 `blockHttp`、`blockTls`、`blockSocks`。三者为 JSON 布尔值，`true` 表示屏蔽，省略保留原值，传数字、字符串或 `null` 会报错。创建时默认全关，开启须等服务器上线后单独更新。修改为非空策略时会检查在线 Agent 能力。全部关闭可离线保存，留意返回的 `warnings`。更改会重新加载该服务器全部 TCP 转发并可能断开已有连接，UDP 不受影响。
 
 ```json
