@@ -1,0 +1,149 @@
+{
+  "old_paneld_sha256": "b55c0af7cd443e28685fa832ce8e15681dec6fbdbc5d307e198ca843557b2e2c",
+  "new_paneld_sha256": "61344738b421c3dde77b3f0927de3d76cb233f1878b8c97d865c6b1a02b1437c",
+  "old_schema_version": 12,
+  "schema_version": 12,
+  "version_1_1_0_snapshot": {
+    "scope": "full",
+    "nodes": [
+      {
+        "id": 1,
+        "name": "HK-120",
+        "countryCode": "HK",
+        "countrySource": "auto"
+      },
+      {
+        "id": 2,
+        "name": "SG-150",
+        "countryCode": "SG",
+        "countrySource": "manual"
+      }
+    ],
+    "externalNodes": [],
+    "segments": [
+      {
+        "id": "f2-n2-p30001-t0-ip:198.51.100.33:40001",
+        "forwardId": 2,
+        "linkState": "terminal",
+        "entryCountry": "SG",
+        "targetCountry": "US"
+      },
+      {
+        "id": "f1-n1-p10001-t0-ip:198.51.100.12:20001",
+        "forwardId": 1,
+        "linkState": "terminal",
+        "entryCountry": "HK",
+        "targetCountry": "JP"
+      }
+    ],
+    "links": [],
+    "results": {
+      "f1-n1-p10001-t0-ip:198.51.100.12:20001": {
+        "status": "untested",
+        "latencyMs": null
+      },
+      "f2-n2-p30001-t0-ip:198.51.100.33:40001": {
+        "status": "untested",
+        "latencyMs": null
+      }
+    }
+  },
+  "upgraded_snapshot": {
+    "scope": "full",
+    "nodes": [
+      {
+        "id": 1,
+        "name": "HK-120",
+        "countryCode": "HK",
+        "countrySource": "auto"
+      },
+      {
+        "id": 2,
+        "name": "SG-150",
+        "countryCode": "SG",
+        "countrySource": "manual"
+      }
+    ],
+    "externalNodes": [
+      {
+        "host": "198.51.100.12",
+        "ports": [
+          20001
+        ],
+        "countryCode": "JP",
+        "countryName": "日本"
+      },
+      {
+        "host": "198.51.100.33",
+        "ports": [
+          40001
+        ],
+        "countryCode": "US",
+        "countryName": "美国"
+      }
+    ],
+    "segments": [
+      {
+        "id": "f2-n2-p30001-t0-ip:198.51.100.33:40001",
+        "forwardId": 2,
+        "linkState": "terminal",
+        "entryCountry": "SG",
+        "targetCountry": "US"
+      },
+      {
+        "id": "f1-n1-p10001-t0-ip:198.51.100.12:20001",
+        "forwardId": 1,
+        "linkState": "terminal",
+        "entryCountry": "HK",
+        "targetCountry": "JP"
+      }
+    ],
+    "links": [],
+    "results": {
+      "f1-n1-p10001-t0-ip:198.51.100.12:20001": {
+        "status": "untested",
+        "latencyMs": null
+      },
+      "f2-n2-p30001-t0-ip:198.51.100.33:40001": {
+        "status": "untested",
+        "latencyMs": null
+      }
+    }
+  },
+  "marker": {
+    "id": 1,
+    "upstreamForwardId": 1,
+    "downstreamEntryId": "f2-n2-p30001",
+    "upstreamTarget": "198.51.100.12:20001",
+    "restarts": true,
+    "renamePreserved": true,
+    "unmarked": true
+  },
+  "checks": {
+    "schema_version_preserved": true,
+    "port_link_table_added": true,
+    "existing_tables_preserved": true,
+    "old_user_session_valid_after_upgrade": true,
+    "forwards_and_billing_preserved": true,
+    "user_package_flows_preserved": true,
+    "latency_settings_preserved": true,
+    "upgrade_shows_four_regions_without_resave": true,
+    "upgrade_shows_two_servers_two_external_nodes": true,
+    "external_nodes_jp_us_and_managed_counts": true,
+    "no_inferred_middle_link_before_mark": true,
+    "ordinary_user_hidden_scope_and_no_leak": true,
+    "ordinary_user_cannot_read_candidates": true,
+    "candidate_list_contains_downstream_entry": true,
+    "ordinary_user_cannot_create_cross_owner_link": true,
+    "marker_created_with_manual_fields": true,
+    "marking_preserves_rules_and_billing": true,
+    "marking_preserves_segments_nodes_external_and_probe_results": true,
+    "ordinary_user_cannot_delete_marker": true,
+    "session_survives_panel_restart": true,
+    "marker_survives_panel_restart": true,
+    "rename_preserves_marker": true,
+    "unmark_splits_paths_without_side_effects": true
+  },
+  "failures": [],
+  "ok": true
+}

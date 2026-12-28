@@ -17,11 +17,32 @@ GEO_DB=/path/to/country.mmdb \
 tests/acceptance/run_panel_billing.sh tests/acceptance/results/panel-billing.json
 ```
 
-脚本构建当前 `paneld` 和 Go overlay 节点助手（复用 Agent 的真实上报与 `kernel.Manager`），为两个节点各建独立 netns 和 nftables 表，经 Linux bridge 连接面板。覆盖普通倍率、零倍率、单向、双向、两个上游汇入同一共享下游、PROXY v1、落地下游关闭（上游成功 + 下游失败）、配额耗尽暂停和手动刷新限流。结果文件应满足 `ok: true`、`failures: []`，且 `rate_limit_codes` 前 30 项为 0、第 31 项为 429。
+脚本构建当前 `paneld` 和 Go overlay 节点助手（复用 Agent 的真实上报与 `kernel.Manager`），为两个节点各建独立 netns 和 nftables 表，经 Linux bridge 连接面板。覆盖普通倍率、零倍率、单向、双向、两个上游汇入同一共享下游、PROXY v1、落地下游关闭（上游成功 + 下游失败）、配额耗尽暂停和手动刷新限流，并在真实流量与 nftables 计数上比较创建/解除端口互联标记前后的规则、探测结果、流量、计费与落地连接数。结果文件应满足 `ok: true`、`failures: []`、`port_link.ok: true`，且 `rate_limit_codes` 前 30 项为 0、第 31 项为 429。
 
-### 1.2 1.0.6 Agent 兼容复跑（源码 `1201cc7`）
+### 1.2 1.1.0 Agent 兼容复跑（源码标签 `1.1.0`）
 
-以下命令在临时目录检出 1.0.6 Agent 源码，只编译当前面板和旧版节点助手，不改变当前工作树：
+以下命令在临时目录导出 1.1.0 源码，只编译**当前面板**和旧版节点助手，不改变当前工作树：
+
+```bash
+OLD_AGENT_ROOT=$(mktemp -d)
+OLD_AGENT_DIR="$OLD_AGENT_ROOT/agent-1.1.0"
+mkdir -p "$OLD_AGENT_DIR"
+git archive 1.1.0 | tar -x -C "$OLD_AGENT_DIR"
+printf '{"Replace":{"%s/go-agent/internal/agent/acceptance_node_test.go":"%s/tests/acceptance/node_helper_test.go"}}\n' \
+  "$OLD_AGENT_DIR" "$PWD" > "$OLD_AGENT_ROOT/overlay.json"
+(cd "$OLD_AGENT_DIR/go-agent" && go test -c -overlay="$OLD_AGENT_ROOT/overlay.json" ./internal/agent -o "$OLD_AGENT_ROOT/node.test")
+(cd go-backend && go build -o "$OLD_AGENT_ROOT/paneld" ./cmd/paneld)
+unshare --user --net --map-root-user --fork env FLZX_ACCEPTANCE_NS=1 \
+  python3 tests/acceptance/panel_billing.py \
+  --paneld "$OLD_AGENT_ROOT/paneld" --node-bin "$OLD_AGENT_ROOT/node.test" \
+  --realm "$REALM" --geo-db "${GEO_DB:-}" \
+  --output tests/acceptance/results/panel-billing-old-agent-1.1.0.json
+rm -rf "$OLD_AGENT_ROOT"
+```
+
+### 1.3 1.0.6 Agent 兼容复跑（源码 `1201cc7`）
+
+沿用同一流程，将源码基线改为 `1201cc7`，结果写入 `panel-billing-old-agent-1.0.6.json`：
 
 ```bash
 OLD_AGENT_ROOT=$(mktemp -d)
@@ -46,11 +67,23 @@ rm -rf "$OLD_AGENT_ROOT"
 # 8 项建库、升级、重复启动与备份恢复测试
 (cd go-backend && go test ./internal/store/repo -run 'Test(FreshSchemaRefusesUnversionedNodeWithoutChangingIt|OpenPreservesUnsupportedForwardDatabase|OpenCreatesOnlyCoreSQLiteTables|OpenRestartsCurrentSchemaAndRejectsDifferentVersion|UpgradeV12NodeProtocolBlock|UpgradeV11WithBusinessRowsAndRevokedSessions|UpgradeV12NodeCountryOverride|BackupRestorePreservesForwardNetworkData)' -v -count=1)
 
+# 真实路由/权限/探测命令与 SQLite：端口互联不改变规则、探测、流量及计费
+(cd go-backend && go test ./tests/contract -run TestNetworkPortLinkAcceptanceNoRuleProbeTrafficOrBillingChanges -v -count=1)
+
 # 后端全量测试与静态检查
 (cd go-backend && go vet ./... && go test -count=1 ./...)
 ```
 
 跨月流量重置只在单元测试中使用可控时钟验证，没有等待真实自然月切换。
+
+### 2.1 从真实 1.1.0 标签持久升级与主控重启
+
+脚本用 `git archive 1.1.0` 构建真实 1.1.0 面板，通过其接口创建节点（自动/手动归属地）、隧道、用户、两条完整 IX 规则、浏览器会话、流量计费数据和延迟设置，停止后用当前面板在同一 SQLite 文件上启动并重复重启。验证原有表行和会话保留、升级后无需重存规则即显示四个地区/两台服务器/两个外部节点、普通用户不可见隐藏配置、对角色的候选/写权限限制、端口互联在重启和改名后保留、解除后路径分开且规则/探测结果/流量/计费不变。默认使用仓库自带四地区样例 MMDB，不需要真实节点或网络命名空间，也不接触生产数据：
+
+```bash
+tests/acceptance/run_upgrade_1.1.0.sh \
+  tests/acceptance/results/upgrade-from-1.1.0.json
+```
 
 ## 3. 负载测量
 
@@ -80,10 +113,10 @@ python tests/acceptance/frontend_load.py \
 ```bash
 (cd vite-frontend && pnpm install --frozen-lockfile)
 
-# Node 单元测试（71 项）
+# Node 单元测试（87 项）
 (cd vite-frontend && bash -c 'shopt -s globstar nullglob; files=(src/pages/forward/**/*.test.ts src/pages/forward/**/*.test.js src/pages/forward/**/*.test.mjs src/utils/**/*.test.ts); node --experimental-strip-types --test "${files[@]}" scripts/nginx-csp.test.mjs')
 
-# 生产构建与离线演示浏览器检查（7 admin + 3 user 页面）
+# 生产构建与离线演示浏览器检查（7 admin + 3 user 页面；含外部节点、旗帜与端口互联流程）
 (cd vite-frontend && pnpm run build)
 (cd vite-frontend && VITE_DEMO=true VITE_BASE=/flzx/demo/ pnpm exec vite build --outDir dist-demo && node scripts/demo/check.mjs dist-demo)
 ```
@@ -93,8 +126,8 @@ Playwright 端到端测试的依赖安装与手动运行方式见 [`tests/e2e/RE
 ```bash
 cd tests/e2e
 
-# 正常组（37 项）：API、导航、完整路径、地球、权限与大快照
-python with_server.py -- pytest test_api.py test_dashboard.py::TestNavigation test_forward_network.py test_network_globe.py test_user_permissions.py
+# 正常组（56 项）：API、导航、完整路径、地球/外部节点、旗帜、权限、大快照与完整 IX 验收
+python with_server.py -- pytest test_api.py test_dashboard.py::TestNavigation test_forward_network.py test_network_globe.py test_network_external_details.py test_globe_flags.py test_network_review_regression.py test_user_permissions.py test_ix_acceptance.py
 
 # 首次改密组（13 项）：登录、首次强制改密与初始仪表盘
 E2E_ADMIN_USER=admin_user python with_server.py -- pytest test_auth.py test_dashboard.py::TestDashboard

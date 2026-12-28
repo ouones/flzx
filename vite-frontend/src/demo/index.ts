@@ -191,13 +191,18 @@ function buildDemoNetworkSnapshot(
     if (nodeId) entryNodeByTunnel.set(tunnel.id, nodeId);
   }
   const nodeById = new Map(nodes.map((node) => [node.id, node]));
-  const visibleNodeIds = new Set<number>();
+  const entryNodeIds = new Set<number>();
 
   for (const forward of visibleForwards) {
     const nodeId = entryNodeByTunnel.get(forward.tunnelId);
 
-    if (nodeId) visibleNodeIds.add(nodeId);
+    if (nodeId) entryNodeIds.add(nodeId);
   }
+  // Admins can see every managed server as a real target, including nodes
+  // that are not an entry of any visible rule. Users only see their entry
+  // nodes, matching the panel snapshot scope.
+  const visibleNodeIds =
+    role === "admin" ? new Set(nodes.map((node) => node.id)) : entryNodeIds;
   const segments = visibleForwards.map((forward) => {
     const nodeId = entryNodeByTunnel.get(forward.tunnelId) ?? 0;
     const node = nodeById.get(nodeId);
@@ -633,7 +638,10 @@ async function answer(config: InternalAxiosRequestConfig) {
   }
 
   if (bare === "network/port-link/candidates") {
-    let body: { upstreamForwardId?: number } = {};
+    let body: {
+      upstreamForwardId?: number;
+      upstreamTargetIndex?: number;
+    } = {};
 
     try {
       body = JSON.parse(key || "{}");
@@ -675,10 +683,24 @@ async function answer(config: InternalAxiosRequestConfig) {
         port: match ? Number(match[2]) : 0,
       };
     });
+    const targetIndex = body.upstreamTargetIndex;
+    const targetLinked =
+      targetIndex != null &&
+      snapshot.segments.some(
+        (segment) =>
+          segment.forwardId === upstream.id &&
+          segment.target.index === targetIndex &&
+          (segment.linkState === "linked" ||
+            demoPortLinks.some(
+              (marker) =>
+                marker.upstreamForwardId === upstream.id &&
+                marker.upstreamTargetIndex === targetIndex,
+            )),
+      );
     const seen = new Set<string>();
     const candidates: Array<Record<string, unknown>> = [];
 
-    for (const segment of snapshot.segments) {
+    for (const segment of targetLinked ? [] : snapshot.segments) {
       const entry = segment.entry as {
         id: string;
         nodeId: number;
@@ -850,6 +872,45 @@ async function answer(config: InternalAxiosRequestConfig) {
         .map((item) => item.trim())
         .filter(Boolean);
       const upstreamTarget = parts[body.upstreamTargetIndex] ?? "";
+
+      if (!upstreamTarget) {
+        return {
+          code: -1,
+          msg: "当前目标端口不存在",
+          data: null,
+          ts: Date.now(),
+        };
+      }
+      const snapshot = buildDemoNetworkSnapshot(role, book);
+      const targetSegments = snapshot.segments.filter(
+        (segment) =>
+          segment.forwardId === upstream.id &&
+          segment.target.index === body.upstreamTargetIndex,
+      );
+
+      if (
+        targetSegments.length === 0 ||
+        targetSegments.some((segment) => segment.linkState === "linked")
+      ) {
+        return {
+          code: -1,
+          msg: "该目标已有自动衔接，不能覆盖",
+          data: null,
+          ts: Date.now(),
+        };
+      }
+      const downstreamEntry = snapshot.segments.find(
+        (segment) => segment.entry.id === body.downstreamEntryId,
+      );
+
+      if (!downstreamEntry) {
+        return {
+          code: -1,
+          msg: "下游入口端口不存在",
+          data: null,
+          ts: Date.now(),
+        };
+      }
       const existing = demoPortLinks.find(
         (item) =>
           item.upstreamForwardId === upstream.id &&
