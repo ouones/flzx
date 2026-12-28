@@ -247,6 +247,23 @@ func TestHandleReceivedMessageRejectsPlaintextCommands(t *testing.T) {
 	}
 }
 
+func TestHandleReceivedMessageRejectsCompressedCommands(t *testing.T) {
+	reporter, panel := newTCPPingTestReporter(t)
+	raw, err := reporter.encryptPayload([]byte(`{"type":"TcpPing","requestId":"zip-1","compressed":true,"data":{"ip":"127.0.0.1","port":80}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reporter.handleReceivedMessage(websocket.TextMessage, raw)
+	if len(reporter.tcpPingQueue) != 0 {
+		t.Fatal("compressed command was dispatched as ordinary JSON")
+	}
+	var reply CommandResponse
+	readEncryptedPanelJSON(t, panel, reporter, &reply)
+	if reply.Success || reply.RequestId != "zip-1" || reply.Type != "TcpPingResponse" || reply.Message == "" {
+		t.Fatalf("missing correlated rejection: %+v", reply)
+	}
+}
+
 func TestEnqueueTCPPingCapsExcessiveTimeoutBudget(t *testing.T) {
 	reporter := NewWebSocketReporter("panel.example.com:443", "strict-secret")
 	defer reporter.Stop()

@@ -292,6 +292,67 @@ func TestRealtimeRejectsValidNonAdminSession(t *testing.T) {
 	}
 }
 
+func TestReplacedNodeCannotPublishLateMetric(t *testing.T) {
+	const secret = "test-metric-secret"
+	r, err := repo.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	if err := r.SetUserMustChangePassword(1, false); err != nil {
+		t.Fatal(err)
+	}
+	value, err := authtest.Session(r, 1, secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, ok := r.BrowserClaims(auth.SessionDigest(value, secret))
+	if !ok {
+		t.Fatal("missing admin session")
+	}
+
+	for _, stage := range []string{"metric hook", "admin validation"} {
+		t.Run(stage, func(t *testing.T) {
+			panel, admin := websocketTestPipe(t)
+			defer panel.Close()
+			defer admin.Close()
+			s := NewServer(r, secret)
+			s.registerAdmin(&adminSession{userID: 1, claims: claims, conn: &connWrap{conn: panel}})
+			old, current := &nodeSession{nodeID: 1}, &nodeSession{nodeID: 1}
+			s.nodes[1] = old
+			// Complete a reconnect while the previous report is still in flight.
+			replace := func() {
+				if s.nodes[1] == old {
+					s.nodes[1] = current
+					s.handleNodeMetric(current, json.RawMessage(`{"cpu_usage":2}`))
+				}
+			}
+			if stage == "metric hook" {
+				s.SetUserAuthStateLookup(r.GetUserAuthState)
+				s.SetNodeMetricHook(func(int64, SystemInfo) { replace() })
+			} else {
+				s.SetUserAuthStateLookup(func(id int64) (*auth.UserAuthState, error) {
+					replace()
+					return r.GetUserAuthState(id)
+				})
+			}
+			s.handleNodeMetric(old, json.RawMessage(`{"cpu_usage":1}`))
+			var replay broadcastMessage
+			if err := json.Unmarshal([]byte(s.lastMetric[1]), &replay); err != nil || replay.Data != `{"cpu_usage":2}` {
+				t.Errorf("unexpected cached metric: %+v, err=%v", replay, err)
+			}
+			s.handleNodeMetric(current, json.RawMessage(`{"cpu_usage":3}`))
+			_ = admin.SetReadDeadline(time.Now().Add(2 * time.Second))
+			for _, want := range []string{`{"cpu_usage":2}`, `{"cpu_usage":3}`} {
+				var got broadcastMessage
+				if err := admin.ReadJSON(&got); err != nil || got.Type != "metric" || got.Data != want {
+					t.Fatalf("expected metric %s, got %+v, err=%v", want, got, err)
+				}
+			}
+		})
+	}
+}
+
 func TestRealtimeSessionGetsLatestNodeMetricOnConnect(t *testing.T) {
 	secret := "unit-test-secret"
 	r, err := repo.Open(t.TempDir() + "/metric.db")
@@ -377,23 +438,8 @@ func TestRealtimeSessionGetsLatestNodeMetricOnConnect(t *testing.T) {
 	if replay.Type != "metric" || replay.Data != `{"cpu_usage":12.5}` {
 		t.Fatalf("unexpected first message: %+v", replay)
 	}
-	// Registration can race with the live broadcast of the cached metric.
-	// Wait for a distinct frame before testing how missing data is handled.
-	const marker = `{"type":"ready"}`
-	send(marker)
-	var next broadcastMessage
-	if err := admin.ReadJSON(&next); err != nil {
-		t.Fatal(err)
-	}
-	if next == replay {
-		if err := admin.ReadJSON(&next); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if next.Type != "info" || next.Data != marker {
-		t.Fatalf("unexpected message before test: %+v", next)
-	}
-	// A metric without data is ignored. Unknown message types still reach admins as info.
+	// No duplicate live copy of the replay, and a metric without data is ignored.
+	// Unknown message types still reach admins as info.
 	send(`{"type":"metric"}`)
 	const future = `{"type":"future","data":{"v":1}}`
 	send(future)

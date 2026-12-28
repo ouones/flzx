@@ -318,6 +318,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "simulated config crash")
 		os.Exit(1)
 	}
+	if strings.Contains(string(raw), "fail_once = true") && os.Mkdir("first-attempt", 0700) == nil {
+		fmt.Fprintln(os.Stderr, "first attempt failed")
+		os.Exit(1)
+	}
 	var listeners []net.Listener
 	for _, line := range strings.Split(string(raw), "\n") {
 		line = strings.TrimSpace(line)

@@ -381,7 +381,8 @@ func (s *Server) handleNode(w http.ResponseWriter, r *http.Request, nodeID int64
 			continue
 		}
 		// Preserve unknown message types from newer agents.
-		s.broadcastTyped(nodeID, "info", msg)
+		raw, _ := json.Marshal(broadcastMessage{ID: nodeID, Type: "info", Data: msg})
+		s.broadcastToRealtime(string(raw), nil)
 	}
 }
 
@@ -415,7 +416,8 @@ func (s *Server) handleNodeMetric(ns *nodeSession, raw json.RawMessage) {
 			return
 		}
 	}
-	s.broadcastTyped(ns.nodeID, "metric", string(raw))
+	message, _ := json.Marshal(broadcastMessage{ID: ns.nodeID, Type: "metric", Data: string(raw)})
+	s.broadcastToRealtime(string(message), ns)
 }
 
 func newRequestID(prefix string) string {
@@ -635,20 +637,7 @@ func (s *Server) broadcastStatus(nodeID int64, status int) {
 		"data": status,
 	}
 	raw, _ := json.Marshal(payload)
-	s.broadcastToRealtime(string(raw))
-}
-
-func (s *Server) broadcastTyped(nodeID int64, msgType string, data string) {
-	payload := broadcastMessage{ID: nodeID, Type: msgType, Data: data}
-	raw, _ := json.Marshal(payload)
-	if msgType == "metric" {
-		s.mu.Lock()
-		if _, online := s.nodes[nodeID]; online {
-			s.lastMetric[nodeID] = string(raw)
-		}
-		s.mu.Unlock()
-	}
-	s.broadcastToRealtime(string(raw))
+	s.broadcastToRealtime(string(raw), nil)
 }
 
 // registerAdmin adds an admin session and sends it the
@@ -678,13 +667,22 @@ func (s *Server) registerAdmin(session *adminSession) {
 	}
 }
 
-func (s *Server) broadcastToRealtime(message string) {
-	s.mu.RLock()
+func (s *Server) broadcastToRealtime(message string, metricSource *nodeSession) {
+	// A reconnect can replace the reporting session while its hook is running.
+	// Update the replay cache and capture live recipients together.
+	s.mu.Lock()
+	if metricSource != nil {
+		if s.nodes[metricSource.nodeID] != metricSource {
+			s.mu.Unlock()
+			return
+		}
+		s.lastMetric[metricSource.nodeID] = message
+	}
 	admins := make([]*adminSession, 0, len(s.admins))
 	for c := range s.admins {
 		admins = append(admins, c)
 	}
-	s.mu.RUnlock()
+	s.mu.Unlock()
 
 	for _, c := range admins {
 		if c == nil || c.conn == nil || c.conn.conn == nil {
@@ -694,7 +692,20 @@ func (s *Server) broadcastToRealtime(message string) {
 			_ = c.conn.conn.Close()
 			continue
 		}
-		err := writeWSMessage(c.conn, websocket.TextMessage, []byte(message))
+		// Validation and waiting for this writer can both outlive a session.
+		// Check in write order, without holding the server lock across I/O.
+		c.conn.mu.Lock()
+		if metricSource != nil {
+			s.mu.RLock()
+			current := s.nodes[metricSource.nodeID] == metricSource
+			s.mu.RUnlock()
+			if !current {
+				c.conn.mu.Unlock()
+				return
+			}
+		}
+		err := writeWSMessageLocked(c.conn, websocket.TextMessage, []byte(message))
+		c.conn.mu.Unlock()
 		if err != nil {
 			log.Printf("websocket broadcast failed: %v", err)
 		}
@@ -766,7 +777,10 @@ func writeWSMessage(cw *connWrap, messageType int, payload []byte) error {
 	}
 	cw.mu.Lock()
 	defer cw.mu.Unlock()
+	return writeWSMessageLocked(cw, messageType, payload)
+}
 
+func writeWSMessageLocked(cw *connWrap, messageType int, payload []byte) error {
 	wait := wsWriteWait
 	if len(payload) > 1<<20 {
 		wait = 30 * time.Second

@@ -202,18 +202,18 @@ func (p *process) runOnce() error {
 		}
 	}
 	err := cmd.Wait()
+	p.mu.Lock()
+	p.running = false
+	p.pid = 0
+	p.cmd = nil
+	p.mu.Unlock()
+
 	if len(configs) > 0 {
 		p.stopFilters()
 	}
 	pw.Close()
 	<-scanDone
 	pr.Close()
-
-	p.mu.Lock()
-	p.running = false
-	p.pid = 0
-	p.cmd = nil
-	p.mu.Unlock()
 	if filterErr != nil {
 		return filterErr
 	}

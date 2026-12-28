@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -132,6 +133,63 @@ func applyRequest(srv *httptest.Server, config string, enabled bool) ApplyReques
 		Hash:    hashString(config),
 		Enabled: enabled,
 		Ports:   []Port{{InboundID: 7, Port: 443, Network: "tcp"}, {InboundID: 8, Port: 8388, Network: "tcp,udp"}},
+	}
+}
+
+func TestApplyRejectsRestartDuringStartup(t *testing.T) {
+	old := allowUntrustedKernelForTest
+	allowUntrustedKernelForTest = true
+	t.Cleanup(func() { allowUntrustedKernelForTest = old })
+	stubNft(t)
+	bin := buildLoopbackRealmBin(t)
+	for _, previous := range []string{"none", "disabled", "running", "retrying"} {
+		t.Run(previous, func(t *testing.T) {
+			m := NewManager(t.TempDir())
+			defer m.Shutdown()
+			m.pinnedRealm = bin
+			req := validTrustedRealmApplyRequest()
+			listener, err := net.Listen("tcp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := fmt.Sprintf("listen = %q\n", listener.Addr())
+			// Simulate a saved configuration waiting for a busy port at boot.
+			retrying := previous == "retrying"
+			if !retrying {
+				listener.Close()
+			}
+			var wantHash string
+			if previous != "none" {
+				req.Enabled = previous != "disabled"
+				req.Files = []File{{Name: "config.toml", Content: cfg}}
+				req.Hash = hashString(cfg)
+				_, err = m.apply(req, retrying)
+				if retrying {
+					listener.Close()
+				}
+				if (err != nil) != retrying {
+					t.Fatalf("setting up %s: %v", previous, err)
+				}
+				wantHash = req.Hash
+			}
+
+			// The first child exits. Its automatic retry can be running at the probe.
+			req.Enabled = true
+			if retrying {
+				cfg += "crash = true\n"
+			} else {
+				cfg += "fail_once = true\n"
+			}
+			req.Files = []File{{Name: "config.toml", Content: cfg}}
+			req.Hash = hashString(cfg)
+			st, err := m.Apply(req)
+			if err == nil || st.ConfigHash != wantHash || st.Running != (previous == "running" || retrying) {
+				t.Fatalf("failed startup must restore previous state: %+v, %v", st, err)
+			}
+			if data, err := os.ReadFile(m.statePath()); err != nil || bytes.Contains(data, []byte(req.Hash)) {
+				t.Fatalf("failed configuration persisted: %s, %v", data, err)
+			}
+		})
 	}
 }
 

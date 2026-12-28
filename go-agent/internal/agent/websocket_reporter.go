@@ -1,8 +1,6 @@
 package agent
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -100,10 +98,11 @@ type ConnectionInfo struct {
 
 // CommandMessage 命令消息结构体
 type CommandMessage struct {
-	Type      string      `json:"type"`
-	Data      interface{} `json:"data"`
-	RequestId string      `json:"requestId,omitempty"`
-	TimeoutMS int64       `json:"timeoutMs,omitempty"` // 整条命令的预算，包含排队时间
+	Compressed bool        `json:"compressed,omitempty"`
+	Type       string      `json:"type"`
+	Data       interface{} `json:"data"`
+	RequestId  string      `json:"requestId,omitempty"`
+	TimeoutMS  int64       `json:"timeoutMs,omitempty"` // 整条命令的预算，包含排队时间
 }
 
 // CommandResponse 命令响应结构体
@@ -147,10 +146,9 @@ const (
 	maxConcurrentReadCommands   = 16
 	// Maximum encrypted message in both directions. Keep aligned with
 	// wsNodeReadLimit on the panel. Inline config keeps its own 4 MiB cap.
-	wsMaxReadBytes              = 16 << 20
-	maxDecompressedMessageBytes = 4 << 20
-	maxTCPPingCount             = 20
-	maxTCPPingTimeoutMS         = 10000
+	wsMaxReadBytes      = 16 << 20
+	maxTCPPingCount     = 20
+	maxTCPPingTimeoutMS = 10000
 )
 
 type WebSocketReporter struct {
@@ -674,54 +672,18 @@ func (w *WebSocketReporter) handleReceivedMessage(messageType int, message []byt
 			w.sendErrorResponse("DecryptError", fmt.Sprintf("解密失败: %v", err))
 			return
 		}
-		message = decryptedData
-
-		var compressedMsg struct {
-			Type       string          `json:"type"`
-			Compressed bool            `json:"compressed"`
-			Data       json.RawMessage `json:"data"`
-			RequestId  string          `json:"requestId,omitempty"`
-			TimeoutMS  int64           `json:"timeoutMs,omitempty"`
-		}
-
-		var cmdMsg CommandMessage
-		if err := json.Unmarshal(message, &compressedMsg); err == nil && compressedMsg.Compressed {
-			fmt.Printf("📥 收到压缩消息，正在解压...\n")
-			gzipReader, err := gzip.NewReader(bytes.NewReader(compressedMsg.Data))
-			if err != nil {
-				fmt.Printf("❌ 创建解压读取器失败: %v\n", err)
-				w.sendErrorResponse("DecompressError", fmt.Sprintf("解压失败: %v", err))
-				return
-			}
-			defer gzipReader.Close()
-
-			decompressedData, err := io.ReadAll(io.LimitReader(gzipReader, maxDecompressedMessageBytes+1))
-			if err != nil {
-				fmt.Printf("❌ 解压数据失败: %v\n", err)
-				w.sendErrorResponse("DecompressError", fmt.Sprintf("解压失败: %v", err))
-				return
-			}
-			if len(decompressedData) > maxDecompressedMessageBytes {
-				fmt.Printf("❌ 解压后的消息超过大小限制\n")
-				w.sendErrorResponse("DecompressError", "解压后的消息过大")
-				return
-			}
-
-			cmdMsg.Type = compressedMsg.Type
-			cmdMsg.RequestId = compressedMsg.RequestId
-			cmdMsg.TimeoutMS = compressedMsg.TimeoutMS
-			if err := json.Unmarshal(decompressedData, &cmdMsg.Data); err != nil {
-				fmt.Printf("❌ 解析解压后的命令数据失败: %v\n", err)
-				w.sendErrorResponse("ParseError", fmt.Sprintf("解析命令失败: %v", err))
-				return
-			}
-		} else if err := json.Unmarshal(message, &cmdMsg); err != nil {
+		var cmd CommandMessage
+		if err := json.Unmarshal(decryptedData, &cmd); err != nil {
 			fmt.Printf("❌ 解析命令消息失败: %v\n", err)
 			w.sendErrorResponse("ParseError", fmt.Sprintf("解析命令失败: %v", err))
 			return
 		}
-		if cmdMsg.Type != "call" {
-			w.dispatchCommand(cmdMsg)
+		if cmd.Compressed {
+			w.sendCommandFailure(cmd, "不支持压缩命令")
+			return
+		}
+		if cmd.Type != "call" {
+			w.dispatchCommand(cmd)
 		}
 
 	default:

@@ -335,7 +335,8 @@ func (m *Manager) apply(req ApplyRequest, restoring bool) (State, error) {
 	if inst.proc != nil {
 		running, _, _, _, _ = inst.proc.snapshot()
 	}
-	prev := prevApply{req: inst.req, bin: inst.bin, version: inst.version, running: running}
+	// A supervised kernel may be between retries when this apply starts.
+	prev := prevApply{req: inst.req, bin: inst.bin, version: inst.version, supervised: inst.proc != nil && inst.req.Enabled}
 	m.mu.Unlock()
 
 	files := req.Files
@@ -344,10 +345,11 @@ func (m *Manager) apply(req ApplyRequest, restoring bool) (State, error) {
 		files = []File{{Name: "config.toml"}}
 	}
 	prev.files = readFiles(runDir, files)
-	// A recovering filtered process also writes config.toml. Stop it before
-	// switching back to a plain file so it cannot overwrite a direct apply.
+	// A retry must not read the new config before metering is ready.
+	// A filtered process can also rewrite config.toml during recovery.
 	leavingFilter := prev.req.TCPFilter != nil && req.TCPFilter == nil
-	if leavingFilter {
+	stopBeforeWrite := prev.supervised && (leavingFilter || !running)
+	if stopBeforeWrite {
 		m.stopProcess(inst)
 	}
 	fix := adapters[req.Type].fixFile
@@ -360,7 +362,7 @@ func (m *Manager) apply(req ApplyRequest, restoring bool) (State, error) {
 			content = fix(f.Name, content)
 		}
 		if err := writeFileAtomic(filepath.Join(runDir, f.Name), []byte(content), 0o600); err != nil {
-			if leavingFilter && prev.req.Enabled && running {
+			if stopBeforeWrite {
 				if restartErr := m.startProcess(inst); restartErr != nil {
 					err = fmt.Errorf("%w，恢复上一次配置失败: %v", err, restartErr)
 				}
@@ -383,7 +385,7 @@ func (m *Manager) apply(req ApplyRequest, restoring bool) (State, error) {
 		m.mu.Unlock()
 	}
 
-	if !leavingFilter && (!req.Enabled || changed || !running) {
+	if !stopBeforeWrite && (!req.Enabled || changed || !running) {
 		m.stopProcess(inst)
 	}
 	syncRes := m.syncNft(req.SnapshotCounters, scope)
@@ -410,19 +412,22 @@ func (m *Manager) apply(req ApplyRequest, restoring bool) (State, error) {
 			}
 			return st, err
 		}
-		time.Sleep(startupProbeIn)
+		running = m.probeStartup(req.Type)
+	} else if req.Enabled {
+		running = m.state(req.Type, false).Running
 	}
 
 	filterTransition := !restoring && (req.TCPFilter != nil || leavingFilter)
 	var failure error
-	if req.Enabled && !m.state(req.Type, false).Running {
+	if req.Enabled && !running {
 		failed := lastLines(inst.logs, 5)
 		failure = fmt.Errorf("内核启动失败: %s", failed)
-		if running && prev.req.Enabled || filterTransition {
-			// Keep the node serving on the previous config instead of leaving it down.
+		// A rejected deployment must not keep retrying or replace the saved config.
+		// On boot the saved configuration itself is the recovery target.
+		if !restoring {
 			if err := m.restorePrevious(inst, runDir, prev, true); err != nil {
 				failure = fmt.Errorf("恢复上一次配置失败: %w", err)
-			} else if m.state(req.Type, false).Running {
+			} else if prev.supervised {
 				failure = fmt.Errorf("新配置无法启动，已恢复上一次的配置: %s", failed)
 			}
 			m.setErr(inst, failure)
@@ -444,11 +449,11 @@ func (m *Manager) apply(req ApplyRequest, restoring bool) (State, error) {
 // prevApply is what an instance ran before an apply, to go back to when the
 // new config does not start.
 type prevApply struct {
-	req     ApplyRequest
-	bin     string
-	version string
-	files   map[string][]byte
-	running bool
+	req        ApplyRequest
+	bin        string
+	version    string
+	files      map[string][]byte
+	supervised bool
 }
 
 // Don't request another table transition on a failed meter check. There
@@ -475,15 +480,14 @@ func (m *Manager) restorePrevious(inst *instance, runDir string, prev prevApply,
 	if resync {
 		m.syncNft(false, localMeterScope)
 	}
-	if restoreErr != nil || !prev.req.Enabled || !prev.running {
+	if restoreErr != nil || !prev.supervised {
 		return restoreErr
 	}
 	if err := m.startProcess(inst); err != nil {
 		return err
 	}
-	time.Sleep(startupProbeIn)
-	if !m.state(prev.req.Type, false).Running {
-		return fmt.Errorf("内核未运行: %s", lastLines(inst.logs, 5))
+	if !m.probeStartup(prev.req.Type) {
+		return fmt.Errorf("内核启动失败: %s", lastLines(inst.logs, 5))
 	}
 	return nil
 }
@@ -558,6 +562,14 @@ func (m *Manager) startProcess(inst *instance) error {
 	return nil
 }
 
+// Only probe a newly started supervisor. Its retry can already be running
+// when the first child failed during the startup window.
+func (m *Manager) probeStartup(kernelType string) bool {
+	time.Sleep(startupProbeIn)
+	st := m.state(kernelType, false)
+	return st.Running && st.Restarts == 0
+}
+
 func (m *Manager) stopProcess(inst *instance) {
 	m.mu.Lock()
 	p := inst.proc
@@ -617,13 +629,19 @@ func (m *Manager) Control(kernelType, action string) (State, error) {
 		inst.err = ""
 		m.mu.Unlock()
 		m.syncNft(false, localMeterScope)
-		if err := m.startProcess(inst); err != nil {
+		err := m.startProcess(inst)
+		if err == nil && !m.probeStartup(kernelType) {
+			err = fmt.Errorf("内核启动失败: %s", lastLines(inst.logs, 5))
+			if !wasEnabled {
+				m.stopProcess(inst)
+			}
+		}
+		if err != nil {
 			m.mu.Lock()
 			inst.req.Enabled = wasEnabled
 			m.mu.Unlock()
 			return m.state(kernelType, false), err
 		}
-		time.Sleep(startupProbeIn)
 	default:
 		return State{}, fmt.Errorf("未知操作: %s", action)
 	}
