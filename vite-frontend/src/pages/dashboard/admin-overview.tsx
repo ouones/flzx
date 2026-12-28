@@ -24,6 +24,7 @@ import {
   MoreLink,
 } from "./overview-parts";
 
+import { GeoAttribution } from "@/components/country";
 import { NetworkGlobe } from "@/components/globe/network-globe";
 import {
   selectionMatchesForward,
@@ -372,6 +373,7 @@ export function AdminOverview() {
         size="large"
         onSelectionChange={setGlobeSelection}
       />
+      <GeoAttribution className="mt-1" />
 
       {groups.length > 0 && (
         <section className="phone-card phone-card-fill overflow-hidden rounded-xl border border-warning-200 bg-content1 dark:border-warning-900/50">

@@ -7,6 +7,8 @@ import type {
   NetworkSnapshotApiData,
 } from "../../api/types.ts";
 
+import { normalizeLatencyResultExpiry } from "./latency-result.ts";
+
 export type SegmentDisplayStatus =
   | "untested"
   | "ok"
@@ -133,9 +135,12 @@ export function resolveSegmentDisplay(
     (sourceNode !== undefined && sourceNode.status !== 1) ||
     (targetNode !== undefined && targetNode.status !== 1);
 
+  const effectiveResult = result
+    ? normalizeLatencyResultExpiry(result)
+    : undefined;
   let status: SegmentDisplayStatus =
-    result?.status && isDisplayStatus(result.status)
-      ? result.status
+    effectiveResult?.status && isDisplayStatus(effectiveResult.status)
+      ? effectiveResult.status
       : "untested";
 
   if (segment.paused || status === "paused") {
@@ -158,8 +163,8 @@ export function resolveSegmentDisplay(
     unsupported: "不支持 TCP 检测",
   };
   const latencyText =
-    status === "ok" && typeof result?.latencyMs === "number"
-      ? formatLatencyText(result.latencyMs)
+    status === "ok" && typeof effectiveResult?.latencyMs === "number"
+      ? formatLatencyText(effectiveResult.latencyMs)
       : labelMap[status];
   const label = status === "ok" ? latencyText : labelMap[status];
   const tone: SegmentDisplay["tone"] =
@@ -624,6 +629,109 @@ export function buildPathModel(
   const totalRules = includedForwardIds.size;
 
   return { totalRules, components };
+}
+
+export interface LimitedPathModel {
+  model: PathModel;
+  hiddenRuleCount: number;
+  shownMemberCount: number;
+}
+
+/**
+ * Bound rendered path entries while prioritizing actionable filter matches.
+ * Remaining budget keeps surrounding path context so hierarchy stays readable.
+ */
+export function limitPathModel(
+  model: PathModel,
+  maxEntries: number,
+  filterForwardIds?: Set<number>,
+): LimitedPathModel {
+  const budget = Math.max(0, Math.floor(maxEntries));
+
+  type LocatedMember = {
+    component: number;
+    level: number;
+    group: number;
+    member: number;
+    entry: PathRuleEntry;
+  };
+  const located: LocatedMember[] = [];
+
+  model.components.forEach((component, componentIndex) => {
+    component.levels.forEach((level, levelIndex) => {
+      level.groups.forEach((group, groupIndex) => {
+        group.members.forEach((entry, memberIndex) => {
+          located.push({
+            component: componentIndex,
+            level: levelIndex,
+            group: groupIndex,
+            member: memberIndex,
+            entry,
+          });
+        });
+      });
+    });
+  });
+
+  const prioritized: LocatedMember[] = [];
+  const context: LocatedMember[] = [];
+
+  for (const item of located) {
+    if (
+      filterForwardIds &&
+      filterForwardIds.size > 0 &&
+      filterForwardIds.has(item.entry.forwardId)
+    ) {
+      prioritized.push(item);
+    } else {
+      context.push(item);
+    }
+  }
+  const ordered = [...prioritized, ...context];
+  const selected = ordered.slice(0, budget);
+  const selectedKeys = new Set(
+    selected.map(
+      (item) => `${item.component}:${item.level}:${item.group}:${item.member}`,
+    ),
+  );
+  const shownForwardIds = new Set<number>();
+
+  const components: PathComponent[] = [];
+
+  model.components.forEach((component, componentIndex) => {
+    const levels: PathLevel[] = [];
+
+    component.levels.forEach((level, levelIndex) => {
+      const groups: PathNodeGroup[] = [];
+
+      level.groups.forEach((group, groupIndex) => {
+        const members = group.members.filter((_, memberIndex) => {
+          const key = `${componentIndex}:${levelIndex}:${groupIndex}:${memberIndex}`;
+
+          if (!selectedKeys.has(key)) return false;
+          shownForwardIds.add(group.members[memberIndex].forwardId);
+
+          return true;
+        });
+
+        if (members.length > 0) {
+          groups.push({ ...group, members });
+        }
+      });
+      if (groups.length > 0) {
+        levels.push({ ...level, groups });
+      }
+    });
+    if (levels.length > 0) {
+      components.push({ ...component, levels });
+    }
+  });
+
+  return {
+    model: { ...model, components },
+    hiddenRuleCount: Math.max(0, model.totalRules - shownForwardIds.size),
+    shownMemberCount: selected.length,
+  };
 }
 
 export function traceUpstream(

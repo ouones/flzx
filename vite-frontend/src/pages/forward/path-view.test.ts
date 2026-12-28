@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import {
   buildPathModel,
   formatLatencyText,
+  limitPathModel,
   resolveSegmentDisplay,
   traceDownstream,
   traceUpstream,
@@ -655,4 +656,98 @@ test("repeated merge shows downstream rule once and preserves all levels", () =>
 
   assert.equal(levelOf(5), 2);
   assert.equal(levelOf(3), 1);
+});
+
+test("path render budget prioritizes filtered downstream hit over >200 upstream context", () => {
+  const upstreamCount = 205;
+  const sharedEntry = {
+    id: "f999-n3-p22001",
+    forwardId: 999,
+    nodeId: 3,
+    nodeName: "JP-01",
+    ip: "198.51.100.8",
+    addresses: ["198.51.100.8"],
+    port: 22001,
+    bindIp: "",
+    wildcard: true,
+    protocols: ["tcp", "udp"],
+    tcpSupported: true,
+  };
+  const segments: NetworkSegmentApiItem[] = [];
+  const links: NetworkSnapshotApiData["links"] = [];
+
+  for (let i = 1; i <= upstreamCount; i += 1) {
+    const entryId = `f${i}-n1-p${31000 + i}`;
+    const seg = segment({
+      id: `${entryId}-t0-ip:198.51.100.8:22001`,
+      forwardId: i,
+      forwardName: `upstream ${i}`,
+      entry: {
+        id: entryId,
+        forwardId: i,
+        nodeId: 1,
+        nodeName: "HK-01",
+        ip: "192.0.2.1",
+        addresses: ["192.0.2.1"],
+        port: 31000 + i,
+        bindIp: "",
+        wildcard: true,
+        protocols: ["tcp", "udp"],
+        tcpSupported: true,
+      },
+      target: {
+        index: 0,
+        count: 1,
+        host: "198.51.100.8",
+        raw: "198.51.100.8:22001",
+        ip: "198.51.100.8",
+        port: 22001,
+        kind: "ip",
+        nodeId: 3,
+      },
+      linkState: "linked",
+    });
+
+    segments.push(seg);
+    links.push({
+      upstreamSegmentId: seg.id,
+      entryId: sharedEntry.id,
+      forwardId: 999,
+    });
+  }
+  const downstream = segment({
+    id: "f999-n3-p22001-t0-ip:203.0.113.9:443",
+    forwardId: 999,
+    forwardName: "unique downstream hit",
+    entry: sharedEntry,
+    target: {
+      index: 0,
+      count: 1,
+      host: "203.0.113.9",
+      raw: "203.0.113.9:443",
+      ip: "203.0.113.9",
+      port: 443,
+      kind: "ip",
+      nodeId: 4,
+    },
+    linkState: "terminal",
+  });
+
+  segments.push(downstream);
+  const model = buildPathModel(snapshot(segments, links));
+  const limited = limitPathModel(model, 200, new Set([999]));
+  const members = limited.model.components.flatMap((component) =>
+    component.levels.flatMap((level) =>
+      level.groups.flatMap((group) => group.members),
+    ),
+  );
+
+  assert.equal(limited.shownMemberCount, 200);
+  assert.equal(members.length, 200);
+  assert.equal(members.filter((member) => member.forwardId === 999).length, 1);
+  assert.equal(
+    members.filter((member) => member.forwardId !== 999).length,
+    199,
+  );
+  assert.equal(limited.hiddenRuleCount, 6);
 });

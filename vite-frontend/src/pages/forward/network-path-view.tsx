@@ -11,6 +11,7 @@ import { useI18n } from "@/i18n";
 import {
   buildPathModel,
   formatHostPort,
+  limitPathModel,
   traceDownstream,
   traceUpstream,
 } from "@/pages/forward/path-view";
@@ -78,46 +79,17 @@ export function NetworkPathView({
   );
 
   const { renderedModel, hiddenRuleCount } = useMemo(() => {
-    const shownForwardIds = new Set<number>();
-    let remaining = MAX_RENDERED_SEGMENTS;
-    const components = [];
-
-    for (const component of model.components) {
-      if (remaining <= 0) break;
-      const levels = [];
-
-      for (const level of component.levels) {
-        if (remaining <= 0) break;
-        const groups = [];
-
-        for (const group of level.groups) {
-          if (remaining <= 0) break;
-          const members = [];
-
-          for (const member of group.members) {
-            if (remaining <= 0) break;
-            members.push(member);
-            shownForwardIds.add(member.forwardId);
-            remaining -= 1;
-          }
-          if (members.length > 0) {
-            groups.push({ ...group, members });
-          }
-        }
-        if (groups.length > 0) {
-          levels.push({ ...level, groups });
-        }
-      }
-      if (levels.length > 0) {
-        components.push({ ...component, levels });
-      }
-    }
+    const limited = limitPathModel(
+      model,
+      MAX_RENDERED_SEGMENTS,
+      filterForwardIds,
+    );
 
     return {
-      renderedModel: { ...model, components },
-      hiddenRuleCount: Math.max(0, model.totalRules - shownForwardIds.size),
+      renderedModel: limited.model,
+      hiddenRuleCount: limited.hiddenRuleCount,
     };
-  }, [model]);
+  }, [filterForwardIds, model]);
 
   const entryInfoById = useMemo(() => {
     const map = new Map<string, EntryLabelInfo>();

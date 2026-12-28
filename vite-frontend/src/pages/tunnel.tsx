@@ -28,6 +28,7 @@ import { GripVertical, LayoutGrid, List, Table2 } from "lucide-react";
 
 import { validTunnelPreview, validTunnelPreviews } from "@/api/batches";
 import { BatchActionResultModal } from "@/components/batch-action-result-modal";
+import { GeoAttribution } from "@/components/country";
 import { NetworkGlobe } from "@/components/globe/network-globe";
 import {
   buildGlobeModel,
@@ -1628,6 +1629,7 @@ export default function TunnelPage() {
         selection={globeSelection}
         onSelectionChange={setGlobeSelection}
       />
+      <GeoAttribution className="mt-1" />
 
       {batchProgress.active && (
         <div className="mb-3">

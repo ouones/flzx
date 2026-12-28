@@ -16,6 +16,7 @@ import {
 
 import { OverviewCard, OverviewHeader, ForwardSummary } from "./overview-parts";
 
+import { GeoAttribution } from "@/components/country";
 import { NetworkGlobe } from "@/components/globe/network-globe";
 import {
   selectionMatchesForward,
@@ -307,6 +308,7 @@ export function UserOverview() {
         size="large"
         onSelectionChange={setGlobeSelection}
       />
+      <GeoAttribution className="mt-1" />
 
       {/* Package KPI Bar */}
       <div className="phone-card grid grid-cols-2 gap-px overflow-hidden rounded-xl bg-divider shadow-panel lg:grid-cols-4">

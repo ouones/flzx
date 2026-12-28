@@ -5,6 +5,7 @@ import {
   REGION_NAMES,
   regionName,
 } from "../../lib/regions.ts";
+import { normalizeLatencyResultExpiry } from "../../pages/forward/latency-result.ts";
 import { formatLatencyText } from "../../pages/forward/path-view.ts";
 import { probeKeyForParts } from "../../pages/forward/segment-latency.ts";
 
@@ -402,7 +403,10 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
     const targetServer =
       targetServerId != null ? serverById.get(targetServerId) : undefined;
     const targetManaged = Boolean(targetServer);
-    const result = input.results?.[segment.id];
+    const rawResult = input.results?.[segment.id];
+    const result = rawResult
+      ? normalizeLatencyResultExpiry(rawResult)
+      : undefined;
     const resultStatus = result?.status ?? "untested";
     const paused = Boolean(segment.paused) || resultStatus === "paused";
     const offline =
