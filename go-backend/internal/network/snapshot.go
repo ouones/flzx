@@ -308,6 +308,39 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 	targetByForward := make(map[int64][]resolvedTarget)
 	segmentsByTarget := make(map[targetKey][]string)
 	autoLinkedSegments := make(map[string]bool)
+	linkAdjacency := make(map[string]map[string]struct{})
+	addLinkEdge := func(from, to string) {
+		if from == "" || to == "" {
+			return
+		}
+		targets := linkAdjacency[from]
+		if targets == nil {
+			targets = make(map[string]struct{})
+			linkAdjacency[from] = targets
+		}
+		targets[to] = struct{}{}
+	}
+	linkReaches := func(start, target string) bool {
+		if start == "" || target == "" {
+			return false
+		}
+		visited := map[string]bool{start: true}
+		queue := []string{start}
+		for len(queue) > 0 {
+			current := queue[0]
+			queue = queue[1:]
+			if current == target {
+				return true
+			}
+			for next := range linkAdjacency[current] {
+				if !visited[next] {
+					visited[next] = true
+					queue = append(queue, next)
+				}
+			}
+		}
+		return false
+	}
 
 	for _, f := range forwards {
 		if err := ctx.Err(); err != nil {
@@ -392,6 +425,7 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 								ForwardID:         downstream.forward.ID,
 								Source:            "auto",
 							})
+							addLinkEdge(seg.Entry.ID, downstreamID)
 							autoLinkedSegments[seg.ID] = true
 						}
 					}
@@ -403,6 +437,10 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 	}
 
 	if len(in.PortLinks) > 0 {
+		segmentEntryID := make(map[string]string, len(segments))
+		for _, seg := range segments {
+			segmentEntryID[seg.ID] = seg.Entry.ID
+		}
 		orderedLinks := append([]PortLink(nil), in.PortLinks...)
 		sort.SliceStable(orderedLinks, func(i, j int) bool { return orderedLinks[i].ID < orderedLinks[j].ID })
 		for _, pl := range orderedLinks {
@@ -429,6 +467,10 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 				if autoLinkedSegments[segID] {
 					continue
 				}
+				sourceEntryID := segmentEntryID[segID]
+				if sourceEntryID == "" || sourceEntryID == downstreamID || linkReaches(downstreamID, sourceEntryID) {
+					continue
+				}
 				index := pl.UpstreamTargetIndex
 				links = append(links, Link{
 					UpstreamSegmentID:   segID,
@@ -440,6 +482,7 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 					UpstreamTargetIndex: &index,
 					UpstreamTarget:      FormatHostPort(rt.host, rt.port),
 				})
+				addLinkEdge(sourceEntryID, downstreamID)
 			}
 		}
 	}

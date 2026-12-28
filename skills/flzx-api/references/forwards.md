@@ -21,7 +21,7 @@
 | `/api/v1/forward/batch-redeploy` | `{"ids":[1,2]}` |
 | `/api/v1/forward/batch-change-tunnel` | `{"forwardIds":[1,2],"targetTunnelId":3}` |
 | `/api/v1/network/port-link/candidates` | `{"upstreamForwardId":1,"upstreamTargetIndex":0}`，可省略目标序号只取目标列表 |
-| `/api/v1/network/port-link/create` | `{"upstreamForwardId":1,"upstreamTargetIndex":0,"downstreamEntryId":"f2-n3-p30001"}` |
+| `/api/v1/network/port-link/create` | `{"upstreamForwardId":1,"upstreamTargetIndex":0,"downstreamEntryId":"f2-n3-p30001","upstreamTarget":"198.51.100.12:20001","downstreamEntryAddress":"192.0.2.150:30001"}`，后两个身份字段可省略 |
 | `/api/v1/network/port-link/delete` | `{"id":1}`，或 `{"upstreamForwardId":1,"upstreamTargetIndex":0}` |
 
 批量接口的 `ids` 和 `forwardIds` 每次最多 100 项，按原数组长度检查后去重。先对全部 ID 去重再分批顺序提交。逐批合计成功、待同步、失败数并保留失败明细。响应不确定时停止后续批次并查询当前状态，避免重复写入。
@@ -96,7 +96,7 @@
 - `nodes`：可见受管服务器引用，只含 `id`、`name`、`status` 和可选地区字段 `countryCode`/`countrySource`/`countryName`，不含密钥、备注或管理地址。地区按主地址自动识别或管理员手动指定计算。服务器总数和在线率只统计此数组。
 - `externalNodes`：当前可见规则引用、未接入受管服务器的外部节点列表，含 `id`、`host`、`ip`、合并后的 `ports` 和可选地区字段 `countryCode`/`countrySource`/`countryName`。同一外部主机的多个端口共用一个节点，内网、解析失败或地区未知的节点仍保留但不猜测位置；只从当前账号可见规则构建，不推断外部节点之间的转发关系。
 - `segments`：链路段，按「规则入口 × 配置目标 × 实际解析 IP」标识。`entry.id` 形如 `f<规则ID>-n<节点ID>-p<端口>`，`segment.id` 形如 `<entryId>-t<目标序号>-ip:<目标IP>:<目标端口>`（未解析域名使用 `host:<域名>:<端口>`）。字段包含规则/隧道引用、入口地址与协议 `protocols`/`tcpSupported`、原域名 `target.host` 与实际目标 `target.ip`、可选唯一归属 `target.nodeId`、`target.managed`（目标是否为可见受管服务器地址）、未接入受管节点时的 `target.externalNodeId`、`linkState`（`linked`/`terminal`/`ambiguous`/`unresolved`）和暂停状态。`entry` 与 `target` 都带 `countryCode`/`countrySource`，`target` 另可带 `countryName`：入口按实际监听地址并优先使用所属服务器的手动地区；目标按每个实际 IP 定位，仅在唯一命中一个带手动地区的下游入口，或 IP 唯一归属一台可见服务器时继承手动地区，共享 IP 不扩散手动修正，内网和未知分别返回 `private`/`unknown`。`target.host`/`target.raw` 保留原域名和端口，DNS 多地址以同一目标序号的多个实际 IP 段表示并带 `resolvedCount`，与配置的多目标分支（不同 `target.index`/`target.count`）区分。入口实际监听与 realm 渲染对齐：未绑定规则地址时按服务器 TCP/UDP 监听地址分别计算，TCP 与 UDP、IPv4 与 IPv6 分开匹配（`0.0.0.0` 不覆盖 IPv6，`::` 覆盖双栈）。链协议兼容：旧库中的 `tls`/`wss`/`mtls`/`mwss`/`mtcp`/`kcp` 以及旧 API 可能写入的裸 `tcp`/`udp` 均按 realm 自统一内核以来的实际行为保持 TCP+UDP，不因升级重下发关闭协议；只有显式标记 `tcp-only`/`udp-only` 才只监听、报告、探测并计量对应协议。当前界面和隧道保存接口不提供链协议设置（保存会清空为默认双协议）；显式单协议属于数据库 `chain_tunnel.protocol` 的运维/迁移配置，设置后需重新下发，后续编辑保存隧道会恢复为默认双协议。
-- `links`：将上游 `upstreamSegmentId` 指向下游入口 `entryId`。自动匹配的关联 `source` 为 `auto`；手动端口互联标记的 `source` 为 `manual`，并带 `markerId`、`upstreamForwardId`、`upstreamTargetIndex`（目标序号从 0 开始）和 `upstreamTarget`（上游目标 `主机:端口`）。手动标记不改变段的自动 `linkState`，不生成地球节点或线路，也不生成探测结果；多入口或域名歧义、协议不兼容时不建立自动关联。
+- `links`：将上游 `upstreamSegmentId` 指向下游入口 `entryId`。自动匹配的关联 `source` 为 `auto`；手动端口互联标记的 `source` 为 `manual`，并带 `markerId`、`upstreamForwardId`、`upstreamTargetIndex`（目标序号从 0 开始）和 `upstreamTarget`（上游目标 `主机:端口`）。手动标记不改变段的自动 `linkState`，不生成地球节点或线路，也不生成探测结果；多入口或域名歧义、协议不兼容时不建立自动关联。若规则目标、DNS 解析或自动衔接后续变化使自动边与合法手动标记组成环，快照保留自动边并压制会形成环的手动边；纯自动关联形成的环保持原有折叠展示语义。
 - `results`：以段引用为键的当前状态（`untested`/`ok`/`timeout`/`failed`/`busy`/`expired`/`paused`/`offline`/`unsupported`）、可空 `latencyMs` 和时间戳。
 
 服务端按当前快照重新校验权限；不要复用旧账号或旧版本的段标识。快照不可用时仍可使用原有转发列表和规则管理接口。
@@ -105,9 +105,9 @@
 
 使用 IX 等第三方转发时，可通过端口互联标记补齐两条已有规则之间缺失的展示段。标记只影响完整路径展示与追踪，不修改规则、节点配置、地球节点或线路，不触发探测、流量统计或计费。
 
-- `POST /api/v1/network/port-link/candidates` 返回 `{"targets":[{"index":0,"raw":"主机:端口","host":"主机","port":端口}],"candidates":[{"entryId":"f<规则ID>-n<节点ID>-p<端口>","forwardId":2,"forwardName":"规则名","nodeId":3,"nodeName":"节点名","ip":"入口IP","addresses":["入口IP"],"port":30001,"protocols":["tcp","udp"],"tcpSupported":true,"remoteAddr":"目标"}]}`。候选只包含当前账号有权操作的规则入口，不含上游规则自身；传入 `upstreamTargetIndex` 时还会排除会导致重复、自连、成环或覆盖自动衔接的入口。普通用户不能读取他人规则的候选。
-- `POST /api/v1/network/port-link/create` 创建标记，返回 `{"id":<标记ID>,"upstreamForwardId":1,"upstreamTargetIndex":0,"downstreamEntryId":"f<规则ID>-n<节点ID>-p<端口>","downstreamForwardId":2,"upstreamTarget":"主机:端口"}`。两端规则都必须存在且当前账号有权操作；上游目标序号、目标地址/端口与下游具体入口必须匹配。每个上游规则的具体目标至多一个去向，允许不同目标指向同一下游入口；拒绝重复、自连、成环、一对多及覆盖已有自动衔接。越权或非法关系不落库。标记不修改规则、节点配置、探测结果、流量和计费，不产生额外探测或流量。
-- `POST /api/v1/network/port-link/delete` 删除一个标记，需要当前账号对标记两端规则均有操作权限。删除后完整路径恢复为独立路径。
+- `POST /api/v1/network/port-link/candidates` 返回 `{"targets":[{"index":0,"raw":"主机:端口","host":"主机","port":端口}],"candidates":[{"entryId":"f<规则ID>-n<节点ID>-p<端口>","forwardId":2,"forwardName":"规则名","nodeId":3,"nodeName":"节点名","ip":"入口IP","addresses":["入口IP"],"port":30001,"protocols":["tcp","udp"],"tcpSupported":true,"remoteAddr":"目标"}]}`。候选只包含当前账号有权操作的规则入口，不含上游规则自身；传入 `upstreamTargetIndex` 时还会排除会导致重复、自连、成环或覆盖当前账号可见自动衔接的入口。其他账号的隐藏标记不改变候选列表和数量；普通用户不能读取他人规则的候选。
+- `POST /api/v1/network/port-link/create` 创建标记，返回 `{"id":<标记ID>,"upstreamForwardId":1,"upstreamTargetIndex":0,"downstreamEntryId":"f<规则ID>-n<节点ID>-p<端口>","downstreamForwardId":2,"upstreamTarget":"主机:端口"}`。两端规则都必须存在且当前账号有权操作；上游目标序号、目标地址/端口与下游具体入口必须匹配。可在确认时附带 `upstreamTarget`（当前目标 `主机:端口`）和 `downstreamEntryAddress`（所选入口当前展示的 `地址:端口`）核对打开弹窗后身份未变化；不一致时提示重新选择且不写入。写入使用主控完整真实关系图检查成环和已有自动衔接，拒绝信息不暴露隐藏账号或隐藏入口；每个上游规则的具体目标至多一个去向，允许不同目标指向同一下游入口；拒绝重复、自连、成环、一对多及覆盖已有自动衔接。越权或非法关系不落库。标记不修改规则、节点配置、探测结果、流量和计费，不产生额外探测或流量。
+- `POST /api/v1/network/port-link/delete` 删除一个标记，需要当前账号对标记两端规则均有操作权限。未知标记与无权解除的标记返回相同的「端口互联标记不存在」业务响应；删除后完整路径恢复为独立路径。
 - 标记持久保存；刷新、重新登录和主控重启后保留。删除任一相关规则、替换上游目标地址或端口、修改所选下游入口端口时清理受影响的标记，改名或修改备注不影响关系。标记表随主控启动自动创建，旧数据库和现有规则无需重新保存。
 
 ## 单段快速刷新与延迟状态

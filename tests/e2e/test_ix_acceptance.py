@@ -389,6 +389,8 @@ def test_complete_ix_scenario_desktop_mark_unmark_and_globe_unchanged(
             "upstreamForwardId": 1,
             "upstreamTargetIndex": 0,
             "downstreamEntryId": "f2-n150-p30001",
+            "upstreamTarget": "198.51.100.12:20001",
+            "downstreamEntryAddress": "198.51.100.17:30001",
         }
     ]
     expect(view.get_by_test_id("network-rule-card")).to_have_count(2)

@@ -235,6 +235,8 @@ export const createPortLink = (data: {
   upstreamForwardId: number;
   upstreamTargetIndex: number;
   downstreamEntryId: string;
+  upstreamTarget?: string;
+  downstreamEntryAddress?: string;
 }) =>
   Network.post<{ id: number }>("/network/port-link/create", data, {
     timeout: 60_000,

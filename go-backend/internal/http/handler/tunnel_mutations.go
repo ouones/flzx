@@ -268,15 +268,37 @@ func (h *Handler) tunnelUpdate(w http.ResponseWriter, r *http.Request) {
 		validationErr   error
 		updateErr       error
 	)
+	var saveForwardIDs []int64
+	releaseSave := func() {
+		for _, forwardID := range saveForwardIDs {
+			h.finishForwardSave(forwardID)
+		}
+		saveForwardIDs = nil
+	}
 	defer func() {
 		if len(reservedTokens) > 0 {
 			h.releaseForwardPortsList(reservedTokens)
 		}
+		releaseSave()
 	}()
 
 	func() {
 		h.forwardPortMu.Lock()
 		defer h.forwardPortMu.Unlock()
+
+		forwardsForTunnel, listErr := h.repo.ListForwardsByTunnel(id)
+		if listErr != nil {
+			updateErr = listErr
+			return
+		}
+		for _, forward := range forwardsForTunnel {
+			if !h.beginForwardSave(forward.ID) {
+				releaseSave()
+				validationErr = errForwardSaveBusy
+				return
+			}
+			saveForwardIDs = append(saveForwardIDs, forward.ID)
+		}
 
 		freshOldEntryNodeIDs, err := h.tunnelEntryNodeIDs(id)
 		if err != nil {

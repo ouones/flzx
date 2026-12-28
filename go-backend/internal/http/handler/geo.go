@@ -7,6 +7,7 @@ import (
 
 	"go-backend/internal/geo"
 	"go-backend/internal/store/model"
+	"go-backend/internal/store/repo"
 )
 
 const defaultGeoDBPath = "/app/geo/country.mmdb"
@@ -119,6 +120,10 @@ func (h *Handler) newScopedGeoContext(allowed map[int64]bool) *geoContext {
 // newNetworkGeoContext indexes only the nodes included in a network snapshot so
 // ordinary users never inherit manual region overrides from hidden servers.
 func (h *Handler) newNetworkGeoContext(nodes []model.NetworkNode) *geoContext {
+	return h.newNetworkGeoContextWithRepo(h.repo, nodes)
+}
+
+func (h *Handler) newNetworkGeoContextWithRepo(r *repo.Repository, nodes []model.NetworkNode) *geoContext {
 	ctx := &geoContext{
 		index:     geo.NewAddressIndex(h.geoDB, nil),
 		nodesByID: make(map[int64]map[string]interface{}),
@@ -135,7 +140,7 @@ func (h *Handler) newNetworkGeoContext(nodes []model.NetworkNode) *geoContext {
 			Addresses: addresses,
 		})
 	}
-	if bindings, err := h.repo.ListNodeBindAddresses(); err == nil {
+	if bindings, err := r.ListNodeBindAddresses(); err == nil {
 		for nodeID, addresses := range bindings {
 			if pos, ok := ownerIndex[nodeID]; ok {
 				owners[pos].Addresses = append(owners[pos].Addresses, addresses...)

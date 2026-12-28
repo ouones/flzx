@@ -57,14 +57,15 @@ export function PortLinkModal({
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const requestSeq = useRef(0);
+  const targetSeq = useRef(0);
   const open = Boolean(forward);
 
   const loadCandidates = useCallback(
-    async (forwardId: number, targetIndex: number) => {
+    async (forwardId: number, targetIndex: number, keepError?: string) => {
       const seq = ++requestSeq.current;
 
       setLoading(true);
-      setError(null);
+      setError(keepError ?? null);
       setCandidates([]);
       setSelectedEntryId(null);
       try {
@@ -89,26 +90,23 @@ export function PortLinkModal({
     [],
   );
 
-  useEffect(() => {
-    requestSeq.current += 1;
-    setTargets([]);
-    setSelectedTargetIndex(null);
-    setCandidates([]);
-    setSelectedEntryId(null);
-    setSearch("");
-    setError(null);
-    setSubmitting(false);
-    setLoading(false);
-    if (!forward) return;
-    let cancelled = false;
-    const load = async () => {
+  const loadTargets = useCallback(
+    async (forwardId: number, keepError?: string) => {
+      const seq = ++targetSeq.current;
+
+      requestSeq.current += 1;
+
       setLoading(true);
+      setError(keepError ?? null);
+      setSelectedTargetIndex(null);
+      setCandidates([]);
+      setSelectedEntryId(null);
       try {
         const res = await getPortLinkCandidates({
-          upstreamForwardId: forward.id,
+          upstreamForwardId: forwardId,
         });
 
-        if (cancelled) return;
+        if (seq !== targetSeq.current) return;
         if (res.code !== 0) {
           setError(res.msg || "获取目标端口失败");
           setLoading(false);
@@ -119,25 +117,40 @@ export function PortLinkModal({
 
         setTargets(nextTargets);
         if (nextTargets.length === 1) {
-          setSelectedTargetIndex(0);
-          await loadCandidates(forward.id, 0);
+          setSelectedTargetIndex(nextTargets[0].index);
+          await loadCandidates(forwardId, nextTargets[0].index, keepError);
         } else {
           setLoading(false);
         }
       } catch {
-        if (!cancelled) {
+        if (seq === targetSeq.current) {
           setError("获取目标端口失败");
           setLoading(false);
         }
       }
-    };
+    },
+    [loadCandidates],
+  );
 
-    void load();
+  useEffect(() => {
+    targetSeq.current += 1;
+    requestSeq.current += 1;
+    setTargets([]);
+    setSelectedTargetIndex(null);
+    setCandidates([]);
+    setSelectedEntryId(null);
+    setSearch("");
+    setError(null);
+    setSubmitting(false);
+    setLoading(false);
+    if (!forward) return;
+    void loadTargets(forward.id);
 
     return () => {
-      cancelled = true;
+      targetSeq.current += 1;
+      requestSeq.current += 1;
     };
-  }, [forward, loadCandidates]);
+  }, [forward, loadTargets]);
 
   const chooseTarget = (index: number) => {
     if (!forward) return;
@@ -171,18 +184,41 @@ export function PortLinkModal({
     ) {
       return;
     }
+    const selectedTarget = targets.find(
+      (target) => target.index === selectedTargetIndex,
+    );
+    const selectedCandidate = candidates.find(
+      (candidate) => candidate.entryId === selectedEntryId,
+    );
+
+    if (!selectedTarget || !selectedCandidate) {
+      setError("端口互联信息已变化，请重新选择");
+      if (forward)
+        void loadTargets(forward.id, "端口互联信息已变化，请重新选择");
+
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
       const res = await createPortLink({
         upstreamForwardId: forward.id,
-        upstreamTargetIndex: selectedTargetIndex,
-        downstreamEntryId: selectedEntryId,
+        upstreamTargetIndex: selectedTarget.index,
+        downstreamEntryId: selectedCandidate.entryId,
+        upstreamTarget:
+          formatHostPort(selectedTarget.host, selectedTarget.port) ||
+          selectedTarget.raw,
+        downstreamEntryAddress: candidateAddress(selectedCandidate),
       });
 
       if (res.code !== 0) {
-        setError(res.msg || "标记失败");
+        const message = res.msg || "标记失败";
+
+        setError(message);
         setSubmitting(false);
+        if (message.includes("重新选择")) {
+          void loadTargets(forward.id, message);
+        }
 
         return;
       }
@@ -196,7 +232,9 @@ export function PortLinkModal({
   };
 
   const selectedTarget =
-    selectedTargetIndex !== null ? targets[selectedTargetIndex] : undefined;
+    selectedTargetIndex !== null
+      ? targets.find((target) => target.index === selectedTargetIndex)
+      : undefined;
 
   return (
     <Modal
@@ -313,9 +351,10 @@ export function PortLinkModal({
                             }`}
                             data-testid="port-link-candidate"
                             type="button"
-                            onClick={() =>
-                              setSelectedEntryId(candidate.entryId)
-                            }
+                            onClick={() => {
+                              setSelectedEntryId(candidate.entryId);
+                              setError(null);
+                            }}
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="min-w-0 truncate text-[0.8125rem] font-medium">

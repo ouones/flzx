@@ -214,6 +214,68 @@ func TestBuildSnapshotAmbiguitySameAddressAndProtocols(t *testing.T) {
 	}
 }
 
+func TestBuildSnapshotSuppressesManualLinksThatWouldCloseCycle(t *testing.T) {
+	in := baseInput()
+	in.Nodes = map[int64]Node{
+		1: {ID: 1, Name: "A", Status: 1, ServerIP: "192.0.2.1", ServerIPv4: "192.0.2.1"},
+		2: {ID: 2, Name: "B", Status: 1, ServerIP: "192.0.2.2", ServerIPv4: "192.0.2.2"},
+	}
+	in.Forwards = []Forward{
+		{ID: 101, UserID: 1, UserName: "admin", Name: "A -> ext", TunnelID: 10, TunnelName: "hk", RemoteAddr: "203.0.113.50:443", Strategy: "round", Status: 1},
+		{ID: 102, UserID: 1, UserName: "admin", Name: "B -> A", TunnelID: 11, TunnelName: "jp", RemoteAddr: "192.0.2.1:31001", Strategy: "round", Status: 1},
+	}
+	in.Ports = map[int64][]EntryPort{
+		101: {{ForwardID: 101, NodeID: 1, Port: 31001, Protocol: "tcp-only"}},
+		102: {{ForwardID: 102, NodeID: 2, Port: 31002, Protocol: "tcp-only"}},
+	}
+	in.PortLinks = []PortLink{{
+		ID: 1, UpstreamForwardID: 101, UpstreamTargetIndex: 0,
+		UpstreamHost: "203.0.113.50", UpstreamPort: 443,
+		DownstreamForwardID: 102, DownstreamNodeID: 2, DownstreamPort: 31002,
+	}}
+	s := BuildSnapshot(in)
+	auto, manual := 0, 0
+	for _, link := range s.Links {
+		switch link.Source {
+		case "auto":
+			auto++
+			if link.UpstreamSegmentID != "f102-n2-p31002-t0-ip:192.0.2.1:31001" || link.EntryID != "f101-n1-p31001" {
+				t.Fatalf("unexpected auto link: %+v", link)
+			}
+		case "manual":
+			manual++
+		}
+	}
+	if auto != 1 || manual != 0 {
+		t.Fatalf("auto edge must stay and cycle-forming manual edge must be suppressed: auto=%d manual=%d links=%+v", auto, manual, s.Links)
+	}
+
+	// Two manual edges closing a cycle keep the earlier marker and suppress only the closing edge.
+	manualOnly := baseInput()
+	manualOnly.Forwards = []Forward{
+		{ID: 101, UserID: 1, UserName: "admin", Name: "A", TunnelID: 10, TunnelName: "hk", RemoteAddr: "203.0.113.50:443", Strategy: "round", Status: 1},
+		{ID: 102, UserID: 1, UserName: "admin", Name: "B", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.51:443", Strategy: "round", Status: 1},
+	}
+	manualOnly.Ports = map[int64][]EntryPort{
+		101: {{ForwardID: 101, NodeID: 1, Port: 31001, Protocol: "tcp-only"}},
+		102: {{ForwardID: 102, NodeID: 2, Port: 31002, Protocol: "tcp-only"}},
+	}
+	manualOnly.PortLinks = []PortLink{
+		{ID: 2, UpstreamForwardID: 101, UpstreamTargetIndex: 0, UpstreamHost: "203.0.113.50", UpstreamPort: 443, DownstreamForwardID: 102, DownstreamNodeID: 2, DownstreamPort: 31002},
+		{ID: 1, UpstreamForwardID: 102, UpstreamTargetIndex: 0, UpstreamHost: "203.0.113.51", UpstreamPort: 443, DownstreamForwardID: 101, DownstreamNodeID: 1, DownstreamPort: 31001},
+	}
+	manualSnap := BuildSnapshot(manualOnly)
+	var keptIDs []int64
+	for _, link := range manualSnap.Links {
+		if link.Source == "manual" {
+			keptIDs = append(keptIDs, link.MarkerID)
+		}
+	}
+	if len(keptIDs) != 1 || keptIDs[0] != 1 {
+		t.Fatalf("expected marker 1 kept and marker 2 suppressed, got %v", keptIDs)
+	}
+}
+
 func TestBuildSnapshotDomainResolutionRules(t *testing.T) {
 	in := baseInput()
 	in.Forwards = []Forward{

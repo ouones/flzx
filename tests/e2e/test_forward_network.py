@@ -834,6 +834,8 @@ def install_markable_mocks(page: Page):
             assert body["upstreamForwardId"] == 101
             assert body["upstreamTargetIndex"] == 0
             assert body["downstreamEntryId"] == "f102-n2-p30001"
+            assert body["upstreamTarget"] == "198.51.100.160:20001"
+            assert body["downstreamEntryAddress"] == "192.0.2.150:30001"
             up = state["snapshot"]["segments"][0]
             down = state["snapshot"]["segments"][1]
             state["snapshot"]["links"] = [
@@ -1311,3 +1313,102 @@ def test_multi_target_multi_entry_shared_downstream_trace_and_single_unmark(
     expect(shared_card.get_by_test_id("network-impact-panel")).to_contain_text(
         "130 -> 170"
     )
+
+
+def test_port_link_stale_target_prompts_reselect_and_refreshes(page: Page, frontend_url: str):
+    page.set_viewport_size({"width": 1280, "height": 900})
+    state = install_markable_mocks(page)
+    current = {
+        "index": 0,
+        "raw": "198.51.100.160:20001",
+        "host": "198.51.100.160",
+        "port": 20001,
+    }
+    creates = []
+
+    def candidates_override(route):
+        body = route.request.post_data_json or {}
+        if body.get("upstreamTargetIndex") is None:
+            targets = [dict(current)]
+            candidates = []
+        else:
+            targets = []
+            candidates = [
+                {
+                    "entryId": "f102-n2-p30001",
+                    "forwardId": 102,
+                    "forwardName": "150 -> 50",
+                    "nodeId": 2,
+                    "nodeName": "JP-01",
+                    "ip": "192.0.2.150",
+                    "addresses": ["192.0.2.150"],
+                    "port": 30001,
+                    "protocols": ["tcp", "udp"],
+                    "tcpSupported": True,
+                    "remoteAddr": "198.51.100.50:40001",
+                }
+            ]
+        route.fulfill(json={"code": 0, "msg": "", "data": {"targets": targets, "candidates": candidates}})
+
+    def create_override(route):
+        body = route.request.post_data_json or {}
+        creates.append(body)
+        if body.get("upstreamTarget") != current["raw"]:
+            route.fulfill(json={"code": -1, "msg": "当前目标端口已变化，请重新选择目标", "data": None})
+            return
+        marker_id = state["nextMarker"]
+        state["nextMarker"] += 1
+        up = state["snapshot"]["segments"][0]
+        down = state["snapshot"]["segments"][1]
+        state["snapshot"]["links"] = [
+            {
+                "upstreamSegmentId": up["id"],
+                "entryId": down["entry"]["id"],
+                "forwardId": down["forwardId"],
+                "source": "manual",
+                "markerId": marker_id,
+                "upstreamForwardId": up["forwardId"],
+                "upstreamTargetIndex": 0,
+                "upstreamTarget": body["upstreamTarget"],
+            }
+        ]
+        route.fulfill(json={"code": 0, "msg": "", "data": {"id": marker_id}})
+
+    page.route("**/api/v1/network/port-link/candidates", candidates_override)
+    page.route("**/api/v1/network/port-link/create", create_override)
+    page.goto(f"{frontend_url}/forward")
+    expect(page.get_by_test_id("network-path-view")).to_be_visible(timeout=10000)
+    card = page.get_by_test_id("network-rule-card").filter(has_text="120 -> 160")
+    card.get_by_role("button", name="打开规则 120 -> 160").click()
+    page.get_by_role("button", name="标记端口已互联", exact=True).click()
+    modal = page.get_by_test_id("port-link-modal")
+    expect(modal).to_be_visible()
+    expect(modal.get_by_test_id("port-link-current-target")).to_have_text(
+        "198.51.100.160:20001"
+    )
+    modal.get_by_test_id("port-link-candidate").click()
+
+    # The rule's target changes at the same index while the modal is open.
+    current.update(
+        {
+            "raw": "198.51.100.161:20002",
+            "host": "198.51.100.161",
+            "port": 20002,
+        }
+    )
+    modal.get_by_role("button", name="确认标记").click()
+    expect(modal.get_by_role("alert")).to_contain_text("请重新选择")
+    expect(modal).to_be_visible()
+    expect(modal.get_by_test_id("port-link-current-target")).to_have_text(
+        "198.51.100.161:20002"
+    )
+    expect(page.get_by_test_id("network-manual-link")).to_have_count(0)
+    assert creates[0]["upstreamTarget"] == "198.51.100.160:20001"
+    assert creates[0]["downstreamEntryAddress"] == "192.0.2.150:30001"
+
+    # Reselecting with the refreshed identity succeeds.
+    modal.get_by_test_id("port-link-candidate").click()
+    modal.get_by_role("button", name="确认标记").click()
+    expect(modal).to_be_hidden()
+    expect(page.get_by_test_id("network-manual-link")).to_have_count(1)
+    assert creates[-1]["upstreamTarget"] == "198.51.100.161:20002"

@@ -684,6 +684,7 @@ async function answer(config: InternalAxiosRequestConfig) {
       };
     });
     const targetIndex = body.upstreamTargetIndex;
+    const visibleForwardIds = new Set(visibleForwards.map((item) => item.id));
     const targetLinked =
       targetIndex != null &&
       snapshot.segments.some(
@@ -694,7 +695,8 @@ async function answer(config: InternalAxiosRequestConfig) {
             demoPortLinks.some(
               (marker) =>
                 marker.upstreamForwardId === upstream.id &&
-                marker.upstreamTargetIndex === targetIndex,
+                marker.upstreamTargetIndex === targetIndex &&
+                visibleForwardIds.has(marker.downstreamForwardId),
             )),
       );
     const seen = new Set<string>();
@@ -835,6 +837,8 @@ async function answer(config: InternalAxiosRequestConfig) {
         upstreamForwardId?: number;
         upstreamTargetIndex?: number;
         downstreamEntryId?: string;
+        upstreamTarget?: string;
+        downstreamEntryAddress?: string;
       };
       const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
         id: number;
@@ -881,6 +885,36 @@ async function answer(config: InternalAxiosRequestConfig) {
           ts: Date.now(),
         };
       }
+      const normalizeDemoHostPort = (value: string) => {
+        const match = /^\[?([^\]]+)\]?:(\d+)$/.exec(value.trim());
+
+        return match
+          ? `${match[1].toLowerCase()}:${Number(match[2])}`
+          : value.trim().toLowerCase();
+      };
+      const formatDemoHostPort = (host: string, port: number) => {
+        const trimmed = (host || "").trim().replace(/^\[|\]$/g, "");
+
+        if (!trimmed) return "";
+        if (!port) return trimmed;
+
+        return trimmed.includes(":")
+          ? `[${trimmed}]:${port}`
+          : `${trimmed}:${port}`;
+      };
+
+      if (
+        body.upstreamTarget &&
+        normalizeDemoHostPort(body.upstreamTarget) !==
+          normalizeDemoHostPort(upstreamTarget)
+      ) {
+        return {
+          code: -1,
+          msg: "当前目标端口已变化，请重新选择目标",
+          data: null,
+          ts: Date.now(),
+        };
+      }
       const snapshot = buildDemoNetworkSnapshot(role, book);
       const targetSegments = snapshot.segments.filter(
         (segment) =>
@@ -907,6 +941,23 @@ async function answer(config: InternalAxiosRequestConfig) {
         return {
           code: -1,
           msg: "下游入口端口不存在",
+          data: null,
+          ts: Date.now(),
+        };
+      }
+      const currentEntryAddress = formatDemoHostPort(
+        downstreamEntry.entry.ip || downstreamEntry.entry.addresses?.[0] || "",
+        downstreamEntry.entry.port,
+      );
+
+      if (
+        body.downstreamEntryAddress &&
+        normalizeDemoHostPort(body.downstreamEntryAddress) !==
+          normalizeDemoHostPort(currentEntryAddress)
+      ) {
+        return {
+          code: -1,
+          msg: "下游入口地址已变化，请重新选择入口",
           data: null,
           ts: Date.now(),
         };
@@ -945,7 +996,37 @@ async function answer(config: InternalAxiosRequestConfig) {
     }
     if (bare === "network/port-link/delete") {
       const body = JSON.parse(key || "{}") as { id?: number };
+      const target = demoPortLinks.find((item) => item.id === body.id);
 
+      if (!target) {
+        return {
+          code: -1,
+          msg: "端口互联标记不存在",
+          data: null,
+          ts: Date.now(),
+        };
+      }
+      if (role === "user") {
+        const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
+          id: number;
+          userId?: number;
+        }>;
+        const visibleIds = new Set(
+          forwards.filter((item) => item.userId === 2).map((item) => item.id),
+        );
+
+        if (
+          !visibleIds.has(target.upstreamForwardId) ||
+          !visibleIds.has(target.downstreamForwardId)
+        ) {
+          return {
+            code: -1,
+            msg: "端口互联标记不存在",
+            data: null,
+            ts: Date.now(),
+          };
+        }
+      }
       demoPortLinks = demoPortLinks.filter((item) => item.id !== body.id);
 
       return { code: 0, msg: "操作成功", data: null, ts: Date.now() };
