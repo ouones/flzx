@@ -1240,9 +1240,9 @@ export default function GlobeView({
                   if (el) regionButtonsRef.current.set(region.regionCode, el);
                   else regionButtonsRef.current.delete(region.regionCode);
                 }}
-                aria-label={t("选择地区 {name}，{count} 台服务器{offline}", {
+                aria-label={t("选择地区 {name}，{count} 个节点{offline}", {
                   name: region.name,
-                  count: region.servers.length,
+                  count: region.nodeCount,
                   offline: offlineLabel,
                 })}
                 aria-pressed={pressed}
@@ -1424,7 +1424,7 @@ export default function GlobeView({
                   key={region.regionCode}
                   value={`region:${region.regionCode}`}
                 >
-                  {region.name} ({region.servers.length})
+                  {region.name} ({region.nodeCount})
                 </option>
               ))}
               {model.unlocatedServers.length > 0 && (

@@ -393,6 +393,7 @@ def test_mobile_dense_flags_avoid_overlap_keep_touch_and_line_endpoints(
             expect(globe.get_by_test_id("globe-region-details")).to_contain_text(name)
         globe.get_by_role("button", name="清除地图筛选").click()
         expect(globe.get_by_test_id("globe-filter-chip")).to_have_count(0)
+        touch_page.wait_for_timeout(250)
 
         def endpoint_luminance():
             return touch_page.evaluate(

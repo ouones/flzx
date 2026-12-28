@@ -324,12 +324,19 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 						if downstream, ok := entryByID[downstreamID]; ok {
 							seg.Protocols = intersectProtocols(entry.Protocols, downstream.entry.Protocols)
 							seg.TCPSupported = containsProtocol(seg.Protocols, ProtocolTCP)
+							seg.Target.Managed = true
 							// A uniquely matched downstream entry is the preferred
 							// owner for a manual override; automatic location stays
 							// tied to the actual target IP.
 							if downstream.entry.CountrySource == "manual" {
 								seg.Target.CountryCode = downstream.entry.CountryCode
 								seg.Target.CountrySource = downstream.entry.CountrySource
+								if in.ResolveLocation != nil {
+									loc := in.ResolveLocation(ip, downstream.entry.NodeID)
+									if loc.CountryName != "" {
+										seg.Target.CountryName = loc.CountryName
+									}
+								}
 							}
 							links = append(links, Link{
 								UpstreamSegmentID: seg.ID,
@@ -343,6 +350,45 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 			}
 		}
 	}
+
+	externalByID := make(map[string]*ExternalNode)
+	for i := range segments {
+		seg := &segments[i]
+		if seg.Target.Managed {
+			continue
+		}
+		id := externalNodeKey(seg.Target.Host, seg.Target.IP)
+		if id == "" {
+			continue
+		}
+		seg.Target.ExternalNodeID = id
+		node := externalByID[id]
+		if node == nil {
+			host := strings.TrimSpace(seg.Target.Host)
+			if host == "" {
+				host = seg.Target.IP
+			}
+			node = &ExternalNode{
+				ID:            id,
+				Host:          host,
+				IP:            seg.Target.IP,
+				Ports:         []int{},
+				CountryCode:   seg.Target.CountryCode,
+				CountrySource: seg.Target.CountrySource,
+				CountryName:   seg.Target.CountryName,
+			}
+			externalByID[id] = node
+		}
+		if seg.Target.Port > 0 && !containsInt(node.Ports, seg.Target.Port) {
+			node.Ports = append(node.Ports, seg.Target.Port)
+		}
+	}
+	externalNodes := make([]ExternalNode, 0, len(externalByID))
+	for _, node := range externalByID {
+		sort.Ints(node.Ports)
+		externalNodes = append(externalNodes, *node)
+	}
+	sort.Slice(externalNodes, func(i, j int) bool { return externalNodes[i].ID < externalNodes[j].ID })
 
 	// Stable display order: rule order already drives generation; keep it.
 	// Links are sorted for deterministic revision hashing and API output.
@@ -383,13 +429,17 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 	}
 
 	snap := Snapshot{
-		Revision:    computeRevision(scope, in, nodes, segments, links),
-		Scope:       scope,
-		GeneratedAt: now,
-		Nodes:       nodes,
-		Segments:    segments,
-		Links:       links,
-		Results:     results,
+		Revision:      computeRevision(scope, in, nodes, externalNodes, segments, links),
+		Scope:         scope,
+		GeneratedAt:   now,
+		Nodes:         nodes,
+		ExternalNodes: externalNodes,
+		Segments:      segments,
+		Links:         links,
+		Results:       results,
+	}
+	if snap.ExternalNodes == nil {
+		snap.ExternalNodes = []ExternalNode{}
 	}
 	if snap.Links == nil {
 		snap.Links = []Link{}
@@ -424,13 +474,17 @@ func buildSegment(f Forward, tunnelName string, es *entryState, rt resolvedTarge
 		ResolutionSource: "panel",
 	}
 	if ip != "" {
-		if ids := nodeByAddress[ip]; len(ids) == 1 {
-			id := ids[0]
-			if n, ok := visibleNodes[id]; ok {
-				target.NodeID = &id
-				if resolveLocation == nil {
-					target.CountryCode = n.CountryCode
-					target.CountrySource = n.CountrySource
+		if ids := nodeByAddress[ip]; len(ids) > 0 {
+			target.Managed = true
+			if len(ids) == 1 {
+				id := ids[0]
+				if n, ok := visibleNodes[id]; ok {
+					target.NodeID = &id
+					if resolveLocation == nil {
+						target.CountryCode = n.CountryCode
+						target.CountrySource = n.CountrySource
+						target.CountryName = n.CountryName
+					}
 				}
 			}
 		}
@@ -438,6 +492,7 @@ func buildSegment(f Forward, tunnelName string, es *entryState, rt resolvedTarge
 			loc := resolveLocation(ip, 0)
 			target.CountryCode = loc.CountryCode
 			target.CountrySource = loc.CountrySource
+			target.CountryName = loc.CountryName
 		}
 	}
 	tc := containsProtocol(protocolCopy, ProtocolTCP)
@@ -767,18 +822,21 @@ func nodeOffline(nodes map[int64]Node, nodeID int64) bool {
 	return !ok || n.Status != 1
 }
 
-func computeRevision(scope string, in Input, nodes []NodeRef, segments []Segment, links []Link) string {
+func computeRevision(scope string, in Input, nodes []NodeRef, externalNodes []ExternalNode, segments []Segment, links []Link) string {
 	type hashPayload struct {
-		Scope     string    `json:"scope"`
-		ActorID   int64     `json:"actorId"`
-		ActorRole int       `json:"actorRole"`
-		ScopeKey  string    `json:"scopeKey"`
-		Nodes     []NodeRef `json:"nodes"`
-		Segments  []Segment `json:"segments"`
-		Links     []Link    `json:"links"`
+		Scope         string         `json:"scope"`
+		ActorID       int64          `json:"actorId"`
+		ActorRole     int            `json:"actorRole"`
+		ScopeKey      string         `json:"scopeKey"`
+		Nodes         []NodeRef      `json:"nodes"`
+		ExternalNodes []ExternalNode `json:"externalNodes"`
+		Segments      []Segment      `json:"segments"`
+		Links         []Link         `json:"links"`
 	}
 	canonicalNodes := append([]NodeRef(nil), nodes...)
 	sort.Slice(canonicalNodes, func(i, j int) bool { return canonicalNodes[i].ID < canonicalNodes[j].ID })
+	canonicalExternalNodes := append([]ExternalNode(nil), externalNodes...)
+	sort.Slice(canonicalExternalNodes, func(i, j int) bool { return canonicalExternalNodes[i].ID < canonicalExternalNodes[j].ID })
 	canonicalSegments := append([]Segment(nil), segments...)
 	sort.Slice(canonicalSegments, func(i, j int) bool { return canonicalSegments[i].ID < canonicalSegments[j].ID })
 	canonicalLinks := append([]Link(nil), links...)
@@ -789,15 +847,45 @@ func computeRevision(scope string, in Input, nodes []NodeRef, segments []Segment
 		return canonicalLinks[i].EntryID < canonicalLinks[j].EntryID
 	})
 	payload := hashPayload{
-		Scope:     scope,
-		ActorID:   in.ActorID,
-		ActorRole: in.ActorRole,
-		ScopeKey:  in.ScopeKey,
-		Nodes:     canonicalNodes,
-		Segments:  canonicalSegments,
-		Links:     canonicalLinks,
+		Scope:         scope,
+		ActorID:       in.ActorID,
+		ActorRole:     in.ActorRole,
+		ScopeKey:      in.ScopeKey,
+		Nodes:         canonicalNodes,
+		ExternalNodes: canonicalExternalNodes,
+		Segments:      canonicalSegments,
+		Links:         canonicalLinks,
 	}
 	raw, _ := json.Marshal(payload)
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
+}
+
+func externalNodeKey(host, ip string) string {
+	host = strings.TrimSpace(host)
+	if normalized, ok := normalizeIP(host); ok {
+		host = normalized
+	} else {
+		host = strings.ToLower(host)
+	}
+	ip = strings.TrimSpace(ip)
+	if ip != "" {
+		if host == "" || host == ip {
+			return "ext:" + ip
+		}
+		return "ext:" + host + "@" + ip
+	}
+	if host != "" {
+		return "ext:" + host
+	}
+	return ""
+}
+
+func containsInt(list []int, want int) bool {
+	for _, item := range list {
+		if item == want {
+			return true
+		}
+	}
+	return false
 }

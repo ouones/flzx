@@ -47,7 +47,13 @@ function segment(
   options: {
     paused?: boolean;
     targetCountryCode?: string;
+    targetCountrySource?: string;
+    targetHost?: string;
+    targetIP?: string;
+    targetPort?: number;
     targetManaged?: boolean;
+    externalNodeId?: string;
+    linkState?: string;
   } = {},
 ): GlobeSegmentInput {
   return {
@@ -57,7 +63,7 @@ function segment(
     tunnelId: 1,
     tunnelName: "tunnel",
     paused: options.paused ?? false,
-    linkState: "terminal",
+    linkState: options.linkState ?? "terminal",
     entry: {
       id: `entry-${id}`,
       nodeId: sourceNodeId,
@@ -66,6 +72,14 @@ function segment(
     target: {
       nodeId: options.targetManaged === false ? null : targetNodeId,
       countryCode: options.targetCountryCode,
+      countrySource: options.targetCountrySource,
+      host:
+        options.targetHost ??
+        options.targetIP ??
+        (options.targetManaged === false ? undefined : undefined),
+      ip: options.targetIP,
+      port: options.targetPort,
+      externalNodeId: options.externalNodeId,
     },
   };
 }
@@ -86,6 +100,10 @@ function mergedModel() {
     segment("s106", 106, 1, 9, {
       targetManaged: false,
       targetCountryCode: "US",
+      targetHost: "198.51.100.200",
+      targetIP: "198.51.100.200",
+      targetPort: 23001,
+      externalNodeId: "ext:198.51.100.200",
     }),
     segment("s107", 107, 6, 3),
     segment("s108", 108, 7, 5),
@@ -128,7 +146,7 @@ test("regions aggregate servers by effective region, include offline and unlocat
   );
 });
 
-test("lines aggregate directed region pairs and exclude external targets", () => {
+test("lines aggregate directed region pairs including external targets", () => {
   const model = mergedModel();
   const hkToJp = model.lines.find((line) => line.key === "HK>JP");
 
@@ -155,10 +173,36 @@ test("lines aggregate directed region pairs and exclude external targets", () =>
 
   assert.ok(external);
   assert.equal(external.targetManaged, false);
-  assert.equal(external.targetRegion, null);
-  assert.equal(
-    model.lines.some((line) => line.from === "HK" && line.to === "US"),
-    false,
+  assert.equal(external.targetRegion, "US");
+  assert.equal(external.targetExternalNodeId, "ext:198.51.100.200");
+  const externalNode = model.externalNodes.find(
+    (node) => node.id === "ext:198.51.100.200",
+  );
+
+  assert.ok(externalNode);
+  assert.equal(externalNode.host, "198.51.100.200");
+  assert.equal(externalNode.regionCode, "US");
+  assert.deepEqual(externalNode.ports, [23001]);
+  assert.deepEqual(externalNode.segmentIds, ["s106"]);
+
+  const hkToUs = model.lines.find((line) => line.key === "HK>US");
+
+  assert.ok(hkToUs);
+  assert.deepEqual(hkToUs.forwardIds, [106]);
+  assert.deepEqual(
+    hkToUs.members.map((member) => member.segmentId),
+    ["s106"],
+  );
+  const usRegion = model.regions.find((region) => region.regionCode === "US");
+
+  assert.ok(usRegion);
+  assert.deepEqual(
+    usRegion.servers.map((server) => server.id),
+    [4],
+  );
+  assert.deepEqual(
+    usRegion.externalNodes.map((node) => node.id),
+    ["ext:198.51.100.200"],
   );
 });
 
@@ -444,5 +488,226 @@ test("globe selection maps to tunnels carrying the matched rules", () => {
       }),
     ].sort(),
     [101, 102],
+  );
+});
+
+test("four regions show two real external lines and never infer a middle link", () => {
+  const fourRegionServers: GlobeServerInput[] = [
+    { id: 120, name: "HK-120", status: 1, countryCode: "HK" },
+    { id: 150, name: "SG-150", status: 1, countryCode: "SG" },
+  ];
+  const fourRegionSegments: GlobeSegmentInput[] = [
+    segment("s-120-160", 1, 120, null, {
+      targetManaged: false,
+      targetCountryCode: "JP",
+      targetHost: "198.51.100.12",
+      targetIP: "198.51.100.12",
+      targetPort: 20001,
+      externalNodeId: "ext:198.51.100.12",
+    }),
+    segment("s-150-50", 2, 150, null, {
+      targetManaged: false,
+      targetCountryCode: "US",
+      targetHost: "198.51.100.33",
+      targetIP: "198.51.100.33",
+      targetPort: 40001,
+      externalNodeId: "ext:198.51.100.33",
+    }),
+  ];
+  const model = buildGlobeModel({
+    servers: fourRegionServers,
+    segments: fourRegionSegments,
+    results: {
+      "s-120-160": { status: "ok", latencyMs: 31 },
+      "s-150-50": { status: "ok", latencyMs: 57 },
+    },
+  });
+
+  assert.equal(model.servers.length, 2);
+  assert.equal(model.externalNodes.length, 2);
+  assert.deepEqual(model.regions.map((region) => region.regionCode).sort(), [
+    "HK",
+    "JP",
+    "SG",
+    "US",
+  ]);
+  assert.deepEqual(model.lines.map((line) => line.key).sort(), [
+    "HK>JP",
+    "SG>US",
+  ]);
+  assert.equal(
+    model.lines.some((line) => line.from === "JP" && line.to === "SG"),
+    false,
+  );
+  assert.equal(
+    model.lines.some((line) => line.from === "JP" && line.to === "US"),
+    false,
+  );
+  assert.equal(
+    model.lines.find((line) => line.key === "HK>JP")?.members[0].forwardId,
+    1,
+  );
+  assert.equal(
+    model.lines.find((line) => line.key === "SG>US")?.members[0].forwardId,
+    2,
+  );
+  assert.deepEqual(
+    [...selectionMatchesForward(model, { kind: "line", from: "HK", to: "JP" })],
+    [1],
+  );
+  assert.deepEqual(
+    [...selectionMatchesForward(model, { kind: "region", regionCode: "US" })],
+    [2],
+  );
+  assert.deepEqual(
+    [...selectionMatchesForward(model, { kind: "region", regionCode: "JP" })],
+    [1],
+  );
+  assert.deepEqual(
+    model.servers
+      .filter((server) =>
+        selectionMatchesServer(
+          model,
+          { kind: "line", from: "HK", to: "JP" },
+          server.id,
+        ),
+      )
+      .map((server) => server.id),
+    [120],
+  );
+});
+
+test("external target lines reuse aggregation and never average independent results", () => {
+  const externalServers: GlobeServerInput[] = [
+    { id: 1, name: "HK-01", status: 1, countryCode: "HK" },
+    { id: 2, name: "HK-02", status: 1, countryCode: "HK" },
+  ];
+  const sharedSource = [
+    probeSegment("external-shared-a", 1, 1, 0, {
+      targetIp: "198.51.100.12",
+      targetPort: 20001,
+    }),
+    probeSegment("external-shared-b", 2, 1, 0, {
+      targetIp: "198.51.100.12",
+      targetPort: 20001,
+    }),
+  ].map((item) => ({
+    ...item,
+    target: {
+      ...item.target,
+      nodeId: null,
+      countryCode: "JP",
+      externalNodeId: "ext:198.51.100.12",
+    },
+  }));
+  const sharedModel = buildGlobeModel({
+    servers: externalServers,
+    segments: sharedSource,
+    results: {
+      "external-shared-a": { status: "ok", latencyMs: 42 },
+      "external-shared-b": { status: "ok", latencyMs: 42 },
+    },
+  });
+  const sharedLine = sharedModel.lines.find((line) => line.key === "HK>JP");
+
+  assert.ok(sharedLine);
+  const sharedSummary = globeLineSummary(sharedLine);
+
+  assert.equal(sharedSummary.independentCount, 1);
+  assert.equal(sharedSummary.memberCount, 2);
+  assert.equal(formatGlobeLineSummary(sharedSummary), "42 ms");
+
+  const independentSegments = [
+    probeSegment("external-a", 11, 1, 0, {
+      targetIp: "198.51.100.12",
+      targetPort: 20001,
+    }),
+    probeSegment("external-b", 12, 2, 0, {
+      targetIp: "198.51.100.12",
+      targetPort: 20002,
+    }),
+  ].map((item) => ({
+    ...item,
+    target: {
+      ...item.target,
+      nodeId: null,
+      countryCode: "JP",
+      externalNodeId:
+        item.target.port === 20001
+          ? "ext:198.51.100.12@20001"
+          : "ext:198.51.100.12@20002",
+    },
+  }));
+  const independentModel = buildGlobeModel({
+    servers: externalServers,
+    segments: independentSegments,
+    results: {
+      "external-a": { status: "ok", latencyMs: 42 },
+      "external-b": { status: "ok", latencyMs: 60 },
+    },
+  });
+  const independentLine = independentModel.lines.find(
+    (line) => line.key === "HK>JP",
+  );
+
+  assert.ok(independentLine);
+  const summary = globeLineSummary(independentLine);
+
+  assert.equal(summary.independentCount, 2);
+  assert.equal(formatGlobeLineSummary(summary), "2 条线路");
+  assert.equal(
+    formatGlobeLineSummary(
+      globeLineSummary(independentLine, { kind: "server", serverId: 1 }),
+    ),
+    "42 ms",
+  );
+  assert.equal(
+    formatGlobeLineSummary(
+      globeLineSummary(independentLine, { kind: "server", serverId: 2 }),
+    ),
+    "60 ms",
+  );
+});
+
+test("unlocated external targets stay in data without drawing geographic lines", () => {
+  const servers: GlobeServerInput[] = [
+    { id: 1, name: "HK-01", status: 1, countryCode: "HK" },
+  ];
+  const segments: GlobeSegmentInput[] = [
+    segment("private-target", 1, 1, null, {
+      targetManaged: false,
+      targetCountryCode: undefined,
+      targetCountrySource: "private",
+      targetHost: "10.0.0.8",
+      targetIP: "10.0.0.8",
+      targetPort: 443,
+      externalNodeId: "ext:10.0.0.8",
+    }),
+    segment("unresolved-target", 2, 1, null, {
+      targetManaged: false,
+      targetCountrySource: "unknown",
+      targetHost: "missing.example",
+      targetIP: "",
+      targetPort: 22002,
+      externalNodeId: "ext:missing.example",
+      linkState: "unresolved",
+    }),
+  ];
+  const model = buildGlobeModel({ servers, segments });
+
+  assert.equal(model.segments.length, 2);
+  assert.deepEqual(model.externalNodes.map((node) => node.id).sort(), [
+    "ext:10.0.0.8",
+    "ext:missing.example",
+  ]);
+  assert.equal(model.unlocatedExternalNodes.length, 2);
+  assert.equal(
+    model.segments.every((item) => item.targetRegion === null),
+    true,
+  );
+  assert.equal(model.lines.length, 0);
+  assert.deepEqual(
+    [...selectionMatchesForward(model, { kind: "unlocated" })].sort(),
+    [1, 2],
   );
 });
