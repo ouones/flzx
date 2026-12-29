@@ -2,7 +2,7 @@
 
 本目录保存验收脚本与结果文件；正式结论、环境、指标和限制见 [`doc/guide/acceptance.md`](../../doc/guide/acceptance.md)。依赖只写入临时目录，不改项目模块。除特别说明外，在仓库根目录执行。
 
-> 最新 `86a0f23` 的实际状态仍为**待验收**：CI 同范围前端单测 130/130、另测 `agent-update.test.ts` 5/5、`tsc`、`eslint`、生产构建与演示构建为本地执行结果，**并非 GitHub CI 通过**；浏览器仅完成远程环境的部分受控数据场景、管理员真实隔离后端只读路径和四态截图，普通用户/撤权、原生键盘与触摸、减少动态效果等未覆盖或跳过。旧版八场景未全部通过，旧版 105/13 等数据仅为历史。下面命令是复跑入口，不代表本次已执行或全部通过；本次未运行本地浏览器、E2E 或演示浏览器脚本。
+> 最新 `86a0f23` 本轮远程补验结论为**有条件通过**：CI 同范围前端单测 130/130、另测 `agent-update.test.ts` 5/5、`tsc`、`eslint`、生产构建与演示构建为本地执行结果，**并非 GitHub CI 通过**；远程浏览器已逐项核验 9 项回归（其中减少动态效果跳过），并补齐普通用户与撤权恢复、无新增探测、原生键盘、明暗主题、降级列表、演示包、手机视口及长卡/旧请求结果，但正式 HTTPS、在线 Agent、原生触摸、完整 Playwright 套件、后端全量与性能负载仍未测，逐项结果与边界见验收报告。旧版八场景未全部通过，旧版 105/13 仅为历史；合成双指与鼠标拖动通过不等于原生触摸。下面命令是复跑入口，不代表本次已执行或全部通过；本轮未运行本地浏览器、E2E 或演示浏览器脚本，不能写成全部通过或达到合并标准。
 
 ## 1. 隔离 Realm 与面板实际上报结算
 
@@ -121,12 +121,13 @@ python tests/acceptance/frontend_load.py \
 # CI 范围之外另测（5 项，不属于上面的 130 项）
 (cd vite-frontend && node --experimental-strip-types --test src/pages/node/agent-update.test.ts)
 
-# 生产构建与离线演示浏览器检查（7 admin + 3 user 页面；含 2D 地图双标记避让、跨太平洋线路、外部节点、目标类型标签与端口互联流程）
+# 生产构建与离线演示包构建（7 admin + 3 user 页面；含 2D 地图双标记避让、跨太平洋线路、外部节点、目标类型标签与端口互联流程）
+# 注意：check.mjs 会启动本地浏览器，仅用于本地复跑；本轮远程验收未运行该脚本，演示包已在远程浏览器核验。
 (cd vite-frontend && pnpm run build)
 (cd vite-frontend && VITE_DEMO=true VITE_BASE=/flzx/demo/ pnpm exec vite build --outDir dist-demo && node scripts/demo/check.mjs dist-demo)
 ```
 
-Playwright 端到端测试的依赖安装与手动运行方式见 [`tests/e2e/README.md`](../e2e/README.md)。两组用例分别使用独立的临时内存库，不要共用已经改密或已有业务数据的面板：
+Playwright 端到端测试的依赖安装与手动运行方式见 [`tests/e2e/README.md`](../e2e/README.md)。以下命令均为本地复跑入口，本轮远程验收未整套运行，也未在开发服务器启动本地浏览器。两组用例分别使用独立的临时内存库，不要共用已经改密或已有业务数据的面板：
 
 ```bash
 cd tests/e2e
