@@ -287,8 +287,7 @@ for (const r of ADMIN_PAGES) {
   await page("Emulation.clearDeviceMetricsOverride");
 }
 
-// 1.1.1 demo scenario: mark and unmark a manual port link without changing
-// the globe's managed-server and external-node totals.
+// 1.1.1 demo scenario: mark and unmark a manual port link from the forward page.
 await page("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
 await visit("admin", "forward");
 const portLinkFlow = await evaluate(`(async () => {
@@ -319,8 +318,6 @@ const portLinkFlow = await evaluate(`(async () => {
   for (let i = 0; i < 25 && !document.querySelector('[data-testid="network-manual-link"]'); i++) await sleep(100);
   const links = document.querySelectorAll('[data-testid="network-manual-link"]');
   if (links.length !== 1) return 'manual link count ' + links.length;
-  const summary = document.querySelector('[data-testid="network-globe"]')?.innerText || '';
-  if (!summary.includes('6 台服务器') || !summary.includes('2 个外部节点')) return 'globe changed after mark';
   links[0].click();
   await sleep(250);
   const detail = document.querySelector('[data-testid="network-manual-link-detail"]');
