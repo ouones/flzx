@@ -328,6 +328,7 @@ export interface GlobeModel {
   servers: GlobeServer[];
   externalNodes: GlobeExternalNode[];
   regions: GlobeRegionNode[];
+  serverRegions: GlobeRegionNode[];
   lines: GlobeLine[];
   unlocatedServers: GlobeServer[];
   unlocatedExternalNodes: GlobeExternalNode[];
@@ -713,6 +714,7 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
     servers,
     externalNodes,
     regions,
+    serverRegions: regions.filter((region) => region.servers.length > 0),
     lines,
     unlocatedServers,
     unlocatedExternalNodes,
@@ -730,7 +732,7 @@ export function isGlobeSelectionValid(
 ): boolean {
   if (!selection) return true;
   if (selection.kind === "region") {
-    return model.regions.some(
+    return model.serverRegions.some(
       (region) => region.regionCode === selection.regionCode,
     );
   }

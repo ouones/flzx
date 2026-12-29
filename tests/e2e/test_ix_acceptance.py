@@ -352,11 +352,11 @@ def test_complete_ix_scenario_desktop_mark_unmark_and_globe_unchanged(
     view = page.get_by_test_id("network-path-view")
     expect(view).to_be_visible(timeout=10000)
     globe = page.get_by_test_id("network-globe")
-    expect(globe).to_contain_text("2 台服务器 · 4 个地区")
+    expect(globe).to_contain_text("2 台服务器 · 2 个地区")
     expect(globe).to_contain_text("2 个外部节点")
     regions = globe.locator("[data-globe-region]")
-    expect(regions).to_have_count(4)
-    for code in ["HK", "JP", "SG", "US"]:
+    expect(regions).to_have_count(2)
+    for code in ["HK", "SG"]:
         flag = globe.locator(f'[data-globe-region="{code}"] img')
         expect(flag).to_be_visible()
         assert flag.evaluate("(el) => el.complete && el.naturalWidth > 0")
@@ -406,9 +406,9 @@ def test_complete_ix_scenario_desktop_mark_unmark_and_globe_unchanged(
 
     # The globe must keep showing the two real lines only; the manual segment
     # between external 160 and managed 150 never appears on the globe.
-    expect(globe).to_contain_text("2 台服务器 · 4 个地区")
+    expect(globe).to_contain_text("2 台服务器 · 2 个地区")
     expect(globe).to_contain_text("2 个外部节点")
-    expect(globe.locator("[data-globe-region]")).to_have_count(4)
+    expect(globe.locator("[data-globe-region]")).to_have_count(2)
     expect(globe.locator('[data-globe-line="HK>JP"]')).to_contain_text("31 ms")
     expect(globe.locator('[data-globe-line="SG>US"]')).to_contain_text("57 ms")
     expect(globe.locator('[data-globe-button="line"]')).to_have_count(2)
@@ -451,7 +451,7 @@ def test_complete_ix_scenario_desktop_mark_unmark_and_globe_unchanged(
     )
     expect(view).to_contain_text("31 ms")
     expect(view).to_contain_text("57 ms")
-    expect(globe).to_contain_text("2 台服务器 · 4 个地区")
+    expect(globe).to_contain_text("2 台服务器 · 2 个地区")
     expect(globe.locator('[data-globe-button="line"]')).to_have_count(2)
 
 
@@ -476,7 +476,7 @@ def test_complete_ix_scenario_mobile_flags_mark_and_vertical_path(
             expand.click()
         sky = globe.get_by_role("application")
         expect(sky).to_be_visible()
-        for code in ["HK", "JP", "SG", "US"]:
+        for code in ["HK", "SG"]:
             button = sky.locator(f'[data-globe-region="{code}"]')
             expect(button).to_be_visible()
             box = button.bounding_box()
@@ -498,7 +498,7 @@ def test_complete_ix_scenario_mobile_flags_mark_and_vertical_path(
         expect(view).to_contain_text("31 ms")
         expect(view).to_contain_text("57 ms")
         expect(page.get_by_test_id("network-manual-link")).to_be_visible()
-        expect(globe).to_contain_text("2 台服务器 · 4 个地区")
+        expect(globe).to_contain_text("2 台服务器 · 2 个地区")
         expect(globe.locator('[data-globe-button="line"]')).to_have_count(2)
         overflow = page.evaluate(
             "() => document.documentElement.scrollWidth - document.documentElement.clientWidth"

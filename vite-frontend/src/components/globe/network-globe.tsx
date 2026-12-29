@@ -13,6 +13,7 @@ import {
 import { useGlobeCollapsed } from "./use-globe-collapsed";
 
 import { CountryFlag } from "@/components/country";
+import { GlobeNodeIcon } from "@/components/globe/node-type-icon";
 import { useI18n } from "@/i18n";
 
 const GlobeView = lazy(() => import("./globe-view.tsx"));
@@ -39,7 +40,7 @@ function GlobeFallbackList({
         {t("图形绘制不可用，已保留等价的地图筛选列表。")}
       </p>
       <div className="flex flex-wrap gap-1.5">
-        {model.regions.map((region) => {
+        {model.serverRegions.map((region) => {
           const active =
             selection?.kind === "region" &&
             selection.regionCode === region.regionCode;
@@ -226,11 +227,40 @@ export function NetworkGlobe({
           <span className="text-xs tabular-nums text-muted-data">
             {t("{servers} 台服务器 · {regions} 个地区", {
               servers: model.servers.length,
-              regions: model.regions.length,
+              regions: model.serverRegions.length,
             })}
             {externalCount > 0 &&
               ` · ${t("{count} 个外部节点", { count: externalCount })}`}
           </span>
+          {model.serverRegions.length > 0 && (
+            <span
+              className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md border border-divider bg-default-50 px-1.5 py-0.5 text-[0.65rem] text-muted-data"
+              data-testid="globe-legend"
+            >
+              <span
+                className="inline-flex items-center gap-0.5"
+                data-globe-legend-kind="server"
+              >
+                <GlobeNodeIcon
+                  className="text-foreground"
+                  kind="server"
+                  size={12}
+                />
+                {t("服务器")}
+              </span>
+              <span
+                className="inline-flex items-center gap-0.5"
+                data-globe-legend-kind="external"
+              >
+                <GlobeNodeIcon
+                  className="text-foreground"
+                  kind="external"
+                  size={12}
+                />
+                {t("外部节点")}
+              </span>
+            </span>
+          )}
         </div>
         <div className="ml-auto flex items-center gap-1.5">
           {unlocatedCount > 0 && (

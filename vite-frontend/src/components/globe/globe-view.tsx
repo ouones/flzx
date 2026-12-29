@@ -22,10 +22,12 @@ import {
 } from "./model.ts";
 
 import { CountryFlag, countryFlagUrl } from "@/components/country";
+import { GlobeNodeIcon } from "@/components/globe/node-type-icon";
 import { useMobileBreakpoint } from "@/hooks/useMobileBreakpoint";
 import { useI18n } from "@/i18n";
 import { countryDisplayName, regionName } from "@/lib/regions";
 import { MAX_GLOBE_DETAIL_MEMBERS } from "@/lib/render-limit";
+import { formatHostPort } from "@/pages/forward/path-view";
 import { useThemeContext } from "@/themes/context";
 
 const RAD = Math.PI / 180;
@@ -192,10 +194,12 @@ function drawArrowHead(
   polyline: Point[],
   color: string,
   size: number,
+  atEnd: boolean,
 ) {
   if (polyline.length < 2) return;
-  const last = polyline[polyline.length - 1];
-  const prev = polyline[polyline.length - 2];
+  const index = atEnd ? polyline.length - 1 : Math.floor(polyline.length / 2);
+  const last = polyline[index];
+  const prev = polyline[index - 1];
   const angle = Math.atan2(last.y - prev.y, last.x - prev.x);
 
   ctx.save();
@@ -463,7 +467,7 @@ export default function GlobeView({
         size,
       );
       const flagLayout = layoutFlagNodes(
-        currentModel.regions.flatMap((region) => {
+        currentModel.serverRegions.flatMap((region) => {
           const point = projectedRegions.get(region.regionCode);
 
           return point?.visible
@@ -504,6 +508,8 @@ export default function GlobeView({
 
       // Lines first (behind the nodes)
       for (const line of currentModel.lines) {
+        if (line.isLoop) continue;
+
         const lineSelected =
           currentSelection?.kind === "line" &&
           currentSelection.from === line.from &&
@@ -511,108 +517,81 @@ export default function GlobeView({
         let polylines: Point[][] = [];
         let mid: Point | null = null;
 
-        if (line.isLoop) {
-          const origin = projectedRegions.get(line.from);
+        const fromPoint = projectedRegions.get(line.from);
+        const toPoint = projectedRegions.get(line.to);
 
-          if (origin?.visible) {
-            const center = nodeCenter(line.from) ?? origin;
-            const loopRadius = Math.max(9, flagHeight * 0.55);
-            const loopCy = center.y - loopRadius;
-            const points: Point[] = [];
-            const steps = 26;
+        if (fromPoint && toPoint) {
+          const fromCoord = currentModel.regions.find(
+            (region) => region.regionCode === line.from,
+          )?.coordinates;
+          const toCoord = currentModel.regions.find(
+            (region) => region.regionCode === line.to,
+          )?.coordinates;
+
+          if (fromCoord && toCoord) {
+            const fromCenter = nodeCenter(line.from) ?? fromPoint;
+            const toCenter = nodeCenter(line.to) ?? toPoint;
+            const fromOffset = {
+              x: fromCenter.x - fromPoint.x,
+              y: fromCenter.y - fromPoint.y,
+            };
+            const toOffset = {
+              x: toCenter.x - toPoint.x,
+              y: toCenter.y - toPoint.y,
+            };
+            const interpolate = geoInterpolate([...fromCoord], [...toCoord]);
+            const angular = geoDistance([...fromCoord], [...toCoord]);
+            const steps = Math.max(
+              12,
+              Math.min(48, Math.ceil(angular / (Math.PI / 36))),
+            );
+            const lift = 0.1 + 0.06 * Math.min(1, angular / Math.PI);
+            const reverseKey = `${line.to}>${line.from}`;
+            const side = line.hasReverse ? (line.key < reverseKey ? 1 : -1) : 0;
+            const dx = toPoint.x - fromPoint.x;
+            const dy = toPoint.y - fromPoint.y;
+            const chord = Math.hypot(dx, dy) || 1;
+            const perpX = -dy / chord;
+            const perpY = dx / chord;
+            const current: Point[] = [];
+            let midCandidate: Point | null = null;
 
             for (let i = 0; i <= steps; i += 1) {
-              const angle = Math.PI / 2 + (i / steps) * Math.PI * 2;
+              const tt = i / steps;
+              const [lon, lat] = interpolate(tt);
+              const camera = toCamera(lon, lat, rotation.lon, rotation.lat);
 
-              points.push({
-                x: center.x + Math.cos(angle) * loopRadius,
-                y: loopCy + Math.sin(angle) * loopRadius,
-              });
+              if (camera.z <= 0.01) {
+                if (current.length > 1) polylines.push([...current]);
+                current.length = 0;
+
+                continue;
+              }
+              const sinT = Math.sin(Math.PI * tt);
+              const liftFactor = 1 + lift * sinT;
+              let x = cx + radius * camera.x * liftFactor;
+              let y = cy - radius * camera.y * liftFactor;
+
+              if (side !== 0) {
+                const offset = side * 9 * sinT;
+
+                x += perpX * offset;
+                y += perpY * offset;
+              }
+              const offsetT = 1 - tt;
+
+              x += fromOffset.x * offsetT + toOffset.x * tt;
+              y += fromOffset.y * offsetT + toOffset.y * tt;
+              if (i === Math.floor(steps / 2)) {
+                midCandidate = { x, y };
+              }
+              current.push({ x, y });
             }
-            polylines = [points];
-            mid = { x: center.x, y: loopCy - loopRadius };
-          }
-        } else {
-          const fromPoint = projectedRegions.get(line.from);
-          const toPoint = projectedRegions.get(line.to);
-
-          if (fromPoint && toPoint) {
-            const fromCoord = currentModel.regions.find(
-              (region) => region.regionCode === line.from,
-            )?.coordinates;
-            const toCoord = currentModel.regions.find(
-              (region) => region.regionCode === line.to,
-            )?.coordinates;
-
-            if (fromCoord && toCoord) {
-              const fromCenter = nodeCenter(line.from) ?? fromPoint;
-              const toCenter = nodeCenter(line.to) ?? toPoint;
-              const fromOffset = {
-                x: fromCenter.x - fromPoint.x,
-                y: fromCenter.y - fromPoint.y,
-              };
-              const toOffset = {
-                x: toCenter.x - toPoint.x,
-                y: toCenter.y - toPoint.y,
-              };
-              const interpolate = geoInterpolate([...fromCoord], [...toCoord]);
-              const angular = geoDistance([...fromCoord], [...toCoord]);
-              const steps = Math.max(
-                12,
-                Math.min(48, Math.ceil(angular / (Math.PI / 36))),
-              );
-              const lift = 0.1 + 0.06 * Math.min(1, angular / Math.PI);
-              const reverseKey = `${line.to}>${line.from}`;
-              const side = line.hasReverse
-                ? line.key < reverseKey
-                  ? 1
-                  : -1
-                : 0;
-              const dx = toPoint.x - fromPoint.x;
-              const dy = toPoint.y - fromPoint.y;
-              const chord = Math.hypot(dx, dy) || 1;
-              const perpX = -dy / chord;
-              const perpY = dx / chord;
-              const current: Point[] = [];
-              let midCandidate: Point | null = null;
-
-              for (let i = 0; i <= steps; i += 1) {
-                const tt = i / steps;
-                const [lon, lat] = interpolate(tt);
-                const camera = toCamera(lon, lat, rotation.lon, rotation.lat);
-
-                if (camera.z <= 0.01) {
-                  if (current.length > 1) polylines.push([...current]);
-                  current.length = 0;
-
-                  continue;
-                }
-                const sinT = Math.sin(Math.PI * tt);
-                const liftFactor = 1 + lift * sinT;
-                let x = cx + radius * camera.x * liftFactor;
-                let y = cy - radius * camera.y * liftFactor;
-
-                if (side !== 0) {
-                  const offset = side * 9 * sinT;
-
-                  x += perpX * offset;
-                  y += perpY * offset;
-                }
-                const offsetT = 1 - tt;
-
-                x += fromOffset.x * offsetT + toOffset.x * tt;
-                y += fromOffset.y * offsetT + toOffset.y * tt;
-                if (i === Math.floor(steps / 2)) {
-                  midCandidate = { x, y };
-                }
-                current.push({ x, y });
-              }
-              if (current.length > 1) polylines.push([...current]);
-              if (polylines.length > 0) {
-                mid =
-                  midCandidate ??
-                  polylines[0][Math.floor(polylines[0].length / 2)];
-              }
+            if (current.length > 1) polylines.push([...current]);
+            if (polylines.length > 0) {
+              mid =
+                midCandidate ??
+                polylines[0][Math.floor(polylines[0].length / 2)];
             }
           }
         }
@@ -678,7 +657,13 @@ export default function GlobeView({
         }
 
         if (lastPolyline) {
-          drawArrowHead(ctx, lastPolyline, strokeColor, lineSelected ? 8 : 6.5);
+          drawArrowHead(
+            ctx,
+            lastPolyline,
+            strokeColor,
+            lineSelected ? 8 : 6.5,
+            flagLayout.has(line.to),
+          );
         }
         if (line.offline && mid) {
           ctx.globalAlpha = 1;
@@ -695,7 +680,7 @@ export default function GlobeView({
 
       // Region flags are rendered in the DOM overlay; keep their hit targets
       // and collision boxes aligned with the resolved flag centers.
-      for (const region of currentModel.regions) {
+      for (const region of currentModel.serverRegions) {
         const point = projectedRegions.get(region.regionCode);
         const regionButton = regionButtonsRef.current.get(region.regionCode);
 
@@ -1105,7 +1090,7 @@ export default function GlobeView({
 
   const selectedRegion =
     selection?.kind === "region"
-      ? model.regions.find(
+      ? model.serverRegions.find(
           (region) => region.regionCode === selection.regionCode,
         )
       : undefined;
@@ -1114,7 +1099,7 @@ export default function GlobeView({
       ? model.servers.find((server) => server.id === selection.serverId)
       : undefined;
   const selectedRegionOfServer = selectedServer?.regionCode
-    ? model.regions.find(
+    ? model.serverRegions.find(
         (region) => region.regionCode === selectedServer.regionCode,
       )
     : undefined;
@@ -1126,7 +1111,9 @@ export default function GlobeView({
       : undefined;
   const flagSize = flagDimensions(mobile, size);
   const hoveredRegion = hoveredRegionCode
-    ? model.regions.find((region) => region.regionCode === hoveredRegionCode)
+    ? model.serverRegions.find(
+        (region) => region.regionCode === hoveredRegionCode,
+      )
     : undefined;
   const selectedRegionLines = selectedRegion
     ? model.lines.filter(
@@ -1248,7 +1235,7 @@ export default function GlobeView({
           className="absolute inset-0 h-full w-full cursor-grab active:cursor-grabbing"
         />
         <div className="pointer-events-none absolute inset-0 z-10">
-          {model.regions.map((region) => {
+          {model.serverRegions.map((region) => {
             const pressed =
               selection?.kind === "region" &&
               selection.regionCode === region.regionCode;
@@ -1263,6 +1250,20 @@ export default function GlobeView({
                   region.regionCode === selection.to));
             const offlineLabel = region.hasOffline ? `，${t("含离线")}` : "";
             const flagUrl = countryFlagUrl(region.regionCode);
+            const hasServers = region.servers.length > 0;
+            const hasExternal = region.externalNodes.length > 0;
+            const regionTypes = [
+              hasServers
+                ? t("{count} 台服务器", { count: region.servers.length })
+                : null,
+              hasExternal
+                ? t("{count} 个外部节点", {
+                    count: region.externalNodes.length,
+                  })
+                : null,
+            ]
+              .filter(Boolean)
+              .join("、");
 
             if (!flagUrl) return null;
 
@@ -1273,9 +1274,9 @@ export default function GlobeView({
                   if (el) regionButtonsRef.current.set(region.regionCode, el);
                   else regionButtonsRef.current.delete(region.regionCode);
                 }}
-                aria-label={t("选择地区 {name}，{count} 个节点{offline}", {
+                aria-label={t("选择地区 {name}，{types}{offline}", {
                   name: region.name,
-                  count: region.nodeCount,
+                  types: regionTypes,
                   offline: offlineLabel,
                 })}
                 aria-pressed={pressed}
@@ -1336,11 +1337,43 @@ export default function GlobeView({
                       className="absolute right-0 top-0 h-1.5 w-1.5 -translate-y-1/2 translate-x-1/2 rounded-full bg-danger ring-1 ring-content1"
                     />
                   )}
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0"
+                    data-globe-node-markers={region.regionCode}
+                  >
+                    {hasServers && (
+                      <span
+                        className="absolute bottom-0 left-0 inline-flex h-[9px] w-[9px] items-center justify-center rounded-tr-[3px] border border-black/20 bg-content1 text-foreground dark:border-white/25"
+                        data-globe-node-kind="server"
+                      >
+                        <GlobeNodeIcon
+                          kind="server"
+                          size={7}
+                          strokeWidth={2.5}
+                        />
+                      </span>
+                    )}
+                    {hasExternal && (
+                      <span
+                        className="absolute bottom-0 right-0 inline-flex h-[9px] w-[9px] items-center justify-center rounded-tl-[3px] border border-black/20 bg-content1 text-foreground dark:border-white/25"
+                        data-globe-node-kind="external"
+                      >
+                        <GlobeNodeIcon
+                          kind="external"
+                          size={7}
+                          strokeWidth={2.5}
+                        />
+                      </span>
+                    )}
+                  </span>
                 </span>
               </button>
             );
           })}
           {model.lines.map((line) => {
+            if (line.isLoop) return null;
+
             const fromName = regionName(line.from);
             const toName = regionName(line.to);
             const pressed =
@@ -1452,7 +1485,7 @@ export default function GlobeView({
           >
             <option value="">{t("选择地区或线路")}</option>
             <optgroup label={t("地区")}>
-              {model.regions.map((region) => (
+              {model.serverRegions.map((region) => (
                 <option
                   key={region.regionCode}
                   value={`region:${region.regionCode}`}
@@ -1689,35 +1722,50 @@ export default function GlobeView({
                     </span>
                   </div>
                   <ul className="mt-1 space-y-0.5 border-t border-divider/70 pt-1">
-                    {members.map((member) => (
-                      <li
-                        key={member.segmentId}
-                        className="flex items-center justify-between gap-2"
-                        data-segment-id={member.segmentId}
-                        data-testid="globe-line-member"
-                      >
-                        <button
-                          aria-label={t("选择服务器 {name} 重新聚合", {
-                            name: serverName(member.sourceServerId),
-                          })}
-                          className="min-w-0 truncate text-left text-[0.68rem] text-default-700 hover:underline"
-                          title={`${member.forwardName} · ${serverName(member.sourceServerId)}`}
-                          type="button"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            onSelectionChange({
-                              kind: "server",
-                              serverId: member.sourceServerId,
-                            });
-                          }}
+                    {members.map((member) => {
+                      const address = formatHostPort(
+                        member.targetIP || member.targetHost,
+                        member.targetPort,
+                      );
+
+                      return (
+                        <li
+                          key={member.segmentId}
+                          className="flex items-center justify-between gap-2"
+                          data-segment-id={member.segmentId}
+                          data-testid="globe-line-member"
                         >
-                          {member.forwardName}
-                        </button>
-                        <span className="shrink-0 whitespace-nowrap text-[0.65rem] tabular-nums text-muted-data">
-                          {memberStatusText(member)}
-                        </span>
-                      </li>
-                    ))}
+                          <div className="min-w-0">
+                            <button
+                              aria-label={t("选择服务器 {name} 重新聚合", {
+                                name: serverName(member.sourceServerId),
+                              })}
+                              className="min-w-0 truncate text-left text-[0.68rem] text-default-700 hover:underline"
+                              title={`${member.forwardName} · ${serverName(member.sourceServerId)}`}
+                              type="button"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onSelectionChange({
+                                  kind: "server",
+                                  serverId: member.sourceServerId,
+                                });
+                              }}
+                            >
+                              {member.forwardName}
+                            </button>
+                            <div className="break-all text-[0.65rem] text-muted-data">
+                              {member.targetManaged
+                                ? t("受管服务器")
+                                : t("外部节点")}
+                              {address && ` · ${address}`}
+                            </div>
+                          </div>
+                          <span className="shrink-0 whitespace-nowrap text-[0.65rem] tabular-nums text-muted-data">
+                            {memberStatusText(member)}
+                          </span>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </li>
               ))}
