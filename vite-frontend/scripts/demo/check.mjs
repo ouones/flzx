@@ -121,12 +121,14 @@ for (const r of ADMIN_PAGES) {
   if (r === "dashboard") {
     const globeState = await evaluate(`(async () => {
       const globe = document.querySelector('[data-testid="network-globe"]');
-      const flags = [...document.querySelectorAll('[data-globe-region]')]
+      const map = globe?.querySelector('[data-testid="network-map"]');
+      const markers = [...(map?.querySelectorAll('[data-globe-region]') || [])]
         .filter(btn => getComputedStyle(btn).visibility === 'visible')
-        .map(btn => {
-          const img = btn.querySelector('img');
-          return { code: btn.dataset.globeRegion, ok: !!img && img.complete && img.naturalWidth > 0 };
-        });
+        .map(btn => ({
+          code: btn.dataset.globeRegion,
+          status: btn.dataset.globeMarkerStatus,
+          dot: !!btn.querySelector('[data-globe-marker-dot]'),
+        }));
       const text = globe?.innerText || '';
       const legend = globe?.querySelector('[data-testid="globe-legend"]')?.innerText || '';
       const select = globe?.querySelector('select');
@@ -141,16 +143,19 @@ for (const r of ADMIN_PAGES) {
           (details?.innerText || '').includes('8080');
         [...document.querySelectorAll('button')].find(b => b.innerText.trim() === '清除地图筛选')?.click();
       }
-      return { text, flags, externalOk, legend };
+      return { text, markers, mapOk: !!map, externalOk, legend };
     })()`);
     if (!globeState.text.includes("6 台服务器 · 5 个地区 · 2 个外部节点")) {
       problems.push(`${current}: expected 6 managed servers, 5 regions and 2 external nodes`);
     }
-    if (!globeState.legend.includes("旗帜 服务器地区") || !globeState.legend.includes("光点 外部节点")) {
-      problems.push(`${current}: globe legend missing`);
+    if (!globeState.legend.includes("服务器地区") || !globeState.legend.includes("全部在线") ||
+        !globeState.legend.includes("部分离线") || !globeState.legend.includes("全部离线") ||
+        !globeState.legend.includes("外部节点")) {
+      problems.push(`${current}: map legend missing`);
     }
-    if (globeState.flags.length !== 5 || !globeState.flags.every(flag => flag.ok)) {
-      problems.push(`${current}: region flags missing or not rendered`);
+    if (!globeState.mapOk || globeState.markers.length !== 5 ||
+        !globeState.markers.every(marker => marker.dot && marker.status)) {
+      problems.push(`${current}: region status markers missing or not rendered`);
     }
     if (!globeState.externalOk) problems.push(`${current}: external node details missing in region panel`);
   }
@@ -471,15 +476,15 @@ for (const r of USER_PAGES) await visit("user", r);
 await visit("user", "dashboard");
 const userGlobeState = await evaluate(`(() => {
   const globe = document.querySelector('[data-testid="network-globe"]');
-  if (!globe) return { text: "", flags: [], regionOptions: [], hasLine: false, legend: "" };
-  const flags = [...globe.querySelectorAll('[data-globe-region]')]
+  if (!globe) return { text: "", markers: [], regionOptions: [], hasLine: false, legend: "" };
+  const markers = [...globe.querySelectorAll('[data-globe-region]')]
     .filter(btn => getComputedStyle(btn).visibility === 'visible')
     .map(btn => btn.dataset.globeRegion);
   const regionOptions = [...globe.querySelectorAll('select optgroup[label="地区"] option')]
     .map(option => option.textContent || '');
   return {
     text: globe.innerText || '',
-    flags,
+    markers,
     regionOptions,
     hasLine: !!globe.querySelector('[data-globe-line="CN>HK"]'),
     legend: globe.querySelector('[data-testid="globe-legend"]')?.innerText || '',
@@ -488,11 +493,11 @@ const userGlobeState = await evaluate(`(() => {
 if (!userGlobeState.text.includes("1 台服务器 · 1 个地区 · 1 个外部节点")) {
   problems.push("user dashboard: expected 1 managed server, 1 region and 1 external node");
 }
-if (!userGlobeState.legend.includes("旗帜 服务器地区") || !userGlobeState.legend.includes("光点 外部节点")) {
-  problems.push("user dashboard: globe legend missing");
+if (!userGlobeState.legend.includes("服务器地区") || !userGlobeState.legend.includes("外部节点")) {
+  problems.push("user dashboard: map legend missing");
 }
-if (userGlobeState.flags.join(",") !== "CN") {
-  problems.push(`user dashboard: expected only CN managed-server flag, got ${userGlobeState.flags.join(",")}`);
+if (userGlobeState.markers.join(",") !== "CN") {
+  problems.push(`user dashboard: expected only CN managed-server marker, got ${userGlobeState.markers.join(",")}`);
 }
 if (userGlobeState.regionOptions.some(text => text.includes("香港"))) {
   problems.push("user dashboard: external-only region should not be a region option");

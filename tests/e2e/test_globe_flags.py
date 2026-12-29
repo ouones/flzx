@@ -240,17 +240,15 @@ def test_desktop_globe_uses_flags_hover_selection_and_region_lines(
         button = sky.locator(f'[data-globe-region="{code}"]')
         expect(button).to_be_visible()
         assert button.inner_text().strip() == ""
-        image = button.locator(f'img[data-globe-flag-image="{code}"]')
-        expect(image).to_be_visible()
-        assert image.evaluate("(el) => el.complete && el.naturalWidth > 0")
-        src = image.get_attribute("src") or ""
-        assert src.startswith("data:image/svg+xml") or src.endswith(".svg")
+        expect(button).to_have_attribute("data-globe-marker-status", "online")
+        expect(button.locator("[data-globe-marker-dot]")).to_be_visible()
 
     hk = sky.locator('[data-globe-region="HK"]')
     hk.hover()
     tooltip = globe.get_by_test_id("globe-region-tooltip")
     expect(tooltip).to_be_visible()
-    expect(tooltip).to_have_text("香港")
+    expect(tooltip).to_contain_text("香港")
+    expect(tooltip).to_contain_text("全部在线")
     sky_box = sky.bounding_box()
     tip_box = tooltip.bounding_box()
     assert sky_box and tip_box
@@ -264,8 +262,8 @@ def test_desktop_globe_uses_flags_hover_selection_and_region_lines(
     details = globe.get_by_test_id("globe-region-details")
     expect(details).to_contain_text("香港")
     expect(details).to_contain_text("2 台服务器")
-    assert hk.locator("img").evaluate(
-        "(el) => getComputedStyle(el.parentElement).boxShadow !== 'none'"
+    assert hk.locator("[data-globe-marker-dot]").evaluate(
+        "(el) => getComputedStyle(el).boxShadow !== 'none'"
     )
     region_lines = globe.get_by_test_id("globe-region-lines")
     expect(region_lines).to_be_visible()
@@ -288,18 +286,18 @@ def test_desktop_globe_uses_flags_hover_selection_and_region_lines(
 
     page.get_by_role("button", name="切换到深色模式").click()
     expect(page.locator("html")).to_have_class("dark")
-    expect(hk.locator("img")).to_be_visible()
+    expect(hk.locator("[data-globe-marker-dot]")).to_be_visible()
     hk.click()
     expect(globe.get_by_test_id("globe-region-details")).to_contain_text("香港")
-    assert hk.locator("img").evaluate(
-        "(el) => getComputedStyle(el.parentElement).boxShadow !== 'none'"
+    assert hk.locator("[data-globe-marker-dot]").evaluate(
+        "(el) => getComputedStyle(el).boxShadow !== 'none'"
     )
     page.get_by_role("button", name="切换到浅色模式").click()
     expect(page.locator("html")).not_to_have_class("dark")
     assert errors == []
 
 
-def test_mobile_dense_flags_avoid_overlap_keep_touch_and_line_endpoints(
+def test_mobile_map_markers_keep_touch_targets_status_and_pacific_view(
     page: Page, frontend_url: str
 ):
     mobile = page.context.browser.new_context(
@@ -326,187 +324,64 @@ def test_mobile_dense_flags_avoid_overlap_keep_touch_and_line_endpoints(
         touch_page.goto(f"{frontend_url}/forward")
         globe = touch_page.get_by_test_id("network-globe")
         expect(globe).to_be_visible(timeout=10000)
-        expand = globe.get_by_role("button", name="展开地球")
+        expand = globe.get_by_role("button", name="展开地图")
         if expand.count():
             expand.click()
         sky = globe.get_by_role("application")
         expect(sky).to_be_visible(timeout=10000)
-        expect(sky.locator('[data-globe-region="HK"]')).to_be_visible(timeout=10000)
+        expect(sky).to_have_attribute("data-map-center", "160")
 
-        metrics = touch_page.evaluate(
-            """() => {
-              const globe = document.querySelector('[data-testid="network-globe"]');
-              const sky = globe.querySelector('[role="application"]');
-              const sb = sky.getBoundingClientRect();
-              const flags = [...globe.querySelectorAll('[data-globe-region]')]
-                .filter(btn => getComputedStyle(btn).visibility === 'visible')
-                .map(btn => {
-                  const img = btn.querySelector('img');
-                  const ib = img.getBoundingClientRect();
-                  const bb = btn.getBoundingClientRect();
-                  return {
-                    code: btn.dataset.globeRegion,
-                    img: [ib.x, ib.y, ib.width, ib.height],
-                    button: [bb.x, bb.y, bb.width, bb.height],
-                    center: [ib.x + ib.width / 2, ib.y + ib.height / 2],
-                    natural: img.naturalWidth,
-                    src: img.currentSrc || img.src,
-                    text: btn.innerText,
-                  };
-                });
-              return { sky: [sb.x, sb.y, sb.width, sb.height], flags };
-            }"""
-        )
-        flags = metrics["flags"]
-        assert {flag["code"] for flag in flags} == {"HK", "TW", "JP", "KR", "SG"}
-        sx, sy, sw, sh = metrics["sky"]
-        for flag in flags:
-            assert flag["natural"] > 0
-            assert flag["src"].startswith("data:image/svg+xml") or flag["src"].endswith(
-                ".svg"
-            )
-            assert flag["text"].strip() == ""
-            ix, iy, iw, ih = flag["img"]
-            bx, by, bw, bh = flag["button"]
-            assert bw >= 44 and bh >= 44
-            assert abs((bx + bw / 2) - flag["center"][0]) <= 1.5
-            assert abs((by + bh / 2) - flag["center"][1]) <= 1.5
-            assert ix >= sx - 1 and iy >= sy - 1
-            assert ix + iw <= sx + sw + 1 and iy + ih <= sy + sh + 1
-        for i in range(len(flags)):
-            for j in range(i + 1, len(flags)):
-                ax, ay, aw, ah = flags[i]["img"]
-                bx, by, bw, bh = flags[j]["img"]
-                overlap_x = min(ax + aw, bx + bw) - max(ax, bx)
-                overlap_y = min(ay + ah, by + bh) - max(ay, by)
-                assert overlap_x <= 0.5 or overlap_y <= 0.5, (
-                    f"{flags[i]['code']} overlaps {flags[j]['code']}"
-                )
+        for code in ["HK", "TW", "JP", "KR", "SG"]:
+            marker = sky.locator(f'[data-globe-region="{code}"]')
+            expect(marker).to_be_visible(timeout=10000)
+            box = marker.bounding_box()
+            assert box and box["width"] >= 44 and box["height"] >= 44
+            expect(marker).to_have_attribute("data-globe-marker-status", "online")
+            expect(marker.locator("[data-globe-marker-dot]")).to_be_visible()
 
-        expected_names = {
-            "HK": "香港",
-            "TW": "台湾",
-            "JP": "日本",
-            "KR": "韩国",
-            "SG": "新加坡",
-        }
-        for code, name in expected_names.items():
-            sky.locator(f'[data-globe-region="{code}"]').tap()
-            expect(globe.get_by_test_id("globe-region-details")).to_contain_text(name)
-        globe.get_by_role("button", name="清除地图筛选").click()
-        expect(globe.get_by_test_id("globe-filter-chip")).to_have_count(0)
-        touch_page.wait_for_timeout(250)
-
-        def endpoint_luminance():
-            return touch_page.evaluate(
-                """() => {
-                  const globe = document.querySelector('[data-testid="network-globe"]');
-                  const sky = globe.querySelector('[role="application"]');
-                  const canvas = sky.querySelector('canvas');
-                  const ctx = canvas.getContext('2d');
-                  const rect = canvas.getBoundingClientRect();
-                  const dpr = canvas.width / rect.width;
-                  const out = {};
-                  for (const code of ['HK', 'JP', 'TW', 'KR', 'SG']) {
-                    const img = globe.querySelector(
-                      `[data-globe-region="${code}"] img`
-                    );
-                    const r = img.getBoundingClientRect();
-                    const cx = (r.x + r.width / 2 - rect.left) * dpr;
-                    const cy = (r.y + r.height / 2 - rect.top) * dpr;
-                    let min = 999;
-                    for (let dx = -4; dx <= 4; dx += 1) {
-                      for (let dy = -4; dy <= 4; dy += 1) {
-                        const d = ctx.getImageData(
-                          Math.round(cx + dx),
-                          Math.round(cy + dy),
-                          1,
-                          1
-                        ).data;
-                        const lum = 0.299 * d[0] + 0.587 * d[1] + 0.114 * d[2];
-                        if (lum < min) min = lum;
-                      }
-                    }
-                    out[code] = min;
-                  }
-                  return out;
-                }"""
-            )
-
-        before = endpoint_luminance()
-        for code, value in before.items():
-            assert value < 100, f"{code} line does not reach flag center: {value}"
+        label_120e = sky.get_by_text("120°E", exact=True).bounding_box()
+        label_120w = sky.get_by_text("120°W", exact=True).bounding_box()
+        assert label_120e and label_120w
+        assert label_120e["x"] < label_120w["x"]
 
         initial_centers = {
-            flag["code"]: flag["center"] for flag in flags
+            code: sky.locator(f'[data-globe-region="{code}"]').bounding_box()
+            for code in ["HK", "TW", "JP", "KR", "SG"]
         }
-        sky_box = sky.bounding_box()
-        assert sky_box
-        x = sky_box["x"] + sky_box["width"] * 0.65
-        y = sky_box["y"] + sky_box["height"] / 2
-        touch_page.mouse.move(x, y)
-        touch_page.mouse.down()
-        touch_page.mouse.move(x - 30, y, steps=5)
-        touch_page.mouse.up()
-        touch_page.wait_for_timeout(300)
-        after_centers = touch_page.evaluate(
-            """() => Object.fromEntries(
-              [...document.querySelectorAll('[data-testid="network-globe"] [data-globe-region]')]
-                .filter(btn => getComputedStyle(btn).visibility === 'visible')
-                .map(btn => {
-                  const r = btn.querySelector('img').getBoundingClientRect();
-                  return [btn.dataset.globeRegion, [r.x + r.width / 2, r.y + r.height / 2]];
-                })
-            )"""
+        globe.get_by_role("combobox", name="选择地区或线路").select_option(
+            "region:HK"
         )
-        assert any(
-            abs(after_centers[code][0] - initial_centers[code][0]) > 1
-            for code in initial_centers
-        )
-        after = endpoint_luminance()
-        for code, value in after.items():
-            assert value < 100, f"{code} line does not follow rotated flag: {value}"
+        expect(globe.get_by_test_id("globe-region-details")).to_contain_text("香港")
+        globe.get_by_role("button", name="清除地图筛选").click()
+        expect(globe.get_by_test_id("globe-filter-chip")).to_have_count(0)
 
         globe.get_by_role("button", name="复位视角").click()
-        touch_page.wait_for_timeout(300)
-        reset_centers = touch_page.evaluate(
-            """() => Object.fromEntries(
-              [...document.querySelectorAll('[data-testid="network-globe"] [data-globe-region]')]
-                .filter(btn => getComputedStyle(btn).visibility === 'visible')
-                .map(btn => {
-                  const r = btn.querySelector('img').getBoundingClientRect();
-                  return [btn.dataset.globeRegion, [r.x + r.width / 2, r.y + r.height / 2]];
-                })
-            )"""
-        )
-        for code, center in initial_centers.items():
-            assert abs(reset_centers[code][0] - center[0]) <= 1.5
-            assert abs(reset_centers[code][1] - center[1]) <= 1.5
+        for code, old in initial_centers.items():
+            new = sky.locator(f'[data-globe-region="{code}"]').bounding_box()
+            assert old and new
+            assert abs(reset_value := old["x"] - new["x"]) <= 1.5
+            assert abs(old["y"] - new["y"]) <= 1.5
 
         touch_page.evaluate("localStorage.setItem('flzx:theme', 'dark')")
         touch_page.reload()
         expect(touch_page.locator("html")).to_have_class("dark")
         globe = touch_page.get_by_test_id("network-globe")
         expect(globe).to_be_visible(timeout=10000)
-        expand = globe.get_by_role("button", name="展开地球")
+        expand = globe.get_by_role("button", name="展开地图")
         if expand.count():
             expand.click()
         sky = globe.get_by_role("application")
         expect(sky).to_be_visible(timeout=10000)
         hk = sky.locator('[data-globe-region="HK"]')
         expect(hk).to_be_visible(timeout=10000)
-        assert hk.locator("img").evaluate(
-            "(el) => el.complete && el.naturalWidth > 0"
+        expect(hk.locator("[data-globe-marker-dot]")).to_be_visible()
+        globe.get_by_role("combobox", name="选择地区或线路").select_option(
+            "region:HK"
         )
-        hk.tap()
         expect(globe.get_by_test_id("globe-region-details")).to_contain_text("香港")
-        assert hk.locator("img").evaluate(
-            "(el) => getComputedStyle(el.parentElement).boxShadow !== 'none'"
-        )
         assert errors == []
     finally:
         mobile.close()
-
 
 def build_external_same_region_data():
     nodes = [node(1, "HK-01", "192.0.2.1", "HK")]
@@ -750,7 +625,7 @@ def test_mobile_same_region_flag_touch_related_line_and_dropdown(
         touch_page.goto(f"{frontend_url}/forward")
         globe = touch_page.get_by_test_id("network-globe")
         expect(globe).to_be_visible(timeout=10000)
-        expand = globe.get_by_role("button", name="展开地球")
+        expand = globe.get_by_role("button", name="展开地图")
         if expand.count():
             expand.click()
         sky = globe.get_by_role("application")

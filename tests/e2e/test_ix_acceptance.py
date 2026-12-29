@@ -357,9 +357,10 @@ def test_complete_ix_scenario_desktop_mark_unmark_and_globe_unchanged(
     regions = globe.locator("[data-globe-region]")
     expect(regions).to_have_count(2)
     for code in ["HK", "SG"]:
-        flag = globe.locator(f'[data-globe-region="{code}"] img')
-        expect(flag).to_be_visible()
-        assert flag.evaluate("(el) => el.complete && el.naturalWidth > 0")
+        marker = globe.locator(f'[data-globe-region="{code}"]')
+        expect(marker).to_be_visible()
+        expect(marker).to_have_attribute("data-globe-marker-status", "online")
+        expect(marker.locator("[data-globe-marker-dot]")).to_be_visible()
     expect(globe.locator('[data-globe-region="JP"]')).to_have_count(0)
     expect(globe.locator('[data-globe-region="US"]')).to_have_count(0)
     choose = globe.get_by_role("combobox", name="选择地区或线路")
@@ -476,7 +477,7 @@ def test_complete_ix_scenario_mobile_flags_mark_and_vertical_path(
         page.goto(f"{frontend_url}/forward")
         globe = page.get_by_test_id("network-globe")
         expect(globe).to_be_visible(timeout=10000)
-        expand = globe.get_by_role("button", name="展开地球")
+        expand = globe.get_by_role("button", name="展开地图")
         if expand.count():
             expand.click()
         sky = globe.get_by_role("application")
@@ -486,9 +487,8 @@ def test_complete_ix_scenario_mobile_flags_mark_and_vertical_path(
             expect(button).to_be_visible()
             box = button.bounding_box()
             assert box and box["width"] >= 44 and box["height"] >= 44
-            assert button.locator("img").evaluate(
-                "(el) => el.complete && el.naturalWidth > 0"
-            )
+            expect(button).to_have_attribute("data-globe-marker-status", "online")
+            expect(button.locator("[data-globe-marker-dot]")).to_be_visible()
         expect(sky.locator('[data-globe-region="JP"]')).to_have_count(0)
         expect(sky.locator('[data-globe-region="US"]')).to_have_count(0)
         expect(globe.locator('[data-globe-line="HK>JP"]')).to_contain_text("31 ms")
