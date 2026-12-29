@@ -94,7 +94,7 @@ func assertCodeMsg(t *testing.T, rec *httptest.ResponseRecorder, expectedCode in
 	}
 }
 
-func TestSessionNonAdminAllowlist(t *testing.T) {
+func TestSessionRejectsNonAdminSessions(t *testing.T) {
 	secret := "unit-test-secret"
 	token := auth.OpaqueID()
 	version := int64(0)
@@ -109,17 +109,11 @@ func TestSessionNonAdminAllowlist(t *testing.T) {
 	})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSON(w, response.OK("pass"))
 	}))
-	// User-scoped path is allowed.
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/forward/list", nil)
-	authtest.Browser(req, token)
-	res := httptest.NewRecorder()
-	wrapped.ServeHTTP(res, req)
-	assertCodeMsg(t, res, 0, "操作成功")
-
-	// Admin-only path is refused.
-	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/user/list", nil)
-	authtest.Browser(req2, token)
-	res2 := httptest.NewRecorder()
-	wrapped.ServeHTTP(res2, req2)
-	assertCodeMsg(t, res2, 403, "权限不足")
+	for _, path := range []string{"/api/v1/forward/list", "/api/v1/user/list", "/api/v1/node/list"} {
+		req := httptest.NewRequest(http.MethodPost, path, nil)
+		authtest.Browser(req, token)
+		res := httptest.NewRecorder()
+		wrapped.ServeHTTP(res, req)
+		assertAuthDenied(t, res)
+	}
 }

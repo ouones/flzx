@@ -11,7 +11,6 @@ import (
 
 	"go-backend/internal/auth"
 	"go-backend/internal/authtest"
-	"go-backend/internal/http/middleware"
 	"go-backend/internal/http/response"
 	"go-backend/internal/store/model"
 	"go-backend/internal/store/repo"
@@ -32,11 +31,7 @@ func setupUsersTestRouter(t *testing.T) (http.Handler, *Handler, *repo.Repositor
 	h := New(r, secret)
 	mux := http.NewServeMux()
 	h.Register(mux)
-	wrapped := middleware.BrowserSession(middleware.AuthOptions{
-		BrowserClaims: h.BrowserClaims, SessionSecret: secret,
-		GetUserAuthState: h.GetUserAuthState,
-	})(mux)
-	return wrapped, h, r, secret
+	return legacySessionMiddleware(r, secret, mux), h, r, secret
 }
 
 func postJSON(t *testing.T, router http.Handler, token, path string, body interface{}) response.R {
@@ -125,39 +120,13 @@ func TestMultiUserCRUDAndAccessControl(t *testing.T) {
 		t.Fatalf("create user failed: %+v", createRes)
 	}
 
-	// Alice logs in with password.
-	loginRes, aliceToken := postWithSession(t, router, "", "/api/v1/user/login", map[string]interface{}{
+	// Ordinary-user credentials no longer obtain a management session.
+	loginRes := postJSON(t, router, "", "/api/v1/user/login", map[string]interface{}{
 		"username": "alice",
 		"password": "secret123",
 	})
-	if loginRes.Code != 0 {
-		t.Fatalf("alice login failed: %+v", loginRes)
-	}
-	loginData, _ := loginRes.Data.(map[string]interface{})
-	if aliceToken == "" || loginData["token"] != nil {
-		t.Fatal("expected session cookie only")
-	}
-
-	// Alice cannot call admin endpoints.
-	if out := postJSON(t, router, aliceToken, "/api/v1/user/list", nil); out.Code != 403 {
-		t.Fatalf("expected 403 for alice on /user/list, got %+v", out)
-	}
-	if out := postJSON(t, router, aliceToken, "/api/v1/node/list", nil); out.Code != 403 {
-		t.Fatalf("expected 403 for alice on /node/list, got %+v", out)
-	}
-
-	// Alice can view her package and tunnels.
-	pkgRes := postJSON(t, router, aliceToken, "/api/v1/user/package", nil)
-	if pkgRes.Code != 0 {
-		t.Fatalf("user/package failed: %+v", pkgRes)
-	}
-	tunnelsRes := postJSON(t, router, aliceToken, "/api/v1/tunnel/user/tunnel", nil)
-	if tunnelsRes.Code != 0 {
-		t.Fatalf("tunnel/user/tunnel failed: %+v", tunnelsRes)
-	}
-	tunnelsList, _ := tunnelsRes.Data.([]interface{})
-	if len(tunnelsList) != 1 {
-		t.Fatalf("expected 1 authorized tunnel, got %d", len(tunnelsList))
+	if loginRes.Code == 0 {
+		t.Fatalf("ordinary user login succeeded: %+v", loginRes)
 	}
 
 	// Admin lists users and deletes alice.

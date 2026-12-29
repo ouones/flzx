@@ -45,7 +45,7 @@ func TestSessionMiddlewareContracts(t *testing.T) {
 		{"missing cookie", "tunnel/list", "", false, 401, "未登录或token已过期"},
 		{"unknown cookie", "tunnel/list", auth.OpaqueID(), true, 401, "无效的token或token已过期"},
 		{"current cookie", "tunnel/list", admin, true, 0, "操作成功"},
-		{"non-admin", "config/update", user, true, 403, "权限不足"},
+		{"non-admin", "config/update", user, true, 401, "无效的token或token已过期"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/"+tc.path, nil)
