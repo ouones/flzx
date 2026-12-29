@@ -123,6 +123,23 @@ export interface GlobeExternalRegionNode {
   externalNodeIds: string[];
   hosts: string[];
   hostCount: number;
+  nodeCount: number;
+}
+
+export interface GlobeRegionView {
+  regionCode: string;
+  name: string;
+  coordinates: readonly [number, number];
+  type: GlobeMarkerType;
+  managed: GlobeRegionNode | null;
+  external: GlobeExternalRegionNode | null;
+  servers: GlobeServer[];
+  externalNodes: GlobeExternalNode[];
+  serverCount: number;
+  onlineCount: number;
+  offlineCount: number;
+  externalCount: number;
+  nodeCount: number;
 }
 
 export interface GlobeSegmentRecord {
@@ -384,9 +401,7 @@ function sameFilterSelection(
   if (!a || !b) return !a && !b;
   if (a.kind !== b.kind) return false;
   if (a.kind === "region" && b.kind === "region") {
-    return (
-      a.regionCode === b.regionCode && (a.marker ?? null) === (b.marker ?? null)
-    );
+    return a.regionCode === b.regionCode;
   }
   if (a.kind === "server" && b.kind === "server") {
     return a.serverId === b.serverId;
@@ -421,9 +436,7 @@ export function sameGlobeSelection(
   if (!a || !b) return a === b;
   if (a.kind !== b.kind) return false;
   if (a.kind === "region" && b.kind === "region") {
-    return (
-      a.regionCode === b.regionCode && (a.marker ?? null) === (b.marker ?? null)
-    );
+    return a.regionCode === b.regionCode;
   }
   if (a.kind === "server" && b.kind === "server") {
     return a.serverId === b.serverId;
@@ -478,7 +491,7 @@ function normalizeExternalHost(value?: string): string {
   return host;
 }
 
-/** Dedup key for an external host: hostname first, then IP, then node id. */
+/** Display label key for an external host: hostname first, then IP, then id. */
 export function externalNodeHost(
   node: Pick<GlobeExternalNode, "host" | "ip" | "id">,
 ): string {
@@ -489,12 +502,29 @@ export function externalNodeHost(
   );
 }
 
+/**
+ * Count/dedupe identity for an external node: the IP address when known,
+ * otherwise the hostname or node id. Multiple ports on the same IP count once.
+ */
+export function externalNodeAddress(
+  node: Pick<GlobeExternalNode, "host" | "ip" | "id">,
+): string {
+  return normalizeExternalHost(node.ip) || externalNodeHost(node);
+}
+
+function externalAddressKey(ip?: string | null, host?: string | null): string {
+  const address =
+    normalizeExternalHost(ip ?? "") || normalizeExternalHost(host ?? "");
+
+  return address ? `address:${address}` : "";
+}
+
 export function uniqueExternalHostCount(nodes: GlobeExternalNode[]): number {
-  return new Set(nodes.map(externalNodeHost)).size;
+  return new Set(nodes.map(externalNodeAddress)).size;
 }
 
 export function uniqueExternalHosts(nodes: GlobeExternalNode[]): string[] {
-  return Array.from(new Set(nodes.map(externalNodeHost))).sort((a, b) =>
+  return Array.from(new Set(nodes.map(externalNodeAddress))).sort((a, b) =>
     a.localeCompare(b, undefined, { numeric: true }),
   );
 }
@@ -602,9 +632,9 @@ function buildRegions(
 
   const regions: GlobeRegionNode[] = [];
 
-  // Flags and region filters represent managed-server regions only. External
-  // targets keep their coordinates on lines and details without becoming a
-  // standalone region flag or dropdown option.
+  // regions holds managed-server regions; externalRegions holds locatable
+  // regions referenced only by external nodes. Merged region views combine
+  // both lists for dots, lists and selectors.
   for (const regionCode of serversByCode.keys()) {
     const list = serversByCode.get(regionCode) ?? [];
     const externalList = externalByCode.get(regionCode) ?? [];
@@ -639,6 +669,7 @@ function buildRegions(
       externalNodeIds: list.map((node) => node.id),
       hosts,
       hostCount: hosts.length,
+      nodeCount: hosts.length,
     });
   }
   externalRegions.sort((a, b) => a.regionCode.localeCompare(b.regionCode));
@@ -695,8 +726,10 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
         (hinted?.host ?? "").trim() ||
         (segment.target?.host ?? "").trim() ||
         ip;
+      const externalKey =
+        externalAddressKey(ip, host) || `id:${resolvedExternalId}`;
 
-      externalNode = externalNodeMap.get(resolvedExternalId);
+      externalNode = externalNodeMap.get(externalKey);
       if (!externalNode) {
         externalNode = {
           id: resolvedExternalId,
@@ -711,7 +744,7 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
           ports: [],
           segmentIds: [],
         };
-        externalNodeMap.set(resolvedExternalId, externalNode);
+        externalNodeMap.set(externalKey, externalNode);
       } else {
         if (!externalNode.ip && ip) externalNode.ip = ip;
         if (!externalNode.host && host) {
@@ -732,6 +765,9 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
           externalNode.countrySource = hinted.countrySource;
         }
       }
+      if (!externalNode.segmentIds.includes(segment.id)) {
+        externalNode.segmentIds.push(segment.id);
+      }
       const targetPort = segment.target?.port;
 
       if (
@@ -741,7 +777,6 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
       ) {
         externalNode.ports.push(targetPort);
       }
-      externalNode.segmentIds.push(segment.id);
     }
 
     const targetServerId = targetServer ? targetServer.id : null;
@@ -815,24 +850,28 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
   const externalNodes = Array.from(externalNodeMap.values());
 
   for (const inputNode of input.externalNodes ?? []) {
-    let node = externalNodeMap.get(inputNode.id);
+    const nodeHost = normalizeExternalHost(inputNode.host);
+    const nodeIp = normalizeExternalHost(inputNode.ip);
+    let node = externalNodeMap.get(
+      externalAddressKey(inputNode.ip, inputNode.host) || `id:${inputNode.id}`,
+    );
 
     if (!node) {
-      const nodeHost = normalizeExternalHost(inputNode.host);
-      const nodeIp = normalizeExternalHost(inputNode.ip);
-
       node =
-        (nodeHost
-          ? externalNodes.find(
-              (candidate) => normalizeExternalHost(candidate.host) === nodeHost,
-            )
-          : undefined) ??
         (nodeIp
           ? externalNodes.find(
               (candidate) => normalizeExternalHost(candidate.ip) === nodeIp,
             )
           : undefined) ??
-        externalNodeMap.get(externalNodeIdFor(inputNode.host, inputNode.ip));
+        (nodeHost
+          ? externalNodes.find(
+              (candidate) => normalizeExternalHost(candidate.host) === nodeHost,
+            )
+          : undefined) ??
+        externalNodeMap.get(`id:${inputNode.id}`) ??
+        externalNodeMap.get(
+          `address:${normalizeExternalHost(inputNode.ip || inputNode.host)}`,
+        );
     }
     if (!node) continue;
     const host = (inputNode.host ?? "").trim();
@@ -930,6 +969,67 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
   };
 }
 
+export function globeRegionViews(model: GlobeModel): GlobeRegionView[] {
+  const views: GlobeRegionView[] = [];
+  const seen = new Set<string>();
+
+  for (const region of model.regions) {
+    const externalCount = uniqueExternalHostCount(region.externalNodes);
+
+    seen.add(region.regionCode);
+    views.push({
+      regionCode: region.regionCode,
+      name: region.name,
+      coordinates: region.coordinates,
+      type: "managed",
+      managed: region,
+      external:
+        model.externalRegions.find(
+          (item) => item.regionCode === region.regionCode,
+        ) ?? null,
+      servers: region.servers,
+      externalNodes: region.externalNodes,
+      serverCount: region.servers.length,
+      onlineCount: region.onlineCount,
+      offlineCount: region.offlineCount,
+      externalCount,
+      nodeCount: region.servers.length + externalCount,
+    });
+  }
+  for (const region of model.externalRegions) {
+    if (seen.has(region.regionCode)) continue;
+    const externalCount = uniqueExternalHostCount(region.externalNodes);
+
+    seen.add(region.regionCode);
+    views.push({
+      regionCode: region.regionCode,
+      name: region.name,
+      coordinates: region.coordinates,
+      type: "external",
+      managed: null,
+      external: region,
+      servers: [],
+      externalNodes: region.externalNodes,
+      serverCount: 0,
+      onlineCount: 0,
+      offlineCount: 0,
+      externalCount,
+      nodeCount: externalCount,
+    });
+  }
+
+  return views;
+}
+
+export function locatableRegionCount(model: GlobeModel): number {
+  const codes = new Set<string>();
+
+  for (const region of model.regions) codes.add(region.regionCode);
+  for (const region of model.externalRegions) codes.add(region.regionCode);
+
+  return codes.size;
+}
+
 export function unlocatedNodeCount(model: GlobeModel): number {
   return (
     model.unlocatedServers.length +
@@ -943,17 +1043,6 @@ export function isGlobeSelectionValid(
 ): boolean {
   if (!selection) return true;
   if (selection.kind === "region") {
-    if (selection.marker === "managed") {
-      return model.regions.some(
-        (region) => region.regionCode === selection.regionCode,
-      );
-    }
-    if (selection.marker === "external") {
-      return model.externalRegions.some(
-        (region) => region.regionCode === selection.regionCode,
-      );
-    }
-
     return (
       model.regions.some(
         (region) => region.regionCode === selection.regionCode,
@@ -1003,19 +1092,6 @@ export function selectionMatchesServer(
 
   if (!server) return false;
   if (selection.kind === "region") {
-    const hasManagedRegion = model.regions.some(
-      (region) => region.regionCode === selection.regionCode,
-    );
-
-    if (selection.marker || !hasManagedRegion) {
-      return model.segments.some(
-        (segment) =>
-          segmentMatchesSelection(segment, selection) &&
-          (segment.sourceServerId === serverId ||
-            (segment.targetManaged && segment.targetServerId === serverId)),
-      );
-    }
-
     return server.regionCode === selection.regionCode;
   }
   if (selection.kind === "server") {
@@ -1046,18 +1122,6 @@ export function segmentMatchesSelection(
   selection: GlobeSelection,
 ): boolean {
   if (selection.kind === "region") {
-    if (selection.marker === "managed") {
-      return (
-        segment.sourceRegion === selection.regionCode ||
-        (segment.targetManaged && segment.targetRegion === selection.regionCode)
-      );
-    }
-    if (selection.marker === "external") {
-      return (
-        !segment.targetManaged && segment.targetRegion === selection.regionCode
-      );
-    }
-
     return (
       segment.sourceRegion === selection.regionCode ||
       segment.targetRegion === selection.regionCode

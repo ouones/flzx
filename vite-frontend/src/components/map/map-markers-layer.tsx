@@ -4,9 +4,8 @@ import type {
   RefObject,
 } from "react";
 import type {
-  GlobeExternalRegionNode,
   GlobeModel,
-  GlobeRegionNode,
+  GlobeRegionView,
   GlobeSelection,
 } from "../globe/model.ts";
 import type { MapCardPlacement } from "./map-card-placement.ts";
@@ -16,7 +15,9 @@ import type { MapViewport } from "./use-map-viewport.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { externalHostSummaries } from "./map-detail.ts";
+import { globeRegionViews } from "../globe/model.ts";
+
+import { externalHostGroups } from "./map-detail.ts";
 import { placeMapCard } from "./map-card-placement.ts";
 import {
   MAP_MARKER_TYPE_COLOR,
@@ -72,16 +73,10 @@ export default function MapMarkersLayer({
   onSelectionChange,
 }: MapMarkersLayerProps) {
   const { t } = useI18n();
-  const managedRegions = useMemo(
-    () => new Map(model.regions.map((region) => [region.regionCode, region])),
-    [model.regions],
-  );
-  const externalRegions = useMemo(
-    () =>
-      new Map(
-        model.externalRegions.map((region) => [region.regionCode, region]),
-      ),
-    [model.externalRegions],
+  const regionViews = useMemo(() => globeRegionViews(model), [model]);
+  const regionByCode = useMemo(
+    () => new Map(regionViews.map((region) => [region.regionCode, region])),
+    [regionViews],
   );
   const [previewKey, setPreviewKey] = useState<string | null>(null);
   const [cardPlacement, setCardPlacement] = useState<MapCardPlacement | null>(
@@ -221,8 +216,11 @@ export default function MapMarkersLayer({
     }
   };
 
-  const renderManagedCard = (region: GlobeRegionNode) => {
-    const status = managedRegionStatus(region);
+  const renderRegionCard = (region: GlobeRegionView) => {
+    const status = region.managed
+      ? managedRegionStatus(region.managed)
+      : undefined;
+    const externalHosts = externalHostGroups(region.externalNodes);
 
     return (
       <>
@@ -234,99 +232,107 @@ export default function MapMarkersLayer({
           className="mt-1 text-[0.65rem] text-muted-data"
           data-testid="globe-card-summary"
         >
-          {t("{count} 台服务器", { count: region.servers.length })} ·{" "}
-          {MANAGED_REGION_STATUS_LABEL[status]}
+          {[
+            region.serverCount > 0
+              ? t("{count} 台服务器", { count: region.serverCount })
+              : null,
+            status ? MANAGED_REGION_STATUS_LABEL[status] : null,
+            region.externalCount > 0
+              ? t("{count} 个外部节点", { count: region.externalCount })
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         </div>
-        <ul className="mt-1 space-y-0.5">
-          {region.servers.map((server) => (
-            <li
-              key={server.id}
-              className="flex items-center justify-between gap-2"
-              data-globe-card-server={server.name}
-              data-testid="globe-card-server"
-            >
-              <span className="min-w-0 truncate">{server.name}</span>
-              <span
-                className={`shrink-0 text-[0.65rem] ${
-                  server.offline ? "text-danger" : "text-success"
-                }`}
-                data-globe-card-server-status={
-                  server.offline ? "offline" : "online"
-                }
-              >
-                {t(managedServerStatusLabel(server))}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </>
-    );
-  };
-
-  const renderExternalCard = (region: GlobeExternalRegionNode) => {
-    const hosts = externalHostSummaries(region.externalNodes);
-
-    return (
-      <>
-        <div className="flex items-center gap-1.5 font-medium">
-          <CountryFlag code={region.regionCode} />
-          <span>{region.name}</span>
-        </div>
-        <div
-          className="mt-1 text-[0.65rem] text-muted-data"
-          data-testid="globe-card-summary"
-        >
-          {t("外部节点")} · {t("{count} 个主机", { count: region.hostCount })}
-        </div>
-        <ul className="mt-1 space-y-0.5">
-          {hosts.map((host) => {
-            const resolved = host.endpoints.filter(
-              (endpoint) => endpoint.ip && endpoint.ip !== host.host,
-            );
-            const own =
-              resolved.length === 0
-                ? host.endpoints.find((endpoint) => endpoint.ip === host.host)
-                : undefined;
-
-            return (
-              <li
-                key={host.host}
-                className="py-0.5"
-                data-globe-card-host={host.host}
-              >
-                <div
-                  className="truncate font-mono text-[0.68rem]"
-                  data-testid="globe-card-external-host"
+        {region.servers.length > 0 && (
+          <>
+            <div className="mt-1 text-[0.65rem] font-medium text-muted-data">
+              {t("服务器")}
+            </div>
+            <ul className="mt-0.5 space-y-0.5">
+              {region.servers.map((server) => (
+                <li
+                  key={server.id}
+                  className="flex items-center justify-between gap-2"
+                  data-globe-card-server={server.name}
+                  data-testid="globe-card-server"
                 >
-                  {host.host}
-                </div>
-                {resolved.map((endpoint) => (
-                  <div
-                    key={endpoint.ip}
-                    className="break-all font-mono text-[0.62rem] text-muted-data"
-                    data-globe-card-host-ip={endpoint.ip}
-                    data-testid="globe-card-external-ip"
+                  <span className="min-w-0 truncate">{server.name}</span>
+                  <span
+                    className={`shrink-0 text-[0.65rem] ${
+                      server.offline ? "text-danger" : "text-success"
+                    }`}
+                    data-globe-card-server-status={
+                      server.offline ? "offline" : "online"
+                    }
                   >
-                    {endpoint.ip}
-                    {endpoint.ports.length > 0 &&
-                      ` · ${t("端口 {ports}", {
-                        ports: endpoint.ports.join("、"),
-                      })}`}
-                  </div>
-                ))}
-                {own && own.ports.length > 0 && (
-                  <div
-                    className="font-mono text-[0.62rem] text-muted-data"
-                    data-globe-card-host-ports={own.ports.join(",")}
-                    data-testid="globe-card-external-ports"
+                    {t(managedServerStatusLabel(server))}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {externalHosts.length > 0 && (
+          <>
+            <div className="mt-1 text-[0.65rem] font-medium text-muted-data">
+              {t("外部节点")}
+            </div>
+            <ul className="mt-0.5 space-y-0.5">
+              {externalHosts.map((host) => {
+                const resolved = host.endpoints.filter(
+                  (endpoint) => endpoint.ip && endpoint.ip !== host.host,
+                );
+                const own =
+                  resolved.length === 0
+                    ? host.endpoints.find(
+                        (endpoint) => endpoint.ip === host.host,
+                      )
+                    : undefined;
+
+                return (
+                  <li
+                    key={host.host}
+                    className="py-0.5"
+                    data-globe-card-host={host.host}
                   >
-                    {t("端口 {ports}", { ports: own.ports.join("、") })}
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                    <div
+                      className="truncate font-mono text-[0.68rem]"
+                      data-testid="globe-card-external-host"
+                    >
+                      {host.host}
+                    </div>
+                    {resolved.map((endpoint) => (
+                      <div
+                        key={endpoint.ip}
+                        className="break-all font-mono text-[0.62rem] text-muted-data"
+                        data-globe-card-host-ip={endpoint.ip}
+                        data-testid="globe-card-external-ip"
+                      >
+                        {endpoint.ip}
+                        {endpoint.ports.length > 0 &&
+                          ` · ${t("端口 {ports}", {
+                            ports: endpoint.ports.join("、"),
+                          })}`}
+                      </div>
+                    ))}
+                    {own && own.ports.length > 0 && (
+                      <div
+                        className="font-mono text-[0.62rem] text-muted-data"
+                        data-globe-card-host-ports={own.ports.join(",")}
+                        data-testid="globe-card-external-ports"
+                      >
+                        {t("端口 {ports}", {
+                          ports: own.ports.join("、"),
+                        })}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
       </>
     );
   };
@@ -335,28 +341,20 @@ export default function MapMarkersLayer({
     previewKey !== null
       ? layout.markers.find((marker) => marker.key === previewKey)
       : undefined;
-  const previewManaged =
-    previewMarker && previewMarker.type === "managed"
-      ? managedRegions.get(previewMarker.regionCode)
-      : undefined;
-  const previewExternal =
-    previewMarker && previewMarker.type === "external"
-      ? externalRegions.get(previewMarker.regionCode)
+  const previewRegion =
+    previewMarker !== undefined
+      ? regionByCode.get(previewMarker.regionCode)
       : undefined;
   const portalHost =
     typeof document !== "undefined"
       ? (stageRef?.current?.parentElement ?? null)
       : null;
   const cardNode =
-    previewMarker && cardPlacement && (previewManaged || previewExternal) ? (
+    previewMarker && cardPlacement && previewRegion ? (
       // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
       <div
         ref={previewCardRef}
-        aria-label={
-          previewManaged?.name ??
-          previewExternal?.name ??
-          previewMarker.regionCode
-        }
+        aria-label={previewRegion.name ?? previewMarker.regionCode}
         className={CARD_CLASS}
         data-globe-card="true"
         data-globe-card-region={previewMarker.regionCode}
@@ -405,11 +403,7 @@ export default function MapMarkersLayer({
         }}
         onWheel={(event) => event.stopPropagation()}
       >
-        {previewManaged
-          ? renderManagedCard(previewManaged)
-          : previewExternal
-            ? renderExternalCard(previewExternal)
-            : null}
+        {renderRegionCard(previewRegion)}
       </div>
     ) : null;
 
@@ -421,12 +415,9 @@ export default function MapMarkersLayer({
       {layout.markers.map((marker) => {
         const regionCode = marker.regionCode;
         const isManaged = marker.type === "managed";
-        const managed = isManaged ? managedRegions.get(regionCode) : undefined;
-        const external = isManaged
-          ? undefined
-          : externalRegions.get(regionCode);
+        const view = regionByCode.get(regionCode);
 
-        if (!managed && !external) return null;
+        if (!view) return null;
         const previewed = previewKey === marker.key;
         const pressed = markerIsPressed(selection, marker);
         const dimmed =
@@ -438,16 +429,19 @@ export default function MapMarkersLayer({
           width: 0,
           height: 0,
         };
-        const status = managed ? managedRegionStatus(managed) : undefined;
-        const label = managed
+        const status = view.managed
+          ? managedRegionStatus(view.managed)
+          : undefined;
+        const label = isManaged
           ? t("选择地区 {name}，{count} 台服务器，{status}", {
-              name: managed.name,
-              count: managed.servers.length,
-              status: MANAGED_REGION_STATUS_LABEL[managedRegionStatus(managed)],
+              name: view.name,
+              count: view.serverCount,
+              status:
+                MANAGED_REGION_STATUS_LABEL[managedRegionStatus(view.managed!)],
             })
-          : t("选择外部节点地区 {name}，{count} 个主机", {
-              name: external?.name ?? regionCode,
-              count: external?.hostCount ?? 0,
+          : t("选择外部节点地区 {name}，{count} 个外部节点", {
+              name: view.name || regionCode,
+              count: view.externalCount,
             });
 
         return (
@@ -472,7 +466,7 @@ export default function MapMarkersLayer({
               aria-pressed={pressed}
               className={`group pointer-events-auto absolute left-0 top-0 flex h-11 w-11 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-content1 md:h-8 md:w-8`}
               data-globe-button={isManaged ? "region" : undefined}
-              data-globe-external-host-count={external?.hostCount}
+              data-globe-external-host-count={view.externalCount}
               data-globe-external-marker={isManaged ? undefined : regionCode}
               data-globe-external-region={isManaged ? undefined : regionCode}
               data-globe-marker={marker.type}

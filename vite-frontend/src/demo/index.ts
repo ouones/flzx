@@ -469,12 +469,67 @@ function buildDemoNetworkSnapshot(book: Record<string, Entry[]>) {
   for (const segment of linkedSegments) {
     results[segment.id] = { status: "untested", latencyMs: null };
   }
+  const externalByKey = new Map<
+    string,
+    {
+      id: string;
+      host: string;
+      ip: string;
+      ports: number[];
+      countryCode?: string;
+      countrySource?: string;
+    }
+  >();
+
+  for (const segment of linkedSegments) {
+    const target = segment.target as {
+      nodeId?: number | null;
+      host?: string;
+      ip?: string;
+      port?: number;
+      countryCode?: string;
+      countrySource?: string;
+    };
+
+    if (target.nodeId != null) continue;
+    const ip = (target.ip ?? "").trim();
+    const host = (target.host ?? ip).trim();
+
+    if (!ip && !host) continue;
+    const id = ip && host === ip ? `ext:${ip}` : `ext:${host}@${ip}`;
+    const key = `address:${ip || host}`;
+    let external = externalByKey.get(key);
+
+    if (!external) {
+      external = {
+        id,
+        host: host || ip,
+        ip,
+        ports: [],
+        countryCode: target.countryCode,
+        countrySource: target.countrySource,
+      };
+      externalByKey.set(key, external);
+    }
+    if (
+      target.port &&
+      target.port > 0 &&
+      !external.ports.includes(target.port)
+    ) {
+      external.ports.push(target.port);
+    }
+  }
+  const externalNodes = Array.from(externalByKey.values()).map((node) => ({
+    ...node,
+    ports: [...node.ports].sort((a, b) => a - b),
+  }));
 
   return {
     revision: `demo-${fixtures?.recordedAt ?? 0}-${demoPortLinks.map((item) => item.id).join(".")}`,
     scope: "full",
     generatedAt: Date.now(),
     nodes: visibleNodes,
+    externalNodes,
     segments: linkedSegments,
     links,
     results,

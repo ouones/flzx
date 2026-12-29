@@ -29,10 +29,10 @@ export function markerKey(regionCode: string): string {
 }
 
 export function mapMarkerSelection(
-  type: MapMarkerType,
+  _type: MapMarkerType,
   regionCode: string,
 ): GlobeSelection {
-  return { kind: "region", regionCode, marker: type };
+  return { kind: "region", regionCode };
 }
 
 /**

@@ -209,7 +209,7 @@ test("offline managed servers keep the managed marker type", () => {
   assert.equal(MAP_MARKER_TYPE_COLOR[sg.type], "var(--map-marker-managed)");
 });
 
-test("removing the last managed server switches a region to external at the same point", () => {
+test("removing the last managed server with external nodes flips the dot color in place", () => {
   const segments = [
     externalSegment("hk-sg-external", 1, 1, "SG", "198.51.100.20"),
   ];
@@ -235,7 +235,25 @@ test("removing the last managed server switches a region to external at the same
   assert.equal(before.type, "managed");
   assert.equal(after.type, "external");
   assert.deepEqual(before.point, after.point);
+  assert.equal(before.key, after.key);
+  assert.equal(MAP_MARKER_TYPE_COLOR[before.type], "var(--map-marker-managed)");
   assert.equal(MAP_MARKER_TYPE_COLOR[after.type], "var(--map-marker-external)");
+});
+
+test("external-only region disappears on last reference removal and list flips in place", () => {
+  const withExternal = buildGlobeModel({
+    servers: [{ id: 1, name: "HK-01", status: 1, countryCode: "HK" }],
+    segments: [externalSegment("hk-jp-ext", 1, 1, "JP", "198.51.100.40")],
+  });
+  const withoutExternal = buildGlobeModel({
+    servers: [{ id: 1, name: "HK-01", status: 1, countryCode: "HK" }],
+    segments: [],
+  });
+
+  assert.equal(computeMapMarkerLayout(withExternal).markers.length, 2);
+  assert.equal(computeMapMarkerLayout(withoutExternal).markers.length, 1);
+  assert.equal(withoutExternal.externalNodes.length, 0);
+  assert.equal(withoutExternal.externalRegions.length, 0);
 });
 
 test("marker colors distinguish only managed vs external type", () => {
@@ -245,16 +263,14 @@ test("marker colors distinguish only managed vs external type", () => {
   });
 });
 
-test("marker selection targets its region with the marker type", () => {
+test("marker selection targets the whole region regardless of marker type", () => {
   assert.deepEqual(mapMarkerSelection("managed", "US"), {
     kind: "region",
     regionCode: "US",
-    marker: "managed",
   });
   assert.deepEqual(mapMarkerSelection("external", "JP"), {
     kind: "region",
     regionCode: "JP",
-    marker: "external",
   });
 });
 
@@ -290,12 +306,19 @@ test("dense multi-region markers stay anchored inside the map at one point per r
   }));
   const sourceId = allServers[0].id;
   const segments = codes.map((code, index) =>
-    externalSegment(`seg-${code}`, index + 1, sourceId, code, "192.0.2.10"),
+    externalSegment(
+      `seg-${code}`,
+      index + 1,
+      sourceId,
+      code,
+      `198.51.100.${index + 1}`,
+    ),
   );
   const model = buildGlobeModel({ servers: allServers, segments });
 
   assert.equal(model.regions.length, codes.length);
   assert.equal(model.externalRegions.length, codes.length);
+  assert.equal(computeMapMarkerLayout(model).markers.length, codes.length);
 
   const layout = computeMapMarkerLayout(model);
 
