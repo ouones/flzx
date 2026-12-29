@@ -214,16 +214,42 @@ let demoForwardTargetLabels: DemoForwardTargetLabel[] = [];
 function normalizeDemoTarget(
   raw: string,
 ): { host: string; port: number } | null {
-  const match = /^\s*\[?([^\]]+)\]?:(\d+)\s*$/.exec(raw.trim());
+  const trimmed = raw.trim();
+  const bracketed = /^\[([^\]]+)\]:(\d+)$/.exec(trimmed);
+  const plain = /^([^:]+):(\d+)$/.exec(trimmed);
 
-  if (!match) return null;
-  const host = match[1]
-    .trim()
-    .replace(/^\[|\]$/g, "")
-    .toLowerCase();
-  const port = Number(match[2]);
+  if (!bracketed && !plain) return null;
+  const rawHost = (bracketed ?? plain)![1];
+  const port = Number((bracketed ?? plain)![2]);
 
-  return host && port > 0 && port <= 65535 ? { host, port } : null;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  if (bracketed) {
+    try {
+      const canonical = new URL(`http://[${rawHost}]`).hostname;
+
+      if (!canonical.startsWith("[")) return null;
+      const host = canonical.slice(1, -1).toLowerCase();
+
+      return host.includes(":") ? { host, port } : null;
+    } catch {
+      return null;
+    }
+  }
+  const octets = rawHost.split(".");
+
+  if (
+    octets.length !== 4 ||
+    !octets.every(
+      (part) =>
+        /^\d{1,3}$/.test(part) &&
+        (part.length === 1 || !part.startsWith("0")) &&
+        Number(part) <= 255,
+    )
+  ) {
+    return null;
+  }
+
+  return { host: rawHost, port };
 }
 
 function formatDemoTargetHostPort(host: string, port: number): string {

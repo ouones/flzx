@@ -104,12 +104,11 @@ test("convertNyItemToForwardInput keeps null inPort for auto assignment", () => 
   });
 });
 
-test("text and NY imports accept the same IPv6 and mixed targets", () => {
+test("text and NY imports accept only IPv4 and IPv6 targets with ports", () => {
   const dest = [
     "[2001:db8::1]:443",
     "[::ffff:192.0.2.1]:80",
     "[::1]:1",
-    "example.org:65535",
     "192.0.2.1:443",
   ];
 
@@ -118,7 +117,12 @@ test("text and NY imports accept the same IPv6 and mixed targets", () => {
     JSON.stringify({ dest, name: "IPv6", listen_port: 32100 }),
   );
 
-  assert.deepEqual(result.parsed?.dest, dest);
+  assert.deepEqual(result.parsed?.dest, [
+    "[2001:db8::1]:443",
+    "192.0.2.1:80",
+    "[::1]:1",
+    "192.0.2.1:443",
+  ]);
   for (const target of [
     "::1:443",
     "[::1]:0",
@@ -128,17 +132,44 @@ test("text and NY imports accept the same IPv6 and mixed targets", () => {
     "bad host:1",
     "[192.0.2.1]:80",
     "a:12x",
+    "example.org:65535",
+    "test.example.com:443",
+    "192.0.2.1",
+    "[2001:db8::1]",
+    "2001:db8::1:443",
+    "192.0.2.1:",
+    "192.0.2.1:-1",
+    "192.0.2.1:65536",
+    "010.0.0.1:80",
   ]) {
     assert.equal(isForwardTarget(target), false, target);
-    assert.ok(
-      parseNyFormatData(JSON.stringify({ dest: [target], name: "bad" }))[0]
-        .error,
+    const [parsed] = parseNyFormatData(
+      JSON.stringify({ dest: [target], name: "bad" }),
     );
+
+    assert.ok(parsed.error, target);
   }
 });
 
+test("import rejects a rule when any target in it is invalid", () => {
+  const [result] = parseNyFormatData(
+    JSON.stringify({
+      dest: ["192.0.2.1:443", "example.org:443"],
+      name: "mixed",
+      listen_port: 32100,
+    }),
+  );
+
+  assert.match(result.error || "", /目标地址格式错误/);
+  assert.equal(result.parsed, undefined);
+});
+
 test("parseNyFormatData rejects names containing newlines or pipe delimiters", () => {
-  for (const badName of ["a|b", "line1\n127.0.0.1:80|evil|30001", "line1\rline2"]) {
+  for (const badName of [
+    "a|b",
+    "line1\n127.0.0.1:80|evil|30001",
+    "line1\rline2",
+  ]) {
     const [res] = parseNyFormatData(
       JSON.stringify({ dest: ["192.0.2.1:443"], name: badName }),
     );

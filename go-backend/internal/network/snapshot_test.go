@@ -276,60 +276,31 @@ func TestBuildSnapshotSuppressesManualLinksThatWouldCloseCycle(t *testing.T) {
 	}
 }
 
-func TestBuildSnapshotDomainResolutionRules(t *testing.T) {
+func TestBuildSnapshotInvalidTargetsStayVisibleWithoutResolution(t *testing.T) {
 	in := baseInput()
 	in.Forwards = []Forward{
-		{ID: 1, UserID: 1, Name: "domain up", TunnelID: 10, TunnelName: "hk", RemoteAddr: "relay.example:22001", Status: 1},
+		{ID: 1, UserID: 1, Name: "legacy domain", TunnelID: 10, TunnelName: "hk", RemoteAddr: "relay.example:22001", Status: 1},
 		{ID: 2, UserID: 1, Name: "down", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Status: 1},
 	}
 	in.Ports = map[int64][]EntryPort{
 		1: {{ForwardID: 1, NodeID: 1, Port: 31001}},
 		2: {{ForwardID: 2, NodeID: 3, Port: 22001}},
 	}
-	in.Resolve = func(_ context.Context, host string, port int) ([]string, error) {
-		if host == "relay.example" {
-			return []string{"198.51.100.8", "::ffff:198.51.100.8"}, nil
-		}
-		return nil, nil
+	called := false
+	in.Resolve = func(context.Context, string, int) ([]string, error) {
+		called = true
+		return []string{"198.51.100.8"}, nil
 	}
 	s := BuildSnapshot(in)
+	if called {
+		t.Fatal("snapshot must not resolve invalid targets")
+	}
 	seg := filterSegmentsByForward(s.Segments, 1)
-	if len(seg) != 1 || seg[0].LinkState != LinkLinked || seg[0].Target.Host != "relay.example" || seg[0].Target.Raw != "relay.example:22001" {
-		t.Fatalf("unique domain resolution must preserve domain and link: %+v", seg)
+	if len(seg) != 1 || seg[0].LinkState != LinkUnresolved || seg[0].Target.Host != "relay.example:22001" {
+		t.Fatalf("invalid stored target must remain visible as unresolved: %+v links=%+v", seg, s.Links)
 	}
-	if seg[0].Target.IP != "198.51.100.8" || seg[0].Target.Kind != "domain" {
-		t.Fatalf("expected normalized actual target IP: %+v", seg[0].Target)
-	}
-	if len(s.Links) != 1 {
-		t.Fatalf("expected one link, got %+v", s.Links)
-	}
-
-	// One IP hits, the other does not: partial match must stop and mark ambiguous.
-	in.Resolve = func(context.Context, string, int) ([]string, error) {
-		return []string{"198.51.100.8", "203.0.113.9"}, nil
-	}
-	s2 := BuildSnapshot(in)
-	seg2 := filterSegmentsByForward(s2.Segments, 1)
-	if len(seg2) != 2 || len(s2.Links) != 0 {
-		t.Fatalf("partial domain match must keep both IP segments with no links: seg=%+v links=%+v", seg2, s2.Links)
-	}
-	for _, item := range seg2 {
-		if item.LinkState != LinkAmbiguous {
-			t.Fatalf("expected ambiguous, got %+v", item)
-		}
-	}
-
-	// Resolution failure invalidates old relation and keeps the rule visible.
-	in.Resolve = func(context.Context, string, int) ([]string, error) {
-		return nil, context.DeadlineExceeded
-	}
-	s3 := BuildSnapshot(in)
-	seg3 := filterSegmentsByForward(s3.Segments, 1)
-	if len(seg3) != 1 || seg3[0].LinkState != LinkUnresolved || len(s3.Links) != 0 {
-		t.Fatalf("unresolved domain must keep rule with pending state: %+v links=%+v", seg3, s3.Links)
-	}
-	if s3.Revision == s.Revision {
-		t.Fatalf("resolution change must change revision")
+	if len(s.Links) != 0 {
+		t.Fatalf("expected no links, got %+v", s.Links)
 	}
 }
 
@@ -634,7 +605,7 @@ func TestBuildSnapshotExternalNodesDeduplicateHostPortsWithoutInferringLinks(t *
 	}
 }
 
-func TestBuildSnapshotExternalDomainMultiAddressFailureAndPrivateTargets(t *testing.T) {
+func TestBuildSnapshotExternalNodesMultiPortPrivateAndInvalidTargets(t *testing.T) {
 	in := Input{
 		ActorID:   1,
 		ActorRole: 0,
@@ -646,8 +617,8 @@ func TestBuildSnapshotExternalDomainMultiAddressFailureAndPrivateTargets(t *test
 			1: {ID: 1, Name: "HK", Status: 1, ServerIP: "203.0.113.10", ServerIPv4: "203.0.113.10", CountryCode: "HK", CountrySource: "auto"},
 		},
 		Forwards: []Forward{
-			{ID: 1, UserID: 1, Name: "domain multi", TunnelID: 10, TunnelName: "hk", RemoteAddr: "relay.example:22001", Status: 1},
-			{ID: 2, UserID: 1, Name: "unresolved", TunnelID: 10, TunnelName: "hk", RemoteAddr: "missing.example:22002", Status: 1},
+			{ID: 1, UserID: 1, Name: "external", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.12:22001,198.51.100.12:22002", Status: 1},
+			{ID: 2, UserID: 1, Name: "legacy invalid", TunnelID: 10, TunnelName: "hk", RemoteAddr: "missing.example:22002", Status: 1},
 			{ID: 3, UserID: 1, Name: "private", TunnelID: 10, TunnelName: "hk", RemoteAddr: "10.0.0.8:443", Status: 1},
 		},
 		Ports: map[int64][]EntryPort{
@@ -656,17 +627,13 @@ func TestBuildSnapshotExternalDomainMultiAddressFailureAndPrivateTargets(t *test
 			3: {{ForwardID: 3, NodeID: 1, Port: 31003}},
 		},
 		Resolve: func(_ context.Context, host string, _ int) ([]string, error) {
-			if host == "relay.example" {
-				return []string{"198.51.100.12", "198.51.100.33"}, nil
-			}
-			return nil, context.DeadlineExceeded
+			t.Fatalf("snapshot must not resolve target %q", host)
+			return nil, nil
 		},
 		ResolveLocation: func(host string, ownerNodeID int64) GeoLocation {
 			switch host {
 			case "198.51.100.12":
 				return GeoLocation{CountryCode: "JP", CountrySource: "auto", CountryName: "日本"}
-			case "198.51.100.33":
-				return GeoLocation{CountryCode: "US", CountrySource: "auto", CountryName: "美国"}
 			case "10.0.0.8":
 				return GeoLocation{CountrySource: "private", CountryName: "内网"}
 			}
@@ -677,24 +644,20 @@ func TestBuildSnapshotExternalDomainMultiAddressFailureAndPrivateTargets(t *test
 	s := BuildSnapshot(in)
 	segs := filterSegmentsByForward(s.Segments, 1)
 	if len(segs) != 2 {
-		t.Fatalf("domain multi-address must keep one segment per resolved IP: %+v", segs)
+		t.Fatalf("multi-target rule must keep one segment per configured target: %+v", segs)
 	}
-	seenRegions := map[string]bool{}
-	seenExternal := map[string]bool{}
 	for _, seg := range segs {
-		if seg.Target.Host != "relay.example" || seg.Target.Kind != "domain" || seg.Target.ExternalNodeID == "" {
-			t.Fatalf("domain target must preserve host and external node ref: %+v", seg.Target)
+		if seg.Target.Host != "198.51.100.12" || seg.Target.Kind != "ip" || seg.Target.ExternalNodeID == "" || seg.Target.CountryCode != "JP" {
+			t.Fatalf("external IP target mismatch: %+v", seg.Target)
 		}
-		seenRegions[seg.Target.CountryCode] = true
-		seenExternal[seg.Target.ExternalNodeID] = true
-	}
-	if !seenRegions["JP"] || !seenRegions["US"] || len(seenExternal) != 2 {
-		t.Fatalf("domain multi-address locations/nodes mismatch: regions=%v external=%v", seenRegions, seenExternal)
+		if seg.Target.Index < 0 || seg.Target.Index > 1 {
+			t.Fatalf("target order/index mismatch: %+v", seg.Target)
+		}
 	}
 
 	unresolved := filterSegmentsByForward(s.Segments, 2)
 	if len(unresolved) != 1 || unresolved[0].LinkState != LinkUnresolved || unresolved[0].Target.ExternalNodeID == "" {
-		t.Fatalf("unresolved target must stay visible with external node ref: %+v", unresolved)
+		t.Fatalf("invalid target must stay visible with external node ref: %+v", unresolved)
 	}
 	private := filterSegmentsByForward(s.Segments, 3)
 	if len(private) != 1 || private[0].Target.CountrySource != "private" || private[0].Target.ExternalNodeID == "" {
@@ -706,17 +669,20 @@ func TestBuildSnapshotExternalDomainMultiAddressFailureAndPrivateTargets(t *test
 		byKey[n.Host+"|"+n.IP] = n
 	}
 	for _, key := range []string{
-		"relay.example|198.51.100.12",
-		"relay.example|198.51.100.33",
-		"missing.example|",
+		"198.51.100.12|198.51.100.12",
+		"missing.example:22002|",
 		"10.0.0.8|10.0.0.8",
 	} {
 		if _, ok := byKey[key]; !ok {
 			t.Fatalf("missing external node %q in %+v", key, s.ExternalNodes)
 		}
 	}
-	if n := byKey["missing.example|"]; n.CountryCode != "" || len(n.Ports) != 1 || n.Ports[0] != 22002 {
-		t.Fatalf("unresolved external node mismatch: %+v", n)
+	ext := byKey["198.51.100.12|198.51.100.12"]
+	if len(ext.Ports) != 2 || ext.Ports[0] != 22001 || ext.Ports[1] != 22002 {
+		t.Fatalf("same external IP with multiple ports must share one node: %+v", ext)
+	}
+	if n := byKey["missing.example:22002|"]; n.CountryCode != "" {
+		t.Fatalf("legacy invalid external node mismatch: %+v", n)
 	}
 	if n := byKey["10.0.0.8|10.0.0.8"]; n.CountryCode != "" || n.CountrySource != "private" || n.CountryName != "内网" {
 		t.Fatalf("private external node mismatch: %+v", n)

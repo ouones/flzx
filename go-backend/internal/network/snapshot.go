@@ -79,11 +79,14 @@ func ParseTargetSpecs(raw string) []TargetSpec {
 	raws := splitTargets(raw)
 	out := make([]TargetSpec, 0, len(raws))
 	for i, item := range raws {
-		host, port, err := parseTarget(item)
-		if err != nil || port <= 0 {
-			port = 0
+		parsed, err := ParseTargetAddress(item)
+		spec := TargetSpec{Index: i, Raw: item, Host: item, Port: 0}
+		if err == nil {
+			spec.Host = parsed.Host
+			spec.Port = parsed.Port
+			spec.Raw = parsed.Normalized
 		}
-		out = append(out, TargetSpec{Index: i, Raw: item, Host: host, Port: port})
+		out = append(out, spec)
 	}
 	return out
 }
@@ -280,35 +283,6 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 		}
 	}
 
-	resolver := in.Resolve
-	if resolver == nil {
-		resolver = func(context.Context, string, int) ([]string, error) {
-			return nil, fmt.Errorf("no resolver")
-		}
-	}
-	resolveCache := make(map[string][]string)
-	resolveErr := make(map[string]error)
-	resolveDomain := func(forwardID, ownerUserID int64, host string, port int) ([]string, error) {
-		key := strings.ToLower(host) + ":" + strconv.Itoa(port)
-		if in.ResolveFor != nil {
-			key = fmt.Sprintf("%d|%d|%s", forwardID, ownerUserID, key)
-		}
-		if ips, ok := resolveCache[key]; ok {
-			return ips, resolveErr[key]
-		}
-		var ips []string
-		var err error
-		if in.ResolveFor != nil {
-			ips, err = in.ResolveFor(ctx, forwardID, ownerUserID, host, port)
-		} else {
-			ips, err = resolver(ctx, host, port)
-		}
-		normalized := normalizeIPList(ips)
-		resolveCache[key] = normalized
-		resolveErr[key] = err
-		return normalized, err
-	}
-
 	targetLabels := make(map[targetLabelKey]struct{}, len(in.TargetLabels))
 	for _, label := range in.TargetLabels {
 		if label.ForwardID <= 0 || label.Port <= 0 || strings.TrimSpace(label.Host) == "" {
@@ -372,25 +346,14 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 			if err := ctx.Err(); err != nil {
 				return Snapshot{}, err
 			}
-			host, port, err := parseTarget(raw)
-			rt := resolvedTarget{index: i, raw: raw, host: host, port: port}
-			if err == nil && port > 0 {
-				_, rt.ixEntry = targetLabels[targetLabelKey{forwardID: f.ID, host: NormalizeTargetHost(host), port: port}]
-			}
-			if err != nil || port <= 0 {
-				rt.kind = "domain"
-				parsedTargets = append(parsedTargets, rt)
-				continue
-			}
-			if addr, ok := normalizeIP(host); ok {
-				rt.kind = "ip"
-				rt.ips = []string{addr}
-			} else {
-				rt.kind = "domain"
-				ips, resolveErr := resolveDomain(f.ID, f.UserID, host, port)
-				if resolveErr == nil && len(ips) > 0 {
-					rt.ips = ips
-				}
+			parsed, parseErr := ParseTargetAddress(raw)
+			rt := resolvedTarget{index: i, raw: raw, host: raw, port: 0, kind: "ip"}
+			if parseErr == nil {
+				rt.raw = parsed.Normalized
+				rt.host = parsed.Host
+				rt.port = parsed.Port
+				rt.ips = []string{parsed.Host}
+				_, rt.ixEntry = targetLabels[targetLabelKey{forwardID: f.ID, host: NormalizeTargetHost(parsed.Host), port: parsed.Port}]
 			}
 			parsedTargets = append(parsedTargets, rt)
 		}
@@ -680,39 +643,7 @@ func buildSegment(f Forward, tunnelName string, es *entryState, rt resolvedTarge
 // countTargets is patched by BuildSnapshot below via target count; keeping this
 // method avoids exposing internal parsing types.
 func splitTargets(raw string) []string {
-	raw = strings.ReplaceAll(raw, "\r", ",")
-	raw = strings.ReplaceAll(raw, "\n", ",")
-	parts := strings.Split(raw, ",")
-	out := make([]string, 0, len(parts))
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part != "" {
-			out = append(out, part)
-		}
-	}
-	return out
-}
-
-func parseTarget(raw string) (string, int, error) {
-	addr := strings.TrimSpace(raw)
-	if addr == "" {
-		return "", 0, fmt.Errorf("empty target")
-	}
-	host, portStr, err := net.SplitHostPort(addr)
-	if err != nil {
-		idx := strings.LastIndex(addr, ":")
-		if idx <= 0 || idx >= len(addr)-1 {
-			return addr, 0, err
-		}
-		host = strings.TrimSpace(addr[:idx])
-		portStr = strings.TrimSpace(addr[idx+1:])
-	}
-	port, err := strconv.Atoi(portStr)
-	if err != nil || port < 1 || port > 65535 {
-		return host, 0, fmt.Errorf("invalid target port")
-	}
-	host = strings.Trim(strings.TrimSpace(host), "[]")
-	return host, port, nil
+	return SplitTargets(raw)
 }
 
 func matchTarget(entry Entry, rt resolvedTarget, index map[entryKey][]entryCandidate) (string, []string) {
@@ -730,6 +661,7 @@ func matchTarget(entry Entry, rt resolvedTarget, index map[entryKey][]entryCandi
 			return LinkAmbiguous, nil
 		}
 	}
+	// Legacy invalid rows (formerly domains) are never resolved or linked.
 	// Domain: every valid resolved IP must uniquely point to the same entry.
 	linked := make([]string, len(rt.ips))
 	var common string
