@@ -17,7 +17,6 @@ test("Escape walks back from line to parent and then clears selection", () => {
   const parent = {
     kind: "region" as const,
     regionCode: "HK",
-    marker: "managed" as const,
   };
   const line = { kind: "line" as const, from: "HK", to: "US", parent };
 
@@ -30,11 +29,7 @@ test("Escape walks back from line to parent and then clears selection", () => {
     { kind: "clear" },
   );
   assert.deepEqual(
-    mapKeyboardAction(
-      "Escape",
-      { kind: "region", regionCode: "HK", marker: "managed" },
-      button,
-    ),
+    mapKeyboardAction("Escape", { kind: "region", regionCode: "HK" }, button),
     { kind: "clear" },
   );
   assert.equal(mapKeyboardAction("Escape", null, button), null);

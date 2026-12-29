@@ -43,6 +43,7 @@ import {
   HourlyFlowChart,
   HourlyFlowPreview,
 } from "@/components/hourly-flow-chart";
+import { PageSearch } from "@/components/page-kit";
 import { PageLoadingState } from "@/components/page-state";
 import {
   markPageCached,
@@ -53,6 +54,11 @@ import { useI18n } from "@/i18n";
 import { getNodeExpiryReminder } from "@/pages/node/renewal";
 import { Button } from "@/shadcn-bridge/heroui/button";
 import { formatTraffic } from "@/utils/traffic";
+import {
+  filterOverviewForwards,
+  filterOverviewNodes,
+  filterOverviewTunnels,
+} from "@/utils/overview-search";
 
 /** One problem; problems of the same kind are shown as one group. */
 interface Issue {
@@ -181,6 +187,11 @@ export function AdminOverview() {
   const [statisticsFlows, setStatisticsFlows] = useCachedState<
     StatisticsFlowApiItem[]
   >(PAGE, "statisticsFlows", []);
+  const [searchKeyword, setSearchKeyword] = useCachedState<string>(
+    PAGE,
+    "searchKeyword",
+    "",
+  );
 
   const { networkSnapshot, globeModel, globeSelection, setGlobeSelection } =
     usePageGlobe();
@@ -197,6 +208,10 @@ export function AdminOverview() {
         ? selectionMatchesTunnelIds(globeModel, globeSelection)
         : null,
     [globeModel, globeSelection],
+  );
+  const nodeNameById = useMemo(
+    () => new Map(nodes.map((node) => [node.id, node.name])),
+    [nodes],
   );
   const globeServerIds = useMemo(
     () =>
@@ -252,15 +267,24 @@ export function AdminOverview() {
   if (loading) return <PageLoadingState message="正在加载..." />;
 
   const hasGlobeFilter = Boolean(globeSelection);
+  const hasSearch = searchKeyword.trim().length > 0;
+  const hasOverviewFilter = hasGlobeFilter || hasSearch;
+  const searchedNodes = filterOverviewNodes(nodes, searchKeyword);
+  const searchedForwards = filterOverviewForwards(forwards, searchKeyword);
+  const searchedTunnels = filterOverviewTunnels(
+    tunnels,
+    searchKeyword,
+    nodeNameById,
+  );
   const visibleNodes = globeServerIds
-    ? nodes.filter((node) => globeServerIds.has(node.id))
-    : nodes;
+    ? searchedNodes.filter((node) => globeServerIds.has(node.id))
+    : searchedNodes;
   const visibleForwards = globeForwardIds
-    ? forwards.filter((forward) => globeForwardIds.has(forward.id))
-    : forwards;
+    ? searchedForwards.filter((forward) => globeForwardIds.has(forward.id))
+    : searchedForwards;
   const visibleTunnels = globeTunnelIds
-    ? tunnels.filter((tunnel) => globeTunnelIds.has(tunnel.id))
-    : tunnels;
+    ? searchedTunnels.filter((tunnel) => globeTunnelIds.has(tunnel.id))
+    : searchedTunnels;
   const now = Date.now();
   const online = visibleNodes.filter((n) => n.status === 1).length;
   const activeForwards = visibleForwards.filter((f) => f.status === 1);
@@ -365,6 +389,14 @@ export function AdminOverview() {
         onRefresh={() => void load()}
       />
 
+      <div className="flex" data-testid="overview-search">
+        <PageSearch
+          placeholder={t("搜索服务器、隧道或规则")}
+          value={searchKeyword}
+          onChange={setSearchKeyword}
+        />
+      </div>
+
       <NetworkGlobe
         model={globeModel}
         pageKey="overview"
@@ -426,7 +458,7 @@ export function AdminOverview() {
         <MetricCell
           foot={
             visibleNodes.length === 0
-              ? hasGlobeFilter
+              ? hasOverviewFilter
                 ? t("没有匹配的服务器")
                 : t("暂无服务器")
               : online === visibleNodes.length
@@ -459,7 +491,7 @@ export function AdminOverview() {
         <MetricCell
           foot={
             visibleTunnels.length === 0
-              ? hasGlobeFilter
+              ? hasOverviewFilter
                 ? t("没有匹配的隧道")
                 : t("暂无隧道")
               : t("全部运行中")
@@ -474,7 +506,7 @@ export function AdminOverview() {
         <MetricCell
           foot={
             visibleForwards.length === 0
-              ? hasGlobeFilter
+              ? hasOverviewFilter
                 ? t("没有匹配的规则")
                 : t("暂无规则")
               : pausedForwards === 0
@@ -497,7 +529,7 @@ export function AdminOverview() {
         />
         <HourlyFlowPreview
           flows={statisticsFlows}
-          scopeNote={t("全局范围 · 真实上传/下载")}
+          scopeNote={t("全局范围 · 真实上传/下载 · 不受地图筛选影响")}
           onPress={() => {
             const chart = trafficRef.current;
 
@@ -530,7 +562,7 @@ export function AdminOverview() {
           >
             {visibleNodes.length === 0 ? (
               <p className="py-4 text-center text-sm text-muted-data">
-                {hasGlobeFilter ? t("没有匹配的服务器") : t("还没有服务器")}
+                {hasOverviewFilter ? t("没有匹配的服务器") : t("还没有服务器")}
               </p>
             ) : (
               <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-x-6">
@@ -600,7 +632,7 @@ export function AdminOverview() {
           <ForwardSummary
             activeCount={activeForwards.length}
             emptyText={
-              hasGlobeFilter ? t("没有匹配的规则") : t("还没有转发规则")
+              hasOverviewFilter ? t("没有匹配的规则") : t("还没有转发规则")
             }
             forwards={visibleForwards}
             title={t("转发规则")}
@@ -617,12 +649,12 @@ export function AdminOverview() {
             <div className="mb-4 border-t border-divider/80 pt-3">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-data">
                 <span>{t("可见规则累计真实流量")}</span>
-                {hasGlobeFilter && (
+                {hasOverviewFilter && (
                   <span
                     className="rounded bg-primary/10 px-1 py-0.5 text-[0.62rem] text-primary"
                     data-testid="overview-filtered-traffic-scope"
                   >
-                    {t("按当前地图筛选的可见规则")}
+                    {t("按当前筛选的可见规则")}
                   </span>
                 )}
               </div>
@@ -649,7 +681,7 @@ export function AdminOverview() {
               <HourlyFlowChart
                 flows={statisticsFlows}
                 height={116}
-                scopeNote={t("全局范围 · 全部账号 · 不受地图筛选影响")}
+                scopeNote={t("全局范围 · 所有节点 · 不受地图筛选影响")}
               />
               <p
                 className="mt-1.5 text-[0.7rem] leading-4 text-muted-data"
@@ -663,7 +695,7 @@ export function AdminOverview() {
 
             {topForwards.length === 0 ? (
               <p className="py-3 text-center text-sm text-muted-data">
-                {hasGlobeFilter
+                {hasOverviewFilter
                   ? t("没有匹配的转发规则")
                   : t("还没有转发流量数据")}
               </p>

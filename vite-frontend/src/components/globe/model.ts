@@ -372,7 +372,7 @@ export function formatGlobeGroupResult(group: GlobeLineResultGroup): string {
 export type GlobeMarkerType = "managed" | "external";
 
 export type GlobeFilterSelection =
-  | { kind: "region"; regionCode: string; marker?: GlobeMarkerType }
+  | { kind: "region"; regionCode: string }
   | { kind: "server"; serverId: number }
   | { kind: "unlocated" };
 
@@ -382,7 +382,7 @@ export type GlobeSelection =
       kind: "line";
       from: string;
       to: string;
-      /** Parent filter when a line is opened from a region/marker detail. */
+      /** Parent filter when a line is opened from a region detail. */
       parent?: GlobeFilterSelection;
     };
 
@@ -687,7 +687,11 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
     (input.externalNodes ?? []).map((node) => [node.id, node]),
   );
 
+  const seenSegmentIds = new Set<string>();
+
   for (const segment of input.segments ?? []) {
+    if (seenSegmentIds.has(segment.id)) continue;
+    seenSegmentIds.add(segment.id);
     const sourceServer = serverById.get(segment.entry.nodeId);
 
     if (!sourceServer) continue;
