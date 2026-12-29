@@ -241,6 +241,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/network/port-link/candidates", h.networkPortLinkCandidates)
 	mux.HandleFunc("/api/v1/network/port-link/create", h.networkPortLinkCreate)
 	mux.HandleFunc("/api/v1/network/port-link/delete", h.networkPortLinkDelete)
+	mux.HandleFunc("/api/v1/forward/target-label/set", h.forwardTargetLabelSet)
 	mux.HandleFunc("/api/v1/forward/create", h.replayableForward(h.forwardCreate))
 	mux.HandleFunc("/api/v1/forward/update", h.replayableForward(h.forwardUpdate))
 	mux.HandleFunc("/api/v1/forward/delete", h.replayableForward(h.forwardDelete))

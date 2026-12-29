@@ -877,7 +877,10 @@ func (r *Repository) UpdateForward(id int64, name string, tunnelID int64, remote
 			}).Error; err != nil {
 			return err
 		}
-		return reconcileForwardPortLinksUpstreamTx(tx, id, remoteAddr)
+		if err := reconcileForwardPortLinksUpstreamTx(tx, id, remoteAddr); err != nil {
+			return err
+		}
+		return reconcileForwardTargetLabelsUpstreamTx(tx, id, remoteAddr)
 	})
 }
 

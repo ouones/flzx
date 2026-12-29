@@ -243,6 +243,18 @@ export const createPortLink = (data: {
   });
 export const deletePortLink = (data: { id: number }) =>
   Network.post("/network/port-link/delete", data);
+export const setForwardTargetLabel = (data: {
+  forwardId: number;
+  target: string;
+  ixEntry: boolean;
+}) =>
+  Network.post<{
+    forwardId: number;
+    target: string;
+    host: string;
+    port: number;
+    ixEntry: boolean;
+  }>("/forward/target-label/set", data);
 export const updateForward = (data: ForwardMutationPayload) =>
   Network.post("/forward/update", data, forwardWriteOptions());
 export const deleteForward = (id: number) =>

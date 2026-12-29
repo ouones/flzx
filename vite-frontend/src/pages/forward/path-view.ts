@@ -43,6 +43,7 @@ export interface PathBranch {
   targetLabel: string;
   targetAddress: string;
   targetManaged: boolean;
+  ixEntry: boolean;
   downstreamEntryId?: string;
   downstreamNodeName?: string;
   manual: boolean;
@@ -419,6 +420,7 @@ function buildRuleEntry(
       targetLabel: formatTargetLabel(segment),
       targetAddress: formatTargetAddress(segment),
       targetManaged: isManagedTargetSegment(segment),
+      ixEntry: segment.target?.ixEntry === true,
       downstreamEntryId,
       downstreamNodeName: downstreamSegment?.entry.nodeName,
       manual,
