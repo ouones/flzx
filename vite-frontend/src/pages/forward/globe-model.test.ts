@@ -824,10 +824,10 @@ test("unlocated external targets stay in data without drawing geographic lines",
     segment("unresolved-target", 2, 1, null, {
       targetManaged: false,
       targetCountrySource: "unknown",
-      targetHost: "missing.example",
+      targetHost: "198.51.100.77",
       targetIP: "",
       targetPort: 22002,
-      externalNodeId: "ext:missing.example",
+      externalNodeId: "ext:198.51.100.77",
       linkState: "unresolved",
     }),
   ];
@@ -836,7 +836,7 @@ test("unlocated external targets stay in data without drawing geographic lines",
   assert.equal(model.segments.length, 2);
   assert.deepEqual(model.externalNodes.map((node) => node.id).sort(), [
     "ext:10.0.0.8",
-    "ext:missing.example",
+    "ext:198.51.100.77",
   ]);
   assert.equal(model.unlocatedExternalNodes.length, 2);
   assert.equal(
@@ -856,24 +856,24 @@ test("external node details enrich only visible segment references", () => {
     segments: [
       segment("visible-external", 1, 1, null, {
         targetManaged: false,
-        targetHost: "relay.example",
+        targetHost: "198.51.100.12",
         targetIP: "198.51.100.12",
         targetPort: 22001,
-        externalNodeId: "ext:relay.example@198.51.100.12",
+        externalNodeId: "ext:198.51.100.12",
       }),
     ],
     externalNodes: [
       {
-        id: "ext:relay.example@198.51.100.12",
-        host: "relay.example",
+        id: "ext:198.51.100.12",
+        host: "198.51.100.12",
         ip: "198.51.100.12",
         ports: [22001, 22002],
         countryCode: "JP",
         countrySource: "auto",
       },
       {
-        id: "ext:hidden.example",
-        host: "hidden.example",
+        id: "ext:198.51.100.99",
+        host: "198.51.100.99",
         ip: "198.51.100.99",
         ports: [443],
         countryCode: "US",
@@ -883,7 +883,7 @@ test("external node details enrich only visible segment references", () => {
   });
 
   assert.equal(model.externalNodes.length, 1);
-  assert.equal(model.externalNodes[0].host, "relay.example");
+  assert.equal(model.externalNodes[0].host, "198.51.100.12");
   assert.deepEqual(model.externalNodes[0].ports, [22001, 22002]);
   assert.equal(model.externalNodes[0].regionCode, "JP");
   assert.equal(model.unlocatedExternalNodes.length, 0);
