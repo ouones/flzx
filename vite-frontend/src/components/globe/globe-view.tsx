@@ -502,117 +502,91 @@ export default function GlobeView({
       const hitLines: LineHit[] = [];
       const nodeBoxes: Box[] = [];
 
-      // Lines first (behind the nodes)
+      // Lines first (behind the nodes). Same-region rules stay available
+      // through region details and the selector, but do not draw loops.
       for (const line of currentModel.lines) {
+        if (line.isLoop) continue;
         const lineSelected =
           currentSelection?.kind === "line" &&
           currentSelection.from === line.from &&
           currentSelection.to === line.to;
-        let polylines: Point[][] = [];
+        const polylines: Point[][] = [];
         let mid: Point | null = null;
+        const fromPoint = projectedRegions.get(line.from);
+        const toPoint = projectedRegions.get(line.to);
 
-        if (line.isLoop) {
-          const origin = projectedRegions.get(line.from);
+        if (fromPoint && toPoint) {
+          const fromCoord = currentModel.regions.find(
+            (region) => region.regionCode === line.from,
+          )?.coordinates;
+          const toCoord = currentModel.regions.find(
+            (region) => region.regionCode === line.to,
+          )?.coordinates;
 
-          if (origin?.visible) {
-            const center = nodeCenter(line.from) ?? origin;
-            const loopRadius = Math.max(9, flagHeight * 0.55);
-            const loopCy = center.y - loopRadius;
-            const points: Point[] = [];
-            const steps = 26;
+          if (fromCoord && toCoord) {
+            const fromCenter = nodeCenter(line.from) ?? fromPoint;
+            const toCenter = nodeCenter(line.to) ?? toPoint;
+            const fromOffset = {
+              x: fromCenter.x - fromPoint.x,
+              y: fromCenter.y - fromPoint.y,
+            };
+            const toOffset = {
+              x: toCenter.x - toPoint.x,
+              y: toCenter.y - toPoint.y,
+            };
+            const interpolate = geoInterpolate([...fromCoord], [...toCoord]);
+            const angular = geoDistance([...fromCoord], [...toCoord]);
+            const steps = Math.max(
+              12,
+              Math.min(48, Math.ceil(angular / (Math.PI / 36))),
+            );
+            const lift = 0.1 + 0.06 * Math.min(1, angular / Math.PI);
+            const reverseKey = `${line.to}>${line.from}`;
+            const side = line.hasReverse ? (line.key < reverseKey ? 1 : -1) : 0;
+            const dx = toPoint.x - fromPoint.x;
+            const dy = toPoint.y - fromPoint.y;
+            const chord = Math.hypot(dx, dy) || 1;
+            const perpX = -dy / chord;
+            const perpY = dx / chord;
+            const current: Point[] = [];
+            let midCandidate: Point | null = null;
 
             for (let i = 0; i <= steps; i += 1) {
-              const angle = Math.PI / 2 + (i / steps) * Math.PI * 2;
+              const tt = i / steps;
+              const [lon, lat] = interpolate(tt);
+              const camera = toCamera(lon, lat, rotation.lon, rotation.lat);
 
-              points.push({
-                x: center.x + Math.cos(angle) * loopRadius,
-                y: loopCy + Math.sin(angle) * loopRadius,
-              });
+              if (camera.z <= 0.01) {
+                if (current.length > 1) polylines.push([...current]);
+                current.length = 0;
+
+                continue;
+              }
+              const sinT = Math.sin(Math.PI * tt);
+              const liftFactor = 1 + lift * sinT;
+              let x = cx + radius * camera.x * liftFactor;
+              let y = cy - radius * camera.y * liftFactor;
+
+              if (side !== 0) {
+                const offset = side * 9 * sinT;
+
+                x += perpX * offset;
+                y += perpY * offset;
+              }
+              const offsetT = 1 - tt;
+
+              x += fromOffset.x * offsetT + toOffset.x * tt;
+              y += fromOffset.y * offsetT + toOffset.y * tt;
+              if (i === Math.floor(steps / 2)) {
+                midCandidate = { x, y };
+              }
+              current.push({ x, y });
             }
-            polylines = [points];
-            mid = { x: center.x, y: loopCy - loopRadius };
-          }
-        } else {
-          const fromPoint = projectedRegions.get(line.from);
-          const toPoint = projectedRegions.get(line.to);
-
-          if (fromPoint && toPoint) {
-            const fromCoord = currentModel.regions.find(
-              (region) => region.regionCode === line.from,
-            )?.coordinates;
-            const toCoord = currentModel.regions.find(
-              (region) => region.regionCode === line.to,
-            )?.coordinates;
-
-            if (fromCoord && toCoord) {
-              const fromCenter = nodeCenter(line.from) ?? fromPoint;
-              const toCenter = nodeCenter(line.to) ?? toPoint;
-              const fromOffset = {
-                x: fromCenter.x - fromPoint.x,
-                y: fromCenter.y - fromPoint.y,
-              };
-              const toOffset = {
-                x: toCenter.x - toPoint.x,
-                y: toCenter.y - toPoint.y,
-              };
-              const interpolate = geoInterpolate([...fromCoord], [...toCoord]);
-              const angular = geoDistance([...fromCoord], [...toCoord]);
-              const steps = Math.max(
-                12,
-                Math.min(48, Math.ceil(angular / (Math.PI / 36))),
-              );
-              const lift = 0.1 + 0.06 * Math.min(1, angular / Math.PI);
-              const reverseKey = `${line.to}>${line.from}`;
-              const side = line.hasReverse
-                ? line.key < reverseKey
-                  ? 1
-                  : -1
-                : 0;
-              const dx = toPoint.x - fromPoint.x;
-              const dy = toPoint.y - fromPoint.y;
-              const chord = Math.hypot(dx, dy) || 1;
-              const perpX = -dy / chord;
-              const perpY = dx / chord;
-              const current: Point[] = [];
-              let midCandidate: Point | null = null;
-
-              for (let i = 0; i <= steps; i += 1) {
-                const tt = i / steps;
-                const [lon, lat] = interpolate(tt);
-                const camera = toCamera(lon, lat, rotation.lon, rotation.lat);
-
-                if (camera.z <= 0.01) {
-                  if (current.length > 1) polylines.push([...current]);
-                  current.length = 0;
-
-                  continue;
-                }
-                const sinT = Math.sin(Math.PI * tt);
-                const liftFactor = 1 + lift * sinT;
-                let x = cx + radius * camera.x * liftFactor;
-                let y = cy - radius * camera.y * liftFactor;
-
-                if (side !== 0) {
-                  const offset = side * 9 * sinT;
-
-                  x += perpX * offset;
-                  y += perpY * offset;
-                }
-                const offsetT = 1 - tt;
-
-                x += fromOffset.x * offsetT + toOffset.x * tt;
-                y += fromOffset.y * offsetT + toOffset.y * tt;
-                if (i === Math.floor(steps / 2)) {
-                  midCandidate = { x, y };
-                }
-                current.push({ x, y });
-              }
-              if (current.length > 1) polylines.push([...current]);
-              if (polylines.length > 0) {
-                mid =
-                  midCandidate ??
-                  polylines[0][Math.floor(polylines[0].length / 2)];
-              }
+            if (current.length > 1) polylines.push([...current]);
+            if (polylines.length > 0) {
+              mid =
+                midCandidate ??
+                polylines[0][Math.floor(polylines[0].length / 2)];
             }
           }
         }
@@ -1340,68 +1314,70 @@ export default function GlobeView({
               </button>
             );
           })}
-          {model.lines.map((line) => {
-            const fromName = regionName(line.from);
-            const toName = regionName(line.to);
-            const pressed =
-              selection?.kind === "line" &&
-              selection.from === line.from &&
-              selection.to === line.to;
-            const summary = globeLineSummary(line, selection);
-            const summaryText = formatGlobeLineSummary(summary);
-            const active =
-              !selection ||
-              pressed ||
-              (selection.kind !== "line" &&
-                line.members.some((member) =>
-                  segmentMatchesSelection(member, selection),
-                ));
+          {model.lines
+            .filter((line) => !line.isLoop)
+            .map((line) => {
+              const fromName = regionName(line.from);
+              const toName = regionName(line.to);
+              const pressed =
+                selection?.kind === "line" &&
+                selection.from === line.from &&
+                selection.to === line.to;
+              const summary = globeLineSummary(line, selection);
+              const summaryText = formatGlobeLineSummary(summary);
+              const active =
+                !selection ||
+                pressed ||
+                (selection.kind !== "line" &&
+                  line.members.some((member) =>
+                    segmentMatchesSelection(member, selection),
+                  ));
 
-            return (
-              <button
-                key={line.key}
-                ref={(el) => {
-                  if (el) lineButtonsRef.current.set(line.key, el);
-                  else lineButtonsRef.current.delete(line.key);
-                }}
-                aria-label={t(
-                  "选择线路 {from} 到 {to}，{summary}，{count} 条规则{paused}{offline}",
-                  {
-                    from: fromName,
-                    to: toName,
-                    summary: summaryText,
-                    count: line.members.length,
-                    paused: line.paused ? `，${t("暂停")}` : "",
-                    offline: line.offline ? `，${t("离线")}` : "",
-                  },
-                )}
-                aria-pressed={pressed}
-                className={`pointer-events-none absolute left-0 top-0 hidden h-5 max-w-[9rem] items-center gap-0.5 whitespace-nowrap rounded-md border px-1.5 text-[0.6rem] tabular-nums shadow-sm transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:inline-flex ${
-                  pressed
-                    ? "border-primary bg-primary/15 font-medium text-foreground"
-                    : "border-divider bg-content1/90 text-default-700"
-                } ${active ? "opacity-100" : "opacity-35"}`}
-                data-globe-button="line"
-                data-globe-line={line.key}
-                data-globe-line-latency={summaryText}
-                data-globe-line-results={summary.independentCount}
-                data-globe-line-rules={line.members.length}
-                style={{
-                  transform: "translate(-9999px, -9999px)",
-                  visibility: "hidden",
-                }}
-                tabIndex={-1}
-                type="button"
-                onClick={(event) => {
-                  if (event.detail !== 0) return;
-                  event.stopPropagation();
-                  select({ kind: "line", from: line.from, to: line.to });
-                }}
-              >
-                <span className="truncate">{summaryText}</span>
-              </button>
-            );
-          })}
+              return (
+                <button
+                  key={line.key}
+                  ref={(el) => {
+                    if (el) lineButtonsRef.current.set(line.key, el);
+                    else lineButtonsRef.current.delete(line.key);
+                  }}
+                  aria-label={t(
+                    "选择线路 {from} 到 {to}，{summary}，{count} 条规则{paused}{offline}",
+                    {
+                      from: fromName,
+                      to: toName,
+                      summary: summaryText,
+                      count: line.members.length,
+                      paused: line.paused ? `，${t("暂停")}` : "",
+                      offline: line.offline ? `，${t("离线")}` : "",
+                    },
+                  )}
+                  aria-pressed={pressed}
+                  className={`pointer-events-none absolute left-0 top-0 hidden h-5 max-w-[9rem] items-center gap-0.5 whitespace-nowrap rounded-md border px-1.5 text-[0.6rem] tabular-nums shadow-sm transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:inline-flex ${
+                    pressed
+                      ? "border-primary bg-primary/15 font-medium text-foreground"
+                      : "border-divider bg-content1/90 text-default-700"
+                  } ${active ? "opacity-100" : "opacity-35"}`}
+                  data-globe-button="line"
+                  data-globe-line={line.key}
+                  data-globe-line-latency={summaryText}
+                  data-globe-line-results={summary.independentCount}
+                  data-globe-line-rules={line.members.length}
+                  style={{
+                    transform: "translate(-9999px, -9999px)",
+                    visibility: "hidden",
+                  }}
+                  tabIndex={-1}
+                  type="button"
+                  onClick={(event) => {
+                    if (event.detail !== 0) return;
+                    event.stopPropagation();
+                    select({ kind: "line", from: line.from, to: line.to });
+                  }}
+                >
+                  <span className="truncate">{summaryText}</span>
+                </button>
+              );
+            })}
         </div>
         {hoveredRegion && !mobile && (
           <div

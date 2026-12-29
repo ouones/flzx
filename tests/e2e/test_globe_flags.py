@@ -504,3 +504,322 @@ def test_mobile_dense_flags_avoid_overlap_keep_touch_and_line_endpoints(
         assert errors == []
     finally:
         mobile.close()
+
+
+def build_external_same_region_data():
+    nodes = [node(1, "HK-01", "192.0.2.1", "HK")]
+    entry_data = entry("f101-n1-p31001", 101, 1, "HK-01", "192.0.2.1", 31001)
+    seg_id = "f101-n1-p31001-t0-ip:198.51.100.12:22001"
+    seg = segment(
+        seg_id,
+        101,
+        "HK external rule",
+        entry_data,
+        {
+            **target("198.51.100.12", 22001, None),
+            "countryCode": "HK",
+            "countrySource": "auto",
+            "countryName": "香港",
+            "externalNodeId": "ext:198.51.100.12",
+        },
+        tunnel_id=1,
+    )
+    snapshot = {
+        "revision": "same-region-external-1",
+        "scope": "full",
+        "generatedAt": 1,
+        "nodes": nodes,
+        "segments": [seg],
+        "links": [],
+        "results": {seg_id: {"status": "ok", "latencyMs": 37}},
+        "externalNodes": [
+            {
+                "id": "ext:198.51.100.12",
+                "host": "198.51.100.12",
+                "ip": "198.51.100.12",
+                "ports": [22001],
+                "countryCode": "HK",
+                "countrySource": "auto",
+                "countryName": "香港",
+            }
+        ],
+    }
+    return {
+        "session/current": ADMIN_SESSION,
+        "network/snapshot": snapshot,
+        "forward/list": [
+            forward_item(
+                101,
+                "HK external rule",
+                tunnel_id=1,
+                in_ip="192.0.2.1",
+                in_port=31001,
+                remote_addr="198.51.100.12:22001",
+            )
+        ],
+        "tunnel/list": [tunnel_item(1, "tunnel-1", 1)],
+        "node/list": nodes,
+        "tunnel/user/tunnel": [],
+        "flow/statistics": [],
+    }
+
+
+def test_same_region_globe_hides_loop_across_pages_and_keeps_rule_entries(
+    page: Page, frontend_url: str
+):
+    page.set_viewport_size({"width": 1280, "height": 900})
+    nodes = [
+        node(1, "HK-01", "192.0.2.1", "HK"),
+        node(2, "HK-02", "192.0.2.2", "HK"),
+    ]
+    errors: list[str] = []
+    install_api(page, build_globe_data(nodes, [(1, 2)]), errors=errors)
+
+    for route in ["dashboard", "node", "tunnel", "forward"]:
+        page.goto(f"{frontend_url}/{route}")
+        globe = page.get_by_test_id("network-globe")
+        expect(globe).to_be_visible(timeout=10000)
+        sky = globe.get_by_role("application")
+        expect(sky).to_be_visible()
+        expect(globe.locator('[data-globe-button="region"]')).to_have_count(1)
+        expect(sky.locator('[data-globe-line]')).to_have_count(0)
+        expect(globe.locator('[data-globe-line="HK>HK"]')).to_have_count(0)
+
+        hk = sky.locator('[data-globe-region="HK"]')
+        expect(hk).to_be_visible()
+        hk.click()
+        region_details = globe.get_by_test_id("globe-region-details")
+        expect(region_details).to_contain_text("香港")
+        region_lines = globe.get_by_test_id("globe-region-lines")
+        expect(region_lines).to_contain_text("相关线路")
+        region_line = region_lines.locator('[data-globe-region-line="HK>HK"]')
+        expect(region_line).to_contain_text("香港")
+        expect(region_line).to_contain_text("41 ms")
+        region_line.click()
+        line_details = globe.get_by_test_id("globe-line-details")
+        expect(line_details).to_contain_text("同地区")
+        expect(line_details).to_contain_text("1 条规则")
+        expect(line_details).to_contain_text("rule-1")
+        expect(line_details).to_contain_text("41 ms")
+        expect(globe.get_by_test_id("globe-filter-chip")).to_contain_text(
+            "香港 → 香港"
+        )
+
+        page.get_by_role("button", name="清除地图筛选").click()
+        expect(globe.get_by_test_id("globe-filter-chip")).to_have_count(0)
+        globe.get_by_role("combobox", name="选择地区或线路").select_option(
+            "line:HK>HK"
+        )
+        line_details = globe.get_by_test_id("globe-line-details")
+        expect(line_details).to_contain_text("rule-1")
+        expect(line_details).to_contain_text("41 ms")
+        expect(globe.get_by_test_id("globe-filter-chip")).to_contain_text(
+            "香港 → 香港"
+        )
+        page.get_by_role("button", name="清除地图筛选").click()
+
+    assert errors == []
+
+
+def test_same_region_external_target_hides_loop_and_keeps_rule_entry(
+    page: Page, frontend_url: str
+):
+    page.set_viewport_size({"width": 1280, "height": 900})
+    errors: list[str] = []
+    install_api(page, build_external_same_region_data(), errors=errors)
+    page.goto(f"{frontend_url}/forward")
+    globe = page.get_by_test_id("network-globe")
+    expect(globe).to_be_visible(timeout=10000)
+    sky = globe.get_by_role("application")
+    expect(globe.locator('[data-globe-button="region"]')).to_have_count(1)
+    expect(sky.locator('[data-globe-line]')).to_have_count(0)
+
+    sky.locator('[data-globe-region="HK"]').click()
+    region_details = globe.get_by_test_id("globe-region-details")
+    expect(region_details).to_contain_text("香港")
+    expect(region_details).to_contain_text("1 台服务器")
+    expect(region_details).to_contain_text("1 个外部节点")
+    external = region_details.locator(
+        '[data-globe-external-node="ext:198.51.100.12"]'
+    )
+    expect(external).to_contain_text("198.51.100.12")
+    expect(external).to_contain_text("端口 22001")
+    region_line = globe.locator('[data-globe-region-line="HK>HK"]')
+    expect(region_line).to_contain_text("37 ms")
+    region_line.click()
+    line_details = globe.get_by_test_id("globe-line-details")
+    expect(line_details).to_contain_text("同地区")
+    expect(line_details).to_contain_text("HK external rule")
+    expect(line_details).to_contain_text("37 ms")
+
+    page.get_by_role("button", name="清除地图筛选").click()
+    globe.get_by_role("combobox", name="选择地区或线路").select_option(
+        "line:HK>HK"
+    )
+    line_details = globe.get_by_test_id("globe-line-details")
+    expect(line_details).to_contain_text("HK external rule")
+    expect(line_details).to_contain_text("37 ms")
+    assert errors == []
+
+
+def test_same_region_and_cross_region_rule_lines_and_filters_work_together(
+    page: Page, frontend_url: str
+):
+    page.set_viewport_size({"width": 1280, "height": 900})
+    nodes = [
+        node(1, "HK-01", "192.0.2.1", "HK"),
+        node(2, "JP-01", "198.51.100.8", "JP"),
+    ]
+    errors: list[str] = []
+    install_api(page, build_globe_data(nodes, [(1, 1), (1, 2)]), errors=errors)
+    page.goto(f"{frontend_url}/forward")
+    globe = page.get_by_test_id("network-globe")
+    expect(globe).to_be_visible(timeout=10000)
+    sky = globe.get_by_role("application")
+    expect(globe.locator('[data-globe-button="region"]')).to_have_count(2)
+    cross_line = sky.locator('[data-globe-line="HK>JP"]')
+    expect(cross_line).to_be_visible()
+    expect(cross_line).to_contain_text("42 ms")
+    expect(sky.locator('[data-globe-line="HK>HK"]')).to_have_count(0)
+    expect(sky.locator('[data-globe-line]')).to_have_count(1)
+
+    main = page.locator("main")
+    cross_line.click()
+    expect(globe.get_by_test_id("globe-filter-chip")).to_contain_text(
+        "香港 → 日本"
+    )
+    expect(globe.get_by_test_id("globe-line-details")).to_contain_text("rule-2")
+    expect(globe.get_by_test_id("globe-line-details")).to_contain_text("42 ms")
+    expect(main).to_contain_text("rule-2")
+    expect(main).not_to_contain_text("rule-1")
+
+    globe.get_by_role("combobox", name="选择地区或线路").select_option(
+        "line:HK>HK"
+    )
+    expect(globe.get_by_test_id("globe-filter-chip")).to_contain_text(
+        "香港 → 香港"
+    )
+    expect(globe.get_by_test_id("globe-line-details")).to_contain_text("rule-1")
+    expect(globe.get_by_test_id("globe-line-details")).to_contain_text("41 ms")
+    expect(cross_line).to_be_visible()
+    expect(main).to_contain_text("rule-1")
+    expect(main).not_to_contain_text("rule-2")
+
+    page.get_by_role("button", name="清除地图筛选").click()
+    expect(main).to_contain_text("rule-1")
+    expect(main).to_contain_text("rule-2")
+    sky.locator('[data-globe-region="HK"]').click()
+    region_lines = globe.get_by_test_id("globe-region-lines")
+    expect(
+        region_lines.locator('[data-globe-region-line="HK>HK"]')
+    ).to_be_visible()
+    expect(
+        region_lines.locator('[data-globe-region-line="HK>JP"]')
+    ).to_be_visible()
+    region_lines.locator('[data-globe-region-line="HK>HK"]').click()
+    expect(globe.get_by_test_id("globe-line-details")).to_contain_text("rule-1")
+    assert errors == []
+
+
+def test_mobile_same_region_flag_touch_related_line_and_dropdown(
+    page: Page, frontend_url: str
+):
+    mobile = page.context.browser.new_context(
+        viewport={"width": 390, "height": 844},
+        has_touch=True,
+        is_mobile=True,
+        locale="zh-CN",
+    )
+    try:
+        touch_page = mobile.new_page()
+        nodes = [
+            node(1, "HK-01", "192.0.2.1", "HK"),
+            node(2, "HK-02", "192.0.2.2", "HK"),
+        ]
+        errors: list[str] = []
+        install_api(
+            touch_page,
+            build_globe_data(nodes, [(1, 2)]),
+            errors=errors,
+        )
+        touch_page.goto(f"{frontend_url}/forward")
+        globe = touch_page.get_by_test_id("network-globe")
+        expect(globe).to_be_visible(timeout=10000)
+        expand = globe.get_by_role("button", name="展开地球")
+        if expand.count():
+            expand.click()
+        sky = globe.get_by_role("application")
+        hk = sky.locator('[data-globe-region="HK"]')
+        expect(hk).to_be_visible(timeout=10000)
+        expect(sky.locator('[data-globe-line]')).to_have_count(0)
+        expect(globe.locator('[data-globe-line="HK>HK"]')).to_have_count(0)
+
+        # Tapping where the old loop used to sit must not open a line.
+        box = hk.bounding_box()
+        assert box
+        flag_height = 28 * 0.75
+        loop_radius = max(9, flag_height * 0.55)
+        center_x = box["x"] + box["width"] / 2
+        center_y = box["y"] + box["height"] / 2
+        touch_page.touchscreen.tap(center_x, center_y - loop_radius * 2)
+        expect(globe.get_by_test_id("globe-line-details")).to_have_count(0)
+        chip = globe.get_by_test_id("globe-filter-chip")
+        if chip.count():
+            assert "→" not in chip.inner_text()
+            globe.get_by_role("button", name="清除地图筛选").tap()
+            expect(chip).to_have_count(0)
+
+        hk.tap()
+        region_details = globe.get_by_test_id("globe-region-details")
+        expect(region_details).to_contain_text("香港")
+        region_line = globe.locator('[data-globe-region-line="HK>HK"]')
+        expect(region_line).to_contain_text("41 ms")
+        region_line.tap()
+        line_details = globe.get_by_test_id("globe-line-details")
+        expect(line_details).to_contain_text("rule-1")
+        expect(line_details).to_contain_text("41 ms")
+
+        globe.get_by_role("button", name="清除地图筛选").tap()
+        expect(globe.get_by_test_id("globe-filter-chip")).to_have_count(0)
+        globe.get_by_role("combobox", name="选择地区或线路").select_option(
+            "line:HK>HK"
+        )
+        expect(globe.get_by_test_id("globe-line-details")).to_contain_text("rule-1")
+        expect(globe.get_by_test_id("globe-line-details")).to_contain_text("41 ms")
+        assert errors == []
+    finally:
+        mobile.close()
+
+
+def test_keyboard_same_region_region_flag_related_line_and_escape(
+    page: Page, frontend_url: str
+):
+    page.set_viewport_size({"width": 1280, "height": 900})
+    nodes = [
+        node(1, "HK-01", "192.0.2.1", "HK"),
+        node(2, "HK-02", "192.0.2.2", "HK"),
+    ]
+    errors: list[str] = []
+    install_api(page, build_globe_data(nodes, [(1, 2)]), errors=errors)
+    page.goto(f"{frontend_url}/forward")
+    globe = page.get_by_test_id("network-globe")
+    expect(globe).to_be_visible(timeout=10000)
+    sky = globe.get_by_role("application")
+    expect(sky.locator('[data-globe-line]')).to_have_count(0)
+
+    hk = sky.locator('[data-globe-region="HK"]')
+    hk.focus()
+    page.keyboard.press("Enter")
+    expect(globe.get_by_test_id("globe-region-details")).to_contain_text("香港")
+    region_line = globe.locator('[data-globe-region-line="HK>HK"]')
+    region_line.focus()
+    page.keyboard.press("Enter")
+    expect(globe.get_by_test_id("globe-line-details")).to_contain_text("rule-1")
+    expect(globe.get_by_test_id("globe-line-details")).to_contain_text("41 ms")
+    expect(globe.get_by_test_id("globe-filter-chip")).to_contain_text(
+        "香港 → 香港"
+    )
+    sky.focus()
+    page.keyboard.press("Escape")
+    expect(globe.get_by_test_id("globe-filter-chip")).to_have_count(0)
+    assert errors == []
