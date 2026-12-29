@@ -132,7 +132,7 @@ test("Pacific route stays continuous and reverse arcs sit on opposite sides", ()
   assert.ok(dot < -0.5, `${forwardAngle} vs ${reverseAngle}`);
 });
 
-test("route endpoints accept actual marker coordinates", () => {
+test("route endpoints accept a region point resolver", () => {
   const model = buildGlobeModel({
     servers,
     segments: [segment("hk-us", 1, 1, { nodeId: 2 })],
@@ -147,6 +147,8 @@ test("route endpoints accept actual marker coordinates", () => {
   const route = routes.find((item) => item.key === "HK>US");
 
   assert.ok(route);
+  assert.deepEqual(route.fromPoint, shifted.HK);
+  assert.deepEqual(route.toPoint, shifted.US);
   assert.deepEqual(route.polylines[0][0], shifted.HK);
   assert.deepEqual(
     route.polylines[0][route.polylines[0].length - 1],

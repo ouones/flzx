@@ -15,11 +15,7 @@ import MapRoutesLayer from "./map-routes-layer.tsx";
 import MapSidePanel from "./map-side-panel.tsx";
 import { mapKeyboardAction } from "./map-keyboard.ts";
 import { buildMapRoutes } from "./map-route-geometry.ts";
-import {
-  isMapRouteVisible,
-  mapRouteVisibleMembers,
-  relatedMapMarkerKeys,
-} from "./map-status.ts";
+import { isMapRouteVisible, relatedMapMarkerKeys } from "./map-status.ts";
 import { MAP_CENTER_LONGITUDE } from "./projection.ts";
 import { useMapViewport } from "./use-map-viewport.ts";
 
@@ -76,12 +72,8 @@ export default function MapView({
     () =>
       visibleLines.length === 0
         ? []
-        : buildMapRoutes(model, {
-            layout: markerLayout,
-            lines: visibleLines,
-            routeMembers: (line) => mapRouteVisibleMembers(line, selection),
-          }),
-    [model, markerLayout, visibleLines, selection],
+        : buildMapRoutes(model, { lines: visibleLines }),
+    [model, visibleLines],
   );
   const fullReset = useCallback(() => {
     reset();

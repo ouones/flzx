@@ -119,42 +119,38 @@ test("selection takes precedence over show all routes", () => {
   );
 });
 
-test("related map markers dim unrelated marker types and regions", () => {
+test("related map markers dim unrelated regions and keep merged region dots", () => {
   const data = model();
-  const usDot = relatedMapMarkerKeys(data, {
+  const usRegion = relatedMapMarkerKeys(data, {
     kind: "region",
     regionCode: "US",
-    marker: "managed",
   });
 
-  assert.ok(usDot);
-  assert.equal(usDot.has("managed:HK"), true);
-  assert.equal(usDot.has("managed:US"), true);
-  assert.equal(usDot.has("external:US"), false);
+  assert.ok(usRegion);
+  assert.equal(usRegion.has("HK"), true);
+  assert.equal(usRegion.has("US"), true);
+  assert.equal(usRegion.has("JP"), false);
 
-  const usDiamond = relatedMapMarkerKeys(data, {
+  const usTypedRegion = relatedMapMarkerKeys(data, {
     kind: "region",
     regionCode: "US",
     marker: "external",
   });
 
-  assert.ok(usDiamond);
-  assert.equal(usDiamond.has("managed:HK"), true);
-  assert.equal(usDiamond.has("external:US"), true);
-  assert.equal(usDiamond.has("managed:US"), false);
-  assert.equal(usDiamond.has("external:JP"), false);
+  assert.ok(usTypedRegion);
+  assert.equal(usTypedRegion.has("HK"), true);
+  assert.equal(usTypedRegion.has("US"), true);
+  assert.equal(usTypedRegion.has("JP"), false);
 
-  const hkDot = relatedMapMarkerKeys(data, {
+  const hkRegion = relatedMapMarkerKeys(data, {
     kind: "region",
     regionCode: "HK",
-    marker: "managed",
   });
 
-  assert.ok(hkDot);
-  assert.equal(hkDot.has("managed:HK"), true);
-  assert.equal(hkDot.has("managed:US"), true);
-  assert.equal(hkDot.has("external:US"), true);
-  assert.equal(hkDot.has("external:JP"), true);
+  assert.ok(hkRegion);
+  assert.equal(hkRegion.has("HK"), true);
+  assert.equal(hkRegion.has("US"), true);
+  assert.equal(hkRegion.has("JP"), true);
   assert.equal(relatedMapMarkerKeys(data, null), null);
 });
 
@@ -170,9 +166,8 @@ test("unlocated selection keeps related managed entry markers", () => {
   const keys = relatedMapMarkerKeys(data, { kind: "unlocated" });
 
   assert.ok(keys);
-  assert.equal(keys.has("managed:HK"), true);
-  assert.equal(keys.has("managed:US"), false);
-  assert.equal(keys.has("external:HK"), false);
+  assert.equal(keys.has("HK"), true);
+  assert.equal(keys.has("US"), false);
 });
 
 test("S2 shared line presentation keeps the related parent filter only when members match", () => {

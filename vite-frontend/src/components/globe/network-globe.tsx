@@ -12,6 +12,7 @@ import {
 } from "react";
 
 import {
+  MAP_MARKER_TYPE_COLOR,
   MAP_ROUTE_STATUS_COLOR,
   MAP_ROUTE_STATUS_LABEL,
   type MapRouteStatus,
@@ -376,50 +377,20 @@ export function NetworkGlobe({
             <span className="inline-flex items-center gap-1">
               <span
                 aria-hidden="true"
-                className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-success ring-[3px] ring-success/25"
+                className="inline-block h-2.5 w-2.5 shrink-0 rounded-full ring-[3px] ring-current/20"
                 data-testid="globe-legend-dot"
+                style={{ backgroundColor: MAP_MARKER_TYPE_COLOR.managed }}
               />
               <span>{t("服务器地区")}</span>
-            </span>
-            <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span
-                className="inline-flex items-center gap-1"
-                data-testid="globe-legend-online"
-              >
-                <span
-                  aria-hidden="true"
-                  className="inline-block h-2 w-2 shrink-0 rounded-full bg-success"
-                />
-                <span>{t("全部在线")}</span>
-              </span>
-              <span
-                className="inline-flex items-center gap-1"
-                data-testid="globe-legend-partial"
-              >
-                <span
-                  aria-hidden="true"
-                  className="inline-block h-2 w-2 shrink-0 rounded-full bg-warning"
-                />
-                <span>{t("部分离线")}</span>
-              </span>
-              <span
-                className="inline-flex items-center gap-1"
-                data-testid="globe-legend-offline"
-              >
-                <span
-                  aria-hidden="true"
-                  className="inline-block h-2 w-2 shrink-0 rounded-full bg-danger"
-                />
-                <span>{t("全部离线")}</span>
-              </span>
             </span>
             <span className="inline-flex items-center gap-1">
               <span
                 aria-hidden="true"
-                className="inline-block h-2 w-2 shrink-0 rotate-45 bg-warning"
+                className="inline-block h-2.5 w-2.5 shrink-0 rounded-full ring-[3px] ring-current/20"
                 data-testid="globe-legend-external"
+                style={{ backgroundColor: MAP_MARKER_TYPE_COLOR.external }}
               />
-              <span>{t("外部节点")}</span>
+              <span>{t("外部节点地区")}</span>
             </span>
             <span
               className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5"

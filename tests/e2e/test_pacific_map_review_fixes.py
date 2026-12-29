@@ -55,7 +55,7 @@ def test_cards_clamp_to_stage_scroll_and_keep_selection(page: Page, frontend_url
     assert stage_box
 
     us_dot = sky.locator('[data-globe-region="US"]')
-    us_diamond = sky.locator('[data-globe-external-marker="US"]')
+    expect(sky.locator('[data-globe-external-marker="US"]')).to_have_count(0)
     us_dot.click()
     expect(globe.get_by_test_id("globe-filter-chip")).to_contain_text("美国")
     expect(us_dot).to_have_attribute("aria-pressed", "true")
@@ -93,25 +93,15 @@ def test_cards_clamp_to_stage_scroll_and_keep_selection(page: Page, frontend_url
 
     # External US card (20 hosts): title and first host visible immediately;
     # the last host becomes visible after a real wheel scroll inside the card.
-    us_diamond.click()
-    expect(us_diamond).to_have_attribute("aria-pressed", "true")
-    us_diamond.hover()
-    external_card = globe.get_by_test_id("globe-external-tooltip")
-    expect(external_card).to_be_visible()
-    ext_box = external_card.bounding_box()
-    assert_inside(ext_box, stage_box, "external card")
-    expect(external_card).to_contain_text("美国")
-    hosts = external_card.get_by_test_id("globe-card-external-host")
-    expect(hosts).to_have_count(20)
-    expect(hosts.first).to_be_visible()
-    assert_inside(hosts.first.bounding_box(), ext_box, "first external host")
-    scroll_card_to_bottom(page, external_card)
-    expect(external_card).to_be_visible()
-    assert external_card.evaluate("(el) => el.scrollTop > 0")
-    expect(hosts.last).to_be_visible()
-    assert_inside(hosts.last.bounding_box(), ext_box, "last external host")
-    assert_inside(hosts.last.bounding_box(), stage_box, "last external host stage")
-    expect(us_diamond).to_have_attribute("aria-pressed", "true")
+    globe.get_by_test_id("globe-region-group-external").locator(
+        '[data-globe-group-region="US"]'
+    ).click()
+    expect(us_dot).to_have_attribute("aria-pressed", "true")
+    us_dot.hover()
+    managed_card = globe.get_by_test_id("globe-region-tooltip")
+    expect(managed_card).to_be_visible()
+    expect(managed_card).to_contain_text("美国")
+    expect(managed_card.get_by_test_id("globe-card-server")).to_have_count(3)
     expect(globe.get_by_test_id("globe-filter-chip")).to_contain_text("美国")
     assert errors == []
 
@@ -131,21 +121,22 @@ def test_reduced_motion_keeps_small_dot_without_opaque_ripple(
         globe = reduced_page.get_by_test_id("network-globe")
         expect(globe).to_be_visible(timeout=10000)
         marker = globe.locator('[data-globe-region="HK"]')
-        ring = marker.locator("[data-globe-marker-ring]").first
+        halo = marker.locator("[data-globe-marker-halo]")
         dot = marker.locator("[data-globe-marker-dot]")
-        expect(ring).to_be_attached()
+        expect(halo).to_be_visible()
         expect(dot).to_be_visible()
-        ring_state = ring.evaluate(
+        expect(marker.locator("[data-globe-marker-ring]")).to_have_count(0)
+        halo_state = halo.evaluate(
             "(el) => ({ opacity: getComputedStyle(el).opacity, animation: getComputedStyle(el).animationName })"
         )
-        assert ring_state["animation"] == "none"
-        assert float(ring_state["opacity"]) == 0
+        assert halo_state["animation"] == "none"
+        assert 0 < float(halo_state["opacity"]) <= 0.3
         dot_box = dot.bounding_box()
         assert dot_box and dot_box["width"] <= 13 and dot_box["height"] <= 13
-        ring_box = ring.bounding_box()
+        halo_box = halo.bounding_box()
         marker_box = marker.bounding_box()
-        assert ring_box and marker_box
-        assert ring_box["width"] <= marker_box["width"] + 1
+        assert halo_box and marker_box
+        assert halo_box["width"] <= marker_box["width"] + 1
     finally:
         reduced.close()
 
@@ -247,14 +238,16 @@ def test_details_marker_filter_external_ip_and_badges(page: Page, frontend_url: 
     details = globe.get_by_test_id("globe-region-details")
 
     us_dot = sky.locator('[data-globe-region="US"]')
-    us_diamond = sky.locator('[data-globe-external-marker="US"]')
+    expect(sky.locator('[data-globe-external-marker="US"]')).to_have_count(0)
     us_dot.click()
     expect(details.locator("[data-globe-server]")).to_have_count(1)
     expect(details.get_by_test_id("globe-external-node")).to_have_count(0)
     expect(globe.get_by_test_id("globe-region-group-managed")).to_contain_text("美国")
     expect(globe.get_by_test_id("globe-region-group-external")).to_contain_text("美国")
 
-    us_diamond.click()
+    globe.get_by_test_id("globe-region-group-external").locator(
+        '[data-globe-group-region="US"]'
+    ).click()
     expect(details.locator("[data-globe-server]")).to_have_count(0)
     external_nodes = details.get_by_test_id("globe-external-node")
     expect(external_nodes).to_have_count(2)
@@ -265,17 +258,6 @@ def test_details_marker_filter_external_ip_and_badges(page: Page, frontend_url: 
     assert "198.51.100.33" in detail_text
     expect(globe.get_by_test_id("globe-region-group-managed")).to_contain_text("美国")
     expect(globe.get_by_test_id("globe-region-group-external")).to_contain_text("美国")
-
-    us_diamond.hover()
-    card = globe.get_by_test_id("globe-external-tooltip")
-    expect(card).to_be_visible()
-    expect(card).to_contain_text("us-external.example")
-    expect(card).to_contain_text("198.51.100.20")
-    expect(
-        card.get_by_test_id("globe-card-external-ip").filter(
-            has_text="198.51.100.20"
-        )
-    ).to_have_count(1)
 
     globe.get_by_role("button", name="清除地图筛选").click()
     toggle = globe.get_by_test_id("globe-toggle-routes")

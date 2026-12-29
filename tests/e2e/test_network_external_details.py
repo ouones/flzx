@@ -122,14 +122,14 @@ def expect_ratio(locator: Locator, online: int, total: int):
 
 
 def external_dot_clusters(page: Page):
-    """Return visible external-node diamond markers in the shared 2D map."""
+    """Return visible external-only static dot markers in the shared 2D map."""
     return page.evaluate(
         """() => {
           const markers = [...document.querySelectorAll(
-            '[data-testid="network-globe"] [data-globe-external-marker]'
+            '[data-testid="network-globe"] [data-globe-marker-type="external"]'
           )];
           return markers.map((el) => {
-            const shape = el.querySelector('[data-globe-external-diamond]');
+            const shape = el.querySelector('[data-globe-marker-dot]');
             const rect = (shape || el).getBoundingClientRect();
             const style = getComputedStyle(shape || el);
             const rgb = style.backgroundColor.match(/[\\d.]+/g)?.map(Number) || [0, 0, 0];
@@ -137,9 +137,9 @@ def external_dot_clusters(page: Page):
               x: rect.left + rect.width / 2,
               y: rect.top + rect.height / 2,
               color: rgb.slice(0, 3),
-              region: el.getAttribute('data-globe-external-marker'),
+              region: el.getAttribute('data-globe-external-marker') || el.getAttribute('data-globe-region'),
               type: el.getAttribute('data-globe-marker'),
-              diamond: Boolean(shape),
+              dot: Boolean(shape),
             };
           });
         }"""
@@ -181,10 +181,7 @@ def expect_legend(globe: Locator):
     legend = globe.get_by_test_id("globe-legend")
     expect(legend).to_be_visible()
     expect(legend).to_contain_text("服务器地区")
-    expect(legend).to_contain_text("全部在线")
-    expect(legend).to_contain_text("部分离线")
-    expect(legend).to_contain_text("全部离线")
-    expect(legend).to_contain_text("外部节点")
+    expect(legend).to_contain_text("外部节点地区")
     expect(legend.get_by_test_id("globe-legend-dot")).to_be_visible()
     expect(legend.get_by_test_id("globe-legend-external")).to_be_visible()
     return legend
@@ -1561,7 +1558,10 @@ def test_issue22_globe_external_dots_legend_aggregation_and_mixed_region(
     )
     expect(globe.locator('[data-globe-line="HK>HK"]')).to_have_count(0)
 
-    clusters = wait_dot_count(page, 3)
+    # HK and US have managed servers; JP is pure external. One marker each.
+    expect(globe.locator("[data-globe-marker-type]")).to_have_count(3)
+    expect(globe.locator('[data-globe-marker-type="external"]')).to_have_count(1)
+    clusters = wait_dot_count(page, 1)
     legend_dot_color = legend.get_by_test_id("globe-legend-external").evaluate(
         "(el) => getComputedStyle(el).backgroundColor"
     )
@@ -1570,49 +1570,30 @@ def test_issue22_globe_external_dots_legend_aggregation_and_mixed_region(
     )
     assert color_match, legend_dot_color
     legend_rgb = [int(color_match.group(i)) for i in (1, 2, 3)]
-    assert {cluster["region"] for cluster in clusters} == {"HK", "JP", "US"}
+    assert {cluster["region"] for cluster in clusters} == {"JP"}
     for cluster in clusters:
         assert cluster["type"] == "external"
-        assert cluster["diamond"] is True
+        assert cluster["dot"] is True
         assert all(
             abs(cluster["color"][i] - legend_rgb[i]) <= 5 for i in range(3)
         )
 
     jp_expected = expected_region_point(page, 138, 36)
-    jp_dot = min(
-        clusters,
-        key=lambda cluster: (
-            (cluster["x"] - jp_expected["x"]) ** 2
-            + (cluster["y"] - jp_expected["y"]) ** 2
-        ),
-    )
+    jp_dot = clusters[0]
     assert abs(jp_dot["x"] - jp_expected["x"]) <= 4
     assert abs(jp_dot["y"] - jp_expected["y"]) <= 4
 
-    us_box = globe.locator('[data-globe-region="US"]').bounding_box()
-    assert us_box
-    us_center = (
-        us_box["x"] + us_box["width"] / 2,
-        us_box["y"] + us_box["height"] / 2,
-    )
-    us_dot = min(
-        clusters,
-        key=lambda cluster: (
-            (cluster["x"] - us_center[0]) ** 2
-            + (cluster["y"] - us_center[1]) ** 2
-        ),
-    )
-    assert (
-        (us_dot["x"] - us_center[0]) ** 2 + (us_dot["y"] - us_center[1]) ** 2
-    ) ** 0.5 >= max(us_box["width"], us_box["height"]) / 2 + 2
-    assert not (
-        us_box["x"] - 1
-        <= us_dot["x"]
-        <= us_box["x"] + us_box["width"] + 1
-        and us_box["y"] - 1
-        <= us_dot["y"]
-        <= us_box["y"] + us_box["height"] + 1
-    )
+    # Merged managed regions carrying external nodes keep their managed dot at
+    # the same projected anchor.
+    for code, lon, lat in [("HK", 114.19, 22.27), ("US", -97, 38)]:
+        marker = globe.locator(f'[data-globe-region="{code}"]')
+        expect(marker).to_have_attribute("data-globe-marker-type", "managed")
+        box = marker.bounding_box()
+        expected = expected_region_point(page, lon, lat)
+        assert box
+        center = (box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        assert abs(center[0] - expected["x"]) <= 4
+        assert abs(center[1] - expected["y"]) <= 4
 
 
 def test_issue22_external_dot_stays_visible_and_resets_with_flat_map(
