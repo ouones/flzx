@@ -339,6 +339,7 @@ export interface NetworkTargetApiItem {
   countrySource?: string;
   countryName?: string;
   resolutionSource?: string;
+  ixEntry?: boolean;
 }
 
 export interface NetworkSegmentApiItem {

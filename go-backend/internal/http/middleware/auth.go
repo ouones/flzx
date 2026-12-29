@@ -127,7 +127,8 @@ func allowsNonAdmin(path string) bool {
 		"/api/v1/network/refresh",
 		"/api/v1/network/port-link/candidates",
 		"/api/v1/network/port-link/create",
-		"/api/v1/network/port-link/delete":
+		"/api/v1/network/port-link/delete",
+		"/api/v1/forward/target-label/set":
 		return true
 	default:
 		return false

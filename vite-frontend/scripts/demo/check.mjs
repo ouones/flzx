@@ -128,6 +128,7 @@ for (const r of ADMIN_PAGES) {
           return { code: btn.dataset.globeRegion, ok: !!img && img.complete && img.naturalWidth > 0 };
         });
       const text = globe?.innerText || '';
+      const legend = globe?.querySelector('[data-testid="globe-legend"]')?.innerText || '';
       const select = globe?.querySelector('select');
       let externalOk = false;
       if (select) {
@@ -140,10 +141,13 @@ for (const r of ADMIN_PAGES) {
           (details?.innerText || '').includes('8080');
         [...document.querySelectorAll('button')].find(b => b.innerText.trim() === '清除地图筛选')?.click();
       }
-      return { text, flags, externalOk };
+      return { text, flags, externalOk, legend };
     })()`);
     if (!globeState.text.includes("6 台服务器 · 5 个地区 · 2 个外部节点")) {
       problems.push(`${current}: expected 6 managed servers, 5 regions and 2 external nodes`);
+    }
+    if (!globeState.legend.includes("旗帜 服务器地区") || !globeState.legend.includes("光点 外部节点")) {
+      problems.push(`${current}: globe legend missing`);
     }
     if (globeState.flags.length !== 5 || !globeState.flags.every(flag => flag.ok)) {
       problems.push(`${current}: region flags missing or not rendered`);
@@ -153,6 +157,10 @@ for (const r of ADMIN_PAGES) {
   if (r === "forward") {
     const pathReady = await evaluate(`!!document.querySelector('[data-testid="network-path-view"]')`);
     if (!pathReady) problems.push(`${current}: complete path view did not render`);
+    const pathLabels = await evaluate(`[...document.querySelectorAll('[data-testid="network-branch-target-type"]')].map(el => el.innerText.trim())`);
+    if (!pathLabels.includes("服务器") || !pathLabels.includes("外部节点")) {
+      problems.push(`${current}: complete path target type labels missing`);
+    }
     const grouped = await evaluate(`(() => {
       const button = [...document.querySelectorAll("button")].find(el => el.getAttribute("aria-label") === "分组");
       button?.click();
@@ -226,6 +234,51 @@ const portLinkFlow = await evaluate(`(async () => {
   return document.querySelectorAll('[data-testid="network-manual-link"]').length === 0 ? 'ok' : 'link remained';
 })()`);
 if (portLinkFlow !== "ok") problems.push(`admin #/forward: demo port-link flow failed: ${portLinkFlow}`);
+
+// Forward target IX entry label: mark/unmark from the existing rule detail and
+// show the descriptive label beside the snapshot target type in complete path.
+const targetLabelFlow = await evaluate(`(async () => {
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const buttons = () => [...document.querySelectorAll('button')];
+  const openButton = () => document.querySelector('button[aria-label="打开规则 小明 · 家里 NAS"]');
+  const escape = async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await sleep(350);
+  };
+  if (!openButton()) {
+    buttons().find(b => b.getAttribute('aria-label') === '完整路径')?.click();
+    await sleep(400);
+  }
+  if (!openButton()) return 'missing rule action';
+  openButton().click();
+  await sleep(400);
+  const findRow = () => [...document.querySelectorAll('[data-testid="forward-target-row"]')]
+    .find(el => el.innerText.includes('203.0.113.50:8080'));
+  const row = findRow();
+  if (!row) return 'missing target row';
+  const toggle = row.querySelector('[data-testid="forward-target-ix-toggle"]');
+  if (!toggle || toggle.innerText.trim() !== '标记 IX 入口') return 'unexpected initial toggle';
+  toggle.click();
+  for (let i = 0; i < 25 && !document.querySelector('[data-testid="network-branch-target-ix"]'); i++) await sleep(100);
+  const marks = [...document.querySelectorAll('[data-testid="network-branch-target-ix"]')];
+  if (marks.length !== 1 || marks[0].innerText.trim() !== 'IX 入口') return 'label count ' + marks.length;
+  await escape();
+  const branch = [...document.querySelectorAll('[data-testid="network-branch"]')]
+    .find(el => el.innerText.includes('203.0.113.50:8080'));
+  if (!branch) return 'missing target branch';
+  const type = branch.querySelector('[data-testid="network-branch-target-type"]')?.innerText.trim();
+  if (type !== '外部节点') return 'unexpected target type ' + type;
+  if (!branch.querySelector('[data-testid="network-branch-target-ix"]')) return 'ix label not beside target';
+  openButton().click();
+  await sleep(400);
+  const toggleAgain = findRow()?.querySelector('[data-testid="forward-target-ix-toggle"]');
+  if (!toggleAgain || toggleAgain.innerText.trim() !== '取消 IX 入口') return 'toggle did not reflect saved label';
+  toggleAgain.click();
+  for (let i = 0; i < 25 && document.querySelector('[data-testid="network-branch-target-ix"]'); i++) await sleep(100);
+  await escape();
+  return document.querySelectorAll('[data-testid="network-branch-target-ix"]').length === 0 ? 'ok' : 'label remained';
+})()`);
+if (targetLabelFlow !== "ok") problems.push(`admin #/forward: demo target label flow failed: ${targetLabelFlow}`);
 await page("Emulation.clearDeviceMetricsOverride");
 
 // A toolbar can fit the viewport while its actual text field shrinks to zero.
@@ -416,9 +469,36 @@ await page("Page.reload");
 await sleep(SETTLE_MS);
 for (const r of USER_PAGES) await visit("user", r);
 await visit("user", "dashboard");
-const userGlobe = await evaluate(`document.querySelector('[data-testid="network-globe"]')?.innerText || ''`);
-if (!userGlobe.includes("1 台服务器 · 2 个地区 · 1 个外部节点")) {
-  problems.push("user dashboard: expected 1 managed server, 2 regions and 1 external node");
+const userGlobeState = await evaluate(`(() => {
+  const globe = document.querySelector('[data-testid="network-globe"]');
+  if (!globe) return { text: "", flags: [], regionOptions: [], hasLine: false, legend: "" };
+  const flags = [...globe.querySelectorAll('[data-globe-region]')]
+    .filter(btn => getComputedStyle(btn).visibility === 'visible')
+    .map(btn => btn.dataset.globeRegion);
+  const regionOptions = [...globe.querySelectorAll('select optgroup[label="地区"] option')]
+    .map(option => option.textContent || '');
+  return {
+    text: globe.innerText || '',
+    flags,
+    regionOptions,
+    hasLine: !!globe.querySelector('[data-globe-line="CN>HK"]'),
+    legend: globe.querySelector('[data-testid="globe-legend"]')?.innerText || '',
+  };
+})()`);
+if (!userGlobeState.text.includes("1 台服务器 · 1 个地区 · 1 个外部节点")) {
+  problems.push("user dashboard: expected 1 managed server, 1 region and 1 external node");
+}
+if (!userGlobeState.legend.includes("旗帜 服务器地区") || !userGlobeState.legend.includes("光点 外部节点")) {
+  problems.push("user dashboard: globe legend missing");
+}
+if (userGlobeState.flags.join(",") !== "CN") {
+  problems.push(`user dashboard: expected only CN managed-server flag, got ${userGlobeState.flags.join(",")}`);
+}
+if (userGlobeState.regionOptions.some(text => text.includes("香港"))) {
+  problems.push("user dashboard: external-only region should not be a region option");
+}
+if (!userGlobeState.hasLine) {
+  problems.push("user dashboard: expected CN>HK external destination line");
 }
 await visit("user", "forward");
 const userForwardText = await evaluate(`document.querySelector('main')?.innerText || ''`);

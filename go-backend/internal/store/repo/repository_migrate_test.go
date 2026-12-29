@@ -134,6 +134,7 @@ func TestOpenCreatesOnlyCoreSQLiteTables(t *testing.T) {
 		"forward",
 		"forward_port",
 		"forward_port_link",
+		"forward_target_label",
 		"login_event",
 		"nft_counter_state",
 		"node",

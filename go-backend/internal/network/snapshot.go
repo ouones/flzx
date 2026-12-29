@@ -60,6 +60,12 @@ type targetKey struct {
 	index     int
 }
 
+type targetLabelKey struct {
+	forwardID int64
+	host      string
+	port      int
+}
+
 type TargetSpec struct {
 	Index int
 	Raw   string
@@ -99,12 +105,13 @@ func FormatHostPort(host string, port int) string {
 }
 
 type resolvedTarget struct {
-	index int
-	raw   string
-	host  string
-	port  int
-	kind  string
-	ips   []string
+	index   int
+	raw     string
+	host    string
+	port    int
+	kind    string
+	ips     []string
+	ixEntry bool
 }
 
 // BuildSnapshot derives the directed forwarding graph from authorization-scoped
@@ -302,6 +309,14 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 		return normalized, err
 	}
 
+	targetLabels := make(map[targetLabelKey]struct{}, len(in.TargetLabels))
+	for _, label := range in.TargetLabels {
+		if label.ForwardID <= 0 || label.Port <= 0 || strings.TrimSpace(label.Host) == "" {
+			continue
+		}
+		targetLabels[targetLabelKey{forwardID: label.ForwardID, host: NormalizeTargetHost(label.Host), port: label.Port}] = struct{}{}
+	}
+
 	results := make(map[string]SegmentResult)
 	segments := make([]Segment, 0)
 	var links []Link
@@ -359,6 +374,9 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 			}
 			host, port, err := parseTarget(raw)
 			rt := resolvedTarget{index: i, raw: raw, host: host, port: port}
+			if err == nil && port > 0 {
+				_, rt.ixEntry = targetLabels[targetLabelKey{forwardID: f.ID, host: NormalizeTargetHost(host), port: port}]
+			}
 			if err != nil || port <= 0 {
 				rt.kind = "domain"
 				parsedTargets = append(parsedTargets, rt)
@@ -613,6 +631,7 @@ func buildSegment(f Forward, tunnelName string, es *entryState, rt resolvedTarge
 		Port:             rt.port,
 		Kind:             rt.kind,
 		ResolutionSource: "panel",
+		IXEntry:          rt.ixEntry,
 	}
 	if ip != "" {
 		if ids := nodeByAddress[ip]; len(ids) > 0 {
@@ -979,6 +998,11 @@ func computeRevision(scope string, in Input, nodes []NodeRef, externalNodes []Ex
 	canonicalExternalNodes := append([]ExternalNode(nil), externalNodes...)
 	sort.Slice(canonicalExternalNodes, func(i, j int) bool { return canonicalExternalNodes[i].ID < canonicalExternalNodes[j].ID })
 	canonicalSegments := append([]Segment(nil), segments...)
+	for i := range canonicalSegments {
+		// Target labels are descriptive only and must not invalidate probe
+		// results or change the forwarding snapshot revision.
+		canonicalSegments[i].Target.IXEntry = false
+	}
 	sort.Slice(canonicalSegments, func(i, j int) bool { return canonicalSegments[i].ID < canonicalSegments[j].ID })
 	canonicalLinks := append([]Link(nil), links...)
 	sort.Slice(canonicalLinks, func(i, j int) bool {

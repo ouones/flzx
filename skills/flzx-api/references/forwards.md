@@ -23,6 +23,7 @@
 | `/api/v1/network/port-link/candidates` | `{"upstreamForwardId":1,"upstreamTargetIndex":0}`，可省略目标序号只取目标列表 |
 | `/api/v1/network/port-link/create` | `{"upstreamForwardId":1,"upstreamTargetIndex":0,"downstreamEntryId":"f2-n3-p30001","upstreamTarget":"198.51.100.12:20001","downstreamEntryAddress":"192.0.2.150:30001"}`，后两个身份字段可省略 |
 | `/api/v1/network/port-link/delete` | `{"id":1}`，或 `{"upstreamForwardId":1,"upstreamTargetIndex":0}` |
+| `/api/v1/forward/target-label/set` | `{"forwardId":1,"target":"198.51.100.12:20001","ixEntry":true}`，单个已配置目标标记或取消「IX 入口」 |
 
 批量接口的 `ids` 和 `forwardIds` 每次最多 100 项，按原数组长度检查后去重。先对全部 ID 去重再分批顺序提交。逐批合计成功、待同步、失败数并保留失败明细。响应不确定时停止后续批次并查询当前状态，避免重复写入。
 
@@ -95,7 +96,7 @@
 - `revision`：授权范围、规则、入口地址、目标解析、地区及状态计算出的版本。配置、端口、解析、授权、到期/额度资格变化都会改变版本；未导致资格变化的流量累计上报和延迟结果不参与版本。
 - `nodes`：可见受管服务器引用，只含 `id`、`name`、`status` 和可选地区字段 `countryCode`/`countrySource`/`countryName`，不含密钥、备注或管理地址。地区按主地址自动识别或管理员手动指定计算。服务器总数和在线率只统计此数组。
 - `externalNodes`：当前可见规则引用、未接入受管服务器的外部节点列表，含 `id`、`host`、`ip`、合并后的 `ports` 和可选地区字段 `countryCode`/`countrySource`/`countryName`。同一外部主机的多个端口共用一个节点，内网、解析失败或地区未知的节点仍保留但不猜测位置；只从当前账号可见规则构建，不推断外部节点之间的转发关系。
-- `segments`：链路段，按「规则入口 × 配置目标 × 实际解析 IP」标识。`entry.id` 形如 `f<规则ID>-n<节点ID>-p<端口>`，`segment.id` 形如 `<entryId>-t<目标序号>-ip:<目标IP>:<目标端口>`（未解析域名使用 `host:<域名>:<端口>`）。字段包含规则/隧道引用、入口地址与协议 `protocols`/`tcpSupported`、原域名 `target.host` 与实际目标 `target.ip`、可选唯一归属 `target.nodeId`、`target.managed`（目标是否为可见受管服务器地址）、未接入受管节点时的 `target.externalNodeId`、`linkState`（`linked`/`terminal`/`ambiguous`/`unresolved`）和暂停状态。`entry` 与 `target` 都带 `countryCode`/`countrySource`，`target` 另可带 `countryName`：入口按实际监听地址并优先使用所属服务器的手动地区；目标按每个实际 IP 定位，仅在唯一命中一个带手动地区的下游入口，或 IP 唯一归属一台可见服务器时继承手动地区，共享 IP 不扩散手动修正，内网和未知分别返回 `private`/`unknown`。`target.host`/`target.raw` 保留原域名和端口，DNS 多地址以同一目标序号的多个实际 IP 段表示并带 `resolvedCount`，与配置的多目标分支（不同 `target.index`/`target.count`）区分。入口实际监听与 realm 渲染对齐：未绑定规则地址时按服务器 TCP/UDP 监听地址分别计算，TCP 与 UDP、IPv4 与 IPv6 分开匹配（`0.0.0.0` 不覆盖 IPv6，`::` 覆盖双栈）。链协议兼容：旧库中的 `tls`/`wss`/`mtls`/`mwss`/`mtcp`/`kcp` 以及旧 API 可能写入的裸 `tcp`/`udp` 均按 realm 自统一内核以来的实际行为保持 TCP+UDP，不因升级重下发关闭协议；只有显式标记 `tcp-only`/`udp-only` 才只监听、报告、探测并计量对应协议。当前界面和隧道保存接口不提供链协议设置（保存会清空为默认双协议）；显式单协议属于数据库 `chain_tunnel.protocol` 的运维/迁移配置，设置后需重新下发，后续编辑保存隧道会恢复为默认双协议。
+- `segments`：链路段，按「规则入口 × 配置目标 × 实际解析 IP」标识。`entry.id` 形如 `f<规则ID>-n<节点ID>-p<端口>`，`segment.id` 形如 `<entryId>-t<目标序号>-ip:<目标IP>:<目标端口>`（未解析域名使用 `host:<域名>:<端口>`）。字段包含规则/隧道引用、入口地址与协议 `protocols`/`tcpSupported`、原域名 `target.host` 与实际目标 `target.ip`、可选唯一归属 `target.nodeId`、`target.managed`（目标是否为可见受管服务器地址）、未接入受管节点时的 `target.externalNodeId`、`linkState`（`linked`/`terminal`/`ambiguous`/`unresolved`）和暂停状态。`target.ixEntry` 在用户为该规则的该配置目标标记「IX 入口」时为 `true`，与 `managed`/外部节点类型、链路状态、探测和计费互相独立；同一配置域名和端口的全部解析分支带同一标记。标签不属于转发配置，不改变 `revision`、探测结果、链接或计费。`entry` 与 `target` 都带 `countryCode`/`countrySource`，`target` 另可带 `countryName`：入口按实际监听地址并优先使用所属服务器的手动地区；目标按每个实际 IP 定位，仅在唯一命中一个带手动地区的下游入口，或 IP 唯一归属一台可见服务器时继承手动地区，共享 IP 不扩散手动修正，内网和未知分别返回 `private`/`unknown`。`target.host`/`target.raw` 保留原域名和端口，DNS 多地址以同一目标序号的多个实际 IP 段表示并带 `resolvedCount`，与配置的多目标分支（不同 `target.index`/`target.count`）区分。入口实际监听与 realm 渲染对齐：未绑定规则地址时按服务器 TCP/UDP 监听地址分别计算，TCP 与 UDP、IPv4 与 IPv6 分开匹配（`0.0.0.0` 不覆盖 IPv6，`::` 覆盖双栈）。链协议兼容：旧库中的 `tls`/`wss`/`mtls`/`mwss`/`mtcp`/`kcp` 以及旧 API 可能写入的裸 `tcp`/`udp` 均按 realm 自统一内核以来的实际行为保持 TCP+UDP，不因升级重下发关闭协议；只有显式标记 `tcp-only`/`udp-only` 才只监听、报告、探测并计量对应协议。当前界面和隧道保存接口不提供链协议设置（保存会清空为默认双协议）；显式单协议属于数据库 `chain_tunnel.protocol` 的运维/迁移配置，设置后需重新下发，后续编辑保存隧道会恢复为默认双协议。
 - `links`：将上游 `upstreamSegmentId` 指向下游入口 `entryId`。自动匹配的关联 `source` 为 `auto`；手动端口互联标记的 `source` 为 `manual`，并带 `markerId`、`upstreamForwardId`、`upstreamTargetIndex`（目标序号从 0 开始）和 `upstreamTarget`（上游目标 `主机:端口`）。手动标记不改变段的自动 `linkState`，不生成地球节点或线路，也不生成探测结果；多入口或域名歧义、协议不兼容时不建立自动关联。若规则目标、DNS 解析或自动衔接后续变化使自动边与合法手动标记组成环，快照保留自动边并压制会形成环的手动边；纯自动关联形成的环保持原有折叠展示语义。
 - `results`：以段引用为键的当前状态（`untested`/`ok`/`timeout`/`failed`/`busy`/`expired`/`paused`/`offline`/`unsupported`）、可空 `latencyMs` 和时间戳。
 
@@ -109,6 +110,14 @@
 - `POST /api/v1/network/port-link/create` 创建标记，返回 `{"id":<标记ID>,"upstreamForwardId":1,"upstreamTargetIndex":0,"downstreamEntryId":"f<规则ID>-n<节点ID>-p<端口>","downstreamForwardId":2,"upstreamTarget":"主机:端口"}`。两端规则都必须存在且当前账号有权操作；上游目标序号、目标地址/端口与下游具体入口必须匹配。可在确认时附带 `upstreamTarget`（当前目标 `主机:端口`）和 `downstreamEntryAddress`（所选入口当前展示的 `地址:端口`）核对打开弹窗后身份未变化；地址变化、目标分支被删除或所选入口端口已不存在时同样提示重新选择且不写入（省略这两个身份字段的旧请求仍返回原有「不存在」错误）。写入使用主控完整真实关系图检查成环和已有自动衔接；普通账号遇到不可见的已有标记、自动衔接或循环冲突时统一返回不分类的「无法标记这两个端口」，不暴露隐藏端点、标记或原因，管理员或当前权限可直接观察到的冲突保留具体提示。每个上游规则的具体目标至多一个去向，允许不同目标指向同一下游入口；拒绝重复、自连、成环、一对多及覆盖已有自动衔接。越权或非法关系不落库。标记不修改规则、节点配置、探测结果、流量和计费，不产生额外探测或流量。
 - `POST /api/v1/network/port-link/delete` 删除一个标记，需要当前账号对标记两端规则均有操作权限。未知标记与无权解除的标记返回相同的「端口互联标记不存在」业务响应；删除后完整路径恢复为独立路径。
 - 标记持久保存；刷新、重新登录和主控重启后保留。删除任一相关规则、替换上游目标地址或端口、修改所选下游入口端口时清理受影响的标记，改名或修改备注不影响关系。标记表随主控启动自动创建，旧数据库和现有规则无需重新保存。
+
+## 转发目标「IX 入口」标签
+
+`POST /api/v1/forward/target-label/set` 为某条规则的一个已配置目标标记或取消描述性「IX 入口」标签。请求体为 `{"forwardId":1,"target":"主机:端口","ixEntry":true}`；`target` 必须匹配该规则当前 `remoteAddr` 中的一个目标（地址规范、IPv6 方括号和解析规则与现有目标一致），`ixEntry` 为布尔值。成功返回 `{"forwardId":1,"target":"主机:端口","host":"规范化主机","port":端口,"ixEntry":true}`。
+
+标签按「规则 + 规范化后的已配置目标主机与端口」绑定，不依赖目标列表下标：重排 `remoteAddr` 后保留；替换或移除目标、删除规则会清除对应标签，之后重新加入相同目标不会继承；同一 IP 的不同端口、同一端点在另一条规则上都分别设置。目标为域名时按配置的域名和端口保存，显示在对应解析分支。只有对该规则有操作权限的账号可以标记或解除（管理员可操作全部规则，普通用户只能操作自己的规则）；标签通过 `/api/v1/network/snapshot` 的 `segments[].target.ixEntry` 按快照可见范围返回。
+
+该操作只写标签，不修改规则 `remoteAddr`、端口、策略、`updatedTime` 或节点配置，不下发节点，不触发或改变延迟探测、端口互联、流量统计和计费。刷新、重新登录及主控重启后保留；主控启动时自动创建标签表并清理已失效目标的标签，旧 SQLite 数据库和现有规则无需重新保存，旧接口请求不受影响。
 
 ## 单段快速刷新与延迟状态
 

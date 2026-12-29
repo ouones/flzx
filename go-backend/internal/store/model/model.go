@@ -125,6 +125,20 @@ type ForwardPortLink struct {
 
 func (ForwardPortLink) TableName() string { return "forward_port_link" }
 
+// ForwardTargetLabel stores a user-assigned "IX entry" label for one
+// configured target (normalized host + port) of a forward rule. It is
+// descriptive only and never rendered to nodes.
+type ForwardTargetLabel struct {
+	ID          int64  `gorm:"primaryKey;autoIncrement"`
+	ForwardID   int64  `gorm:"column:forward_id;not null;uniqueIndex:idx_forward_target_label_target"`
+	TargetHost  string `gorm:"column:target_host;type:varchar(255);not null;uniqueIndex:idx_forward_target_label_target"`
+	TargetPort  int    `gorm:"column:target_port;not null;uniqueIndex:idx_forward_target_label_target"`
+	CreatedBy   int64  `gorm:"column:created_by;not null;default:0"`
+	CreatedTime int64  `gorm:"column:created_time;not null;default:0"`
+}
+
+func (ForwardTargetLabel) TableName() string { return "forward_target_label" }
+
 type ProtocolBlock struct {
 	BlockHTTP  bool `gorm:"column:block_http;not null;default:false"`
 	BlockTLS   bool `gorm:"column:block_tls;not null;default:false"`

@@ -22,8 +22,9 @@ for (const [path, url] of Object.entries(flagModules)) {
 
 export function countryFlagUrl(code?: string | null): string | undefined {
   const normalized = normalizeCountryCode(code);
+  const key = normalized || (code || "").trim().toUpperCase();
 
-  return normalized ? flagUrls[normalized] : undefined;
+  return key ? flagUrls[key] : undefined;
 }
 
 /** Local flag-icons SVG with an accessible region name. */

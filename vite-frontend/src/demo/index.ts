@@ -146,6 +146,33 @@ interface DemoPortLink {
 let demoPortLinks: DemoPortLink[] = [];
 let demoNextPortLinkId = 9001;
 
+interface DemoForwardTargetLabel {
+  forwardId: number;
+  host: string;
+  port: number;
+}
+
+let demoForwardTargetLabels: DemoForwardTargetLabel[] = [];
+
+function normalizeDemoTarget(
+  raw: string,
+): { host: string; port: number } | null {
+  const match = /^\s*\[?([^\]]+)\]?:(\d+)\s*$/.exec(raw.trim());
+
+  if (!match) return null;
+  const host = match[1]
+    .trim()
+    .replace(/^\[|\]$/g, "")
+    .toLowerCase();
+  const port = Number(match[2]);
+
+  return host && port > 0 && port <= 65535 ? { host, port } : null;
+}
+
+function formatDemoTargetHostPort(host: string, port: number): string {
+  return host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`;
+}
+
 function buildDemoNetworkSnapshot(
   role: DemoRole,
   book: Record<string, Entry[]>,
@@ -222,6 +249,16 @@ function buildDemoNetworkSnapshot(
     const segmentId = `${entryId}-t0-${targetIp ? `ip:${targetIp}:${targetPort}` : `host:${host.toLowerCase()}:${targetPort}`}`;
     const targetNodeId = nodes.find((item) => item.serverIp === targetIp)?.id;
     const entryNode = node;
+    const targetHost = host
+      .trim()
+      .replace(/^\[|\]$/g, "")
+      .toLowerCase();
+    const targetIxEntry = demoForwardTargetLabels.some(
+      (label) =>
+        label.forwardId === forward.id &&
+        label.host === targetHost &&
+        label.port === targetPort,
+    );
     const entryGeo = forward.addressGeo?.[entryIp];
     const targetGeo = forward.addressGeo?.[targetIp];
 
@@ -264,6 +301,7 @@ function buildDemoNetworkSnapshot(
             ? targetNodeId
             : null,
         resolutionSource: "panel",
+        ...(targetIxEntry ? { ixEntry: true } : {}),
         countryCode: targetGeo?.countryCode,
         countrySource: targetGeo?.countrySource,
       },
@@ -739,6 +777,91 @@ async function answer(config: InternalAxiosRequestConfig) {
       code: 0,
       msg: "操作成功",
       data: { targets, candidates },
+      ts: Date.now(),
+    };
+  }
+  if (bare === "forward/target-label/set") {
+    let body: { forwardId?: unknown; target?: unknown; ixEntry?: unknown } = {};
+
+    try {
+      body = JSON.parse(key || "{}");
+    } catch {
+      body = {};
+    }
+    if (
+      typeof body.forwardId !== "number" ||
+      typeof body.target !== "string" ||
+      typeof body.ixEntry !== "boolean"
+    ) {
+      return {
+        code: -1,
+        msg: "请选择目标并指定标签状态",
+        data: null,
+        ts: Date.now(),
+      };
+    }
+    const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
+      id: number;
+      userId?: number;
+      remoteAddr?: string;
+    }>;
+    const visibleForwards =
+      role === "user" ? forwards.filter((item) => item.userId === 2) : forwards;
+    const forward = visibleForwards.find((item) => item.id === body.forwardId);
+
+    if (!forward) {
+      return {
+        code: 403,
+        msg: "无权操作该转发规则",
+        data: null,
+        ts: Date.now(),
+      };
+    }
+    const parsed = normalizeDemoTarget(body.target);
+    const configured = (forward.remoteAddr || "")
+      .split(/[,\n\r]+/)
+      .map((item) => normalizeDemoTarget(item))
+      .filter((item): item is { host: string; port: number } => item !== null);
+
+    if (
+      !parsed ||
+      !configured.some(
+        (item) => item.host === parsed.host && item.port === parsed.port,
+      )
+    ) {
+      return {
+        code: -1,
+        msg: "当前目标不存在或已变更",
+        data: null,
+        ts: Date.now(),
+      };
+    }
+    demoForwardTargetLabels = demoForwardTargetLabels.filter(
+      (item) =>
+        !(
+          item.forwardId === forward.id &&
+          item.host === parsed.host &&
+          item.port === parsed.port
+        ),
+    );
+    if (body.ixEntry) {
+      demoForwardTargetLabels.push({
+        forwardId: forward.id,
+        host: parsed.host,
+        port: parsed.port,
+      });
+    }
+
+    return {
+      code: 0,
+      msg: "操作成功",
+      data: {
+        forwardId: forward.id,
+        target: formatDemoTargetHostPort(parsed.host, parsed.port),
+        host: parsed.host,
+        port: parsed.port,
+        ixEntry: body.ixEntry,
+      },
       ts: Date.now(),
     };
   }

@@ -44,6 +44,55 @@ export const splitAddressEntries = (value: string): string[] => {
     .filter((item) => item);
 };
 
+/** Normalize one configured target to the same host+port identity for matching. */
+export const targetIdentityKey = (raw: string): string => {
+  const trimmed = raw.trim();
+
+  if (!trimmed) return "";
+
+  let host = trimmed;
+  let port = "";
+
+  if (trimmed.startsWith("[")) {
+    const end = trimmed.indexOf("]");
+
+    if (end > 1) {
+      host = trimmed.slice(1, end);
+      const rest = trimmed.slice(end + 1);
+
+      if (/^:\d+$/.test(rest)) port = rest.slice(1);
+    }
+  } else {
+    const colon = trimmed.lastIndexOf(":");
+
+    if (colon > 0 && /^\d+$/.test(trimmed.slice(colon + 1))) {
+      host = trimmed.slice(0, colon);
+      port = trimmed.slice(colon + 1);
+    }
+  }
+
+  const normalizedHost = addressHost(host);
+
+  if (!normalizedHost) return "";
+  if (!port) return normalizedHost;
+
+  const normalizedPort = Number(port);
+
+  return Number.isSafeInteger(normalizedPort) && normalizedPort > 0
+    ? `${normalizedHost}:${normalizedPort}`
+    : normalizedHost;
+};
+
+/** Split configured targets exactly like the backend snapshot builder. */
+export const splitForwardTargets = (value: string): string[] => {
+  return value
+    .replace(/\r/g, ",")
+    .replace(/\n/g, ",")
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item);
+};
+
 const formatAddressWithPort = (ip: string, port: number): string => {
   if (ip.includes(":") && !ip.startsWith("[")) {
     return `[${ip}]:${port}`;

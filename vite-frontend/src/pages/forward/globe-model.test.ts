@@ -493,7 +493,7 @@ test("globe selection maps to tunnels carrying the matched rules", () => {
   );
 });
 
-test("four regions show two real external lines and never infer a middle link", () => {
+test("only managed server regions are selectable while external targets stay on lines", () => {
   const fourRegionServers: GlobeServerInput[] = [
     { id: 120, name: "HK-120", status: 1, countryCode: "HK" },
     { id: 150, name: "SG-150", status: 1, countryCode: "SG" },
@@ -529,10 +529,20 @@ test("four regions show two real external lines and never infer a middle link", 
   assert.equal(model.externalNodes.length, 2);
   assert.deepEqual(model.regions.map((region) => region.regionCode).sort(), [
     "HK",
-    "JP",
     "SG",
-    "US",
   ]);
+  assert.equal(
+    isGlobeSelectionValid(model, { kind: "region", regionCode: "JP" }),
+    false,
+  );
+  assert.equal(
+    isGlobeSelectionValid(model, { kind: "region", regionCode: "US" }),
+    false,
+  );
+  assert.equal(
+    isGlobeSelectionValid(model, { kind: "region", regionCode: "HK" }),
+    true,
+  );
   assert.deepEqual(model.lines.map((line) => line.key).sort(), [
     "HK>JP",
     "SG>US",
@@ -558,11 +568,11 @@ test("four regions show two real external lines and never infer a middle link", 
     [1],
   );
   assert.deepEqual(
-    [...selectionMatchesForward(model, { kind: "region", regionCode: "US" })],
+    [...selectionMatchesForward(model, { kind: "region", regionCode: "SG" })],
     [2],
   );
   assert.deepEqual(
-    [...selectionMatchesForward(model, { kind: "region", regionCode: "JP" })],
+    [...selectionMatchesForward(model, { kind: "region", regionCode: "HK" })],
     [1],
   );
   assert.deepEqual(
@@ -577,6 +587,111 @@ test("four regions show two real external lines and never infer a middle link", 
       .map((server) => server.id),
     [120],
   );
+});
+
+test("managed region count includes offline servers and excludes external-only regions", () => {
+  const servers: GlobeServerInput[] = [
+    { id: 1, name: "HK-01", status: 1, countryCode: "HK" },
+    { id: 2, name: "JP-01", status: 0, countryCode: "JP" },
+  ];
+  const model = buildGlobeModel({
+    servers,
+    segments: [
+      segment("jp-to-us-external", 1, 2, null, {
+        targetManaged: false,
+        targetCountryCode: "US",
+        targetHost: "198.51.100.33",
+        targetIP: "198.51.100.33",
+        targetPort: 40001,
+        externalNodeId: "ext:198.51.100.33",
+      }),
+    ],
+    results: { "jp-to-us-external": { status: "ok", latencyMs: 57 } },
+  });
+
+  assert.equal(model.servers.length, 2);
+  assert.equal(model.externalNodes.length, 1);
+  assert.deepEqual(model.regions.map((region) => region.regionCode).sort(), [
+    "HK",
+    "JP",
+  ]);
+  const jp = model.regions.find((region) => region.regionCode === "JP");
+
+  assert.ok(jp);
+  assert.equal(jp.offlineCount, 1);
+  assert.equal(jp.hasOffline, true);
+  assert.deepEqual(
+    model.lines.map((line) => line.key),
+    ["JP>US"],
+  );
+  assert.equal(model.externalNodes[0].regionCode, "US");
+  assert.equal(
+    model.regions.some((region) => region.regionCode === "US"),
+    false,
+  );
+});
+
+test("mixed managed and external targets aggregate into one line with target details", () => {
+  const servers: GlobeServerInput[] = [
+    { id: 3, name: "JP-01", status: 1, countryCode: "JP" },
+    { id: 4, name: "US-01", status: 1, countryCode: "US" },
+  ];
+  const managed = segment("jp-to-us-managed", 1, 3, 4, {
+    targetIP: "203.0.113.9",
+    targetPort: 443,
+  });
+  const external = segment("jp-to-us-external", 2, 3, null, {
+    targetManaged: false,
+    targetCountryCode: "US",
+    targetHost: "198.51.100.33",
+    targetIP: "198.51.100.33",
+    targetPort: 40001,
+    externalNodeId: "ext:198.51.100.33",
+  });
+  const model = buildGlobeModel({
+    servers,
+    segments: [managed, external],
+    results: {
+      "jp-to-us-managed": { status: "ok", latencyMs: 31 },
+      "jp-to-us-external": { status: "ok", latencyMs: 57 },
+    },
+  });
+
+  assert.deepEqual(model.regions.map((region) => region.regionCode).sort(), [
+    "JP",
+    "US",
+  ]);
+  assert.equal(model.externalNodes.length, 1);
+  assert.deepEqual(
+    model.lines.map((line) => line.key),
+    ["JP>US"],
+  );
+  const line = model.lines[0];
+
+  assert.equal(line.members.length, 2);
+  const managedMember = line.members.find(
+    (member) => member.segmentId === "jp-to-us-managed",
+  );
+  const externalMember = line.members.find(
+    (member) => member.segmentId === "jp-to-us-external",
+  );
+
+  assert.ok(managedMember && externalMember);
+  assert.equal(managedMember.targetManaged, true);
+  assert.equal(managedMember.targetServerId, 4);
+  assert.equal(managedMember.targetIP, "203.0.113.9");
+  assert.equal(managedMember.targetPort, 443);
+  assert.equal(managedMember.latencyMs, 31);
+  assert.equal(externalMember.targetManaged, false);
+  assert.equal(externalMember.targetServerId, null);
+  assert.equal(externalMember.targetExternalNodeId, "ext:198.51.100.33");
+  assert.equal(externalMember.targetIP, "198.51.100.33");
+  assert.equal(externalMember.targetPort, 40001);
+  assert.equal(externalMember.latencyMs, 57);
+  const summary = globeLineSummary(line);
+
+  assert.equal(summary.memberCount, 2);
+  assert.equal(summary.independentCount, 2);
 });
 
 test("external target lines reuse aggregation and never average independent results", () => {
@@ -780,4 +895,83 @@ test("unlocated count and selection validity include external nodes", () => {
     [...selectionMatchesForward(model, { kind: "unlocated" })],
     [1],
   );
+});
+
+test("external landing dots aggregate by region across cross-region lines only", () => {
+  const servers: GlobeServerInput[] = [
+    { id: 1, name: "HK-01", status: 1, countryCode: "HK" },
+    { id: 2, name: "US-01", status: 1, countryCode: "US" },
+  ];
+  const segments: GlobeSegmentInput[] = [
+    segment("ext-jp-a", 1, 1, null, {
+      targetManaged: false,
+      targetCountryCode: "JP",
+      targetHost: "198.51.100.12",
+      targetIP: "198.51.100.12",
+      targetPort: 20001,
+      externalNodeId: "ext:198.51.100.12",
+    }),
+    segment("ext-jp-b", 2, 1, null, {
+      targetManaged: false,
+      targetCountryCode: "JP",
+      targetHost: "198.51.100.13",
+      targetIP: "198.51.100.13",
+      targetPort: 20002,
+      externalNodeId: "ext:198.51.100.13",
+    }),
+    segment("managed-us", 3, 1, 2, {
+      targetIP: "203.0.113.9",
+      targetPort: 443,
+    }),
+    segment("ext-us", 4, 1, null, {
+      targetManaged: false,
+      targetCountryCode: "US",
+      targetHost: "198.51.100.33",
+      targetIP: "198.51.100.33",
+      targetPort: 40001,
+      externalNodeId: "ext:198.51.100.33",
+    }),
+    segment("same-region-ext", 5, 1, null, {
+      targetManaged: false,
+      targetCountryCode: "HK",
+      targetHost: "198.51.100.50",
+      targetIP: "198.51.100.50",
+      targetPort: 8080,
+      externalNodeId: "ext:198.51.100.50",
+    }),
+  ];
+  const model = buildGlobeModel({ servers, segments });
+
+  assert.deepEqual(
+    model.regions.map((region) => region.regionCode),
+    ["HK", "US"],
+  );
+  assert.deepEqual(model.externalLandingRegions, ["JP", "US"]);
+  assert.equal(
+    model.lines.filter((line) => line.key === "HK>JP")[0]?.members.length,
+    2,
+  );
+
+  const managedOnly = buildGlobeModel({
+    servers,
+    segments: [segment("managed-only", 1, 1, 2)],
+  });
+
+  assert.deepEqual(managedOnly.externalLandingRegions, []);
+
+  const unlocated = buildGlobeModel({
+    servers: [servers[0]],
+    segments: [
+      segment("unlocated-ext", 1, 1, null, {
+        targetManaged: false,
+        targetCountrySource: "private",
+        targetHost: "10.0.0.8",
+        targetIP: "10.0.0.8",
+        targetPort: 443,
+        externalNodeId: "ext:10.0.0.8",
+      }),
+    ],
+  });
+
+  assert.deepEqual(unlocated.externalLandingRegions, []);
 });

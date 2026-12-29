@@ -113,10 +113,10 @@ python tests/acceptance/frontend_load.py \
 ```bash
 (cd vite-frontend && pnpm install --frozen-lockfile)
 
-# Node 单元测试（87 项）
+# Node 单元测试（91 项）
 (cd vite-frontend && bash -c 'shopt -s globstar nullglob; files=(src/pages/forward/**/*.test.ts src/pages/forward/**/*.test.js src/pages/forward/**/*.test.mjs src/utils/**/*.test.ts); node --experimental-strip-types --test "${files[@]}" scripts/nginx-csp.test.mjs')
 
-# 生产构建与离线演示浏览器检查（7 admin + 3 user 页面；含外部节点、旗帜与端口互联流程）
+# 生产构建与离线演示浏览器检查（7 admin + 3 user 页面；含外部节点、目标类型标签、旗帜光点图例与端口互联流程）
 (cd vite-frontend && pnpm run build)
 (cd vite-frontend && VITE_DEMO=true VITE_BASE=/flzx/demo/ pnpm exec vite build --outDir dist-demo && node scripts/demo/check.mjs dist-demo)
 ```
@@ -126,7 +126,7 @@ Playwright 端到端测试的依赖安装与手动运行方式见 [`tests/e2e/RE
 ```bash
 cd tests/e2e
 
-# 正常组（56 项）：API、导航、完整路径、地球/外部节点、旗帜、权限、大快照与完整 IX 验收
+# 正常组（70 项）：API、导航、完整路径目标类型标签、地球/外部节点光点与图例、旗帜、权限、大快照与完整 IX 验收
 python with_server.py -- pytest test_api.py test_dashboard.py::TestNavigation test_forward_network.py test_network_globe.py test_network_external_details.py test_globe_flags.py test_network_review_regression.py test_user_permissions.py test_ix_acceptance.py
 
 # 首次改密组（13 项）：登录、首次强制改密与初始仪表盘

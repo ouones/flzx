@@ -1002,3 +1002,114 @@ test("multiple manual links share one downstream group and remain traceable", ()
   );
   assert.equal(traceUpstream(sharedData, b.entry.id).entryIds.length, 2);
 });
+
+test("target type follows managed flag, nodeId and linked compatibility", () => {
+  const entryData = {
+    id: "f9-n1-p31001",
+    forwardId: 9,
+    nodeId: 1,
+    nodeName: "HK-01",
+    ip: "192.0.2.1",
+    addresses: ["192.0.2.1"],
+    port: 31001,
+    bindIp: "",
+    wildcard: true,
+    protocols: ["tcp", "udp"],
+    tcpSupported: true,
+  };
+  const cases = [
+    {
+      target: {
+        index: 0,
+        count: 5,
+        host: "198.51.100.1",
+        raw: "198.51.100.1:80",
+        ip: "198.51.100.1",
+        port: 80,
+        kind: "ip" as const,
+        nodeId: null,
+        managed: true,
+      },
+      linkState: "terminal" as const,
+      expected: true,
+    },
+    {
+      target: {
+        index: 1,
+        count: 5,
+        host: "198.51.100.2",
+        raw: "198.51.100.2:81",
+        ip: "198.51.100.2",
+        port: 81,
+        kind: "ip" as const,
+        nodeId: 2,
+      },
+      linkState: "terminal" as const,
+      expected: true,
+    },
+    {
+      target: {
+        index: 2,
+        count: 5,
+        host: "198.51.100.3",
+        raw: "198.51.100.3:82",
+        ip: "198.51.100.3",
+        port: 82,
+        kind: "ip" as const,
+        nodeId: null,
+      },
+      linkState: "linked" as const,
+      expected: true,
+    },
+    {
+      target: {
+        index: 3,
+        count: 5,
+        host: "198.51.100.4",
+        raw: "198.51.100.4:83",
+        ip: "198.51.100.4",
+        port: 83,
+        kind: "ip" as const,
+        nodeId: null,
+        managed: false,
+        externalNodeId: "ext:198.51.100.4",
+      },
+      linkState: "terminal" as const,
+      expected: false,
+    },
+    {
+      target: {
+        index: 4,
+        count: 5,
+        host: "198.51.100.5",
+        raw: "198.51.100.5:84",
+        ip: "198.51.100.5",
+        port: 84,
+        kind: "ip" as const,
+        nodeId: null,
+        managed: false,
+        externalNodeId: "ext:198.51.100.5",
+      },
+      linkState: "linked" as const,
+      expected: false,
+    },
+  ];
+  const segments = cases.map((item, index) =>
+    segment({
+      id: `f9-n1-p31001-t${index}-ip:${item.target.ip}:${item.target.port}`,
+      forwardId: 9,
+      forwardName: "target type rule",
+      entry: entryData,
+      target: item.target,
+      linkState: item.linkState,
+    }),
+  );
+  const model = buildPathModel(snapshot(segments));
+  const branches = model.components[0].levels[0].groups[0].members[0].branches;
+
+  assert.equal(branches.length, cases.length);
+  assert.deepEqual(
+    branches.map((branch) => branch.targetManaged),
+    cases.map((item) => item.expected),
+  );
+});
