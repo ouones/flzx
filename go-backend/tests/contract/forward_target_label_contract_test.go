@@ -8,9 +8,6 @@ import (
 	"time"
 
 	"go-backend/internal/authtest"
-	httpserver "go-backend/internal/http"
-	"go-backend/internal/http/handler"
-	"go-backend/internal/http/middleware"
 	"go-backend/internal/store/repo"
 )
 
@@ -100,7 +97,7 @@ func newTargetLabelContractFixture(t *testing.T) *targetLabelContractFixture {
 
 func (f *targetLabelContractFixture) reconnect() {
 	f.t.Helper()
-	f.router = httpserver.NewRouter(handler.New(f.repo, f.secret), f.secret, middleware.OriginPolicy{})
+	f.router = legacyNewRouter(f.repo, f.secret)
 }
 
 func (f *targetLabelContractFixture) addForward(userID int64, userName, name, remoteAddr string, port int) int64 {

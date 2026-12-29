@@ -20,8 +20,6 @@ import { writeLoginSession } from "@/utils/session";
  */
 export const IS_DEMO = import.meta.env.VITE_DEMO === "true";
 
-export type DemoRole = "admin" | "user";
-
 type Entry = {
   key: string;
   res: { code: number; msg: string; data?: unknown };
@@ -31,20 +29,10 @@ type Fixtures = {
   admin: Record<string, Entry[]>;
 };
 
-export function getDemoRole(): DemoRole {
-  return localStorage.getItem("flzx-demo-role") === "user" ? "user" : "admin";
-}
-export function switchDemoRole(role: DemoRole) {
-  localStorage.setItem("flzx-demo-role", role);
-  // Demo uses HashRouter: move to the role's home route and reload to reset caches.
-  window.location.hash = "#/dashboard";
-  window.location.reload();
-}
-
-function buildDemoStatisticsFlows(
-  role: DemoRole,
-  totals?: { inFlow: number; outFlow: number },
-) {
+function buildDemoStatisticsFlows(totals?: {
+  inFlow: number;
+  outFlow: number;
+}) {
   const now = new Date();
   const currentHour = new Date(
     now.getFullYear(),
@@ -55,9 +43,8 @@ function buildDemoStatisticsFlows(
     0,
     0,
   );
-  const scale = role === "admin" ? 1 : 0.25;
-  const baseIn = 60 * 1024 ** 3 * scale;
-  const baseOut = 110 * 1024 ** 3 * scale;
+  const baseIn = 60 * 1024 ** 3;
+  const baseOut = 110 * 1024 ** 3;
   const targetIn = totals?.inFlow ?? baseIn;
   const targetOut = totals?.outFlow ?? baseOut;
   const waves = Array.from({ length: 24 }, (_, idx) => {
@@ -91,7 +78,6 @@ function buildDemoStatisticsFlows(
 
 function demoTrafficTotals(
   book: Record<string, Entry[]>,
-  role: DemoRole,
   scope?: string,
   id?: number,
 ): { inFlow: number; outFlow: number } {
@@ -106,8 +92,7 @@ function demoTrafficTotals(
     id: number;
     inNodeId?: Array<{ nodeId: number }>;
   }>;
-  const visible =
-    role === "admin" ? forwards : forwards.filter((f) => f.userId === 2);
+  const visible = forwards;
 
   if (scope === "forward") {
     const row = visible.find((f) => f.id === id);
@@ -245,10 +230,7 @@ function formatDemoTargetHostPort(host: string, port: number): string {
   return host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`;
 }
 
-function buildDemoNetworkSnapshot(
-  role: DemoRole,
-  book: Record<string, Entry[]>,
-) {
+function buildDemoNetworkSnapshot(book: Record<string, Entry[]>) {
   const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
     id: number;
     name: string;
@@ -280,8 +262,7 @@ function buildDemoNetworkSnapshot(
     countryCode?: string;
     countrySource?: string;
   }>;
-  const visibleForwards =
-    role === "user" ? forwards.filter((item) => item.userId === 2) : forwards;
+  const visibleForwards = forwards;
   const entryNodeByTunnel = new Map<number, number>();
 
   for (const tunnel of tunnels) {
@@ -297,11 +278,9 @@ function buildDemoNetworkSnapshot(
 
     if (nodeId) entryNodeIds.add(nodeId);
   }
-  // Admins can see every managed server as a real target, including nodes
-  // that are not an entry of any visible rule. Users only see their entry
-  // nodes, matching the panel snapshot scope.
-  const visibleNodeIds =
-    role === "admin" ? new Set(nodes.map((node) => node.id)) : entryNodeIds;
+  // The administrator sees every managed server as a real target, including
+  // nodes that are not an entry of any visible rule.
+  const visibleNodeIds = new Set(nodes.map((node) => node.id));
   const segments = visibleForwards.map((forward) => {
     const nodeId = entryNodeByTunnel.get(forward.tunnelId) ?? 0;
     const node = nodeById.get(nodeId);
@@ -427,16 +406,8 @@ function buildDemoNetworkSnapshot(
   const autoLinkedSegmentIds = new Set(
     links.map((link) => link.upstreamSegmentId),
   );
-  const visibleForwardIds = new Set(visibleForwards.map((item) => item.id));
 
   for (const marker of demoPortLinks) {
-    if (
-      role === "user" &&
-      (!visibleForwardIds.has(marker.upstreamForwardId) ||
-        !visibleForwardIds.has(marker.downstreamForwardId))
-    ) {
-      continue;
-    }
     if (!segmentByEntry.has(marker.downstreamEntryId)) continue;
     for (const segment of linkedSegments) {
       if (
@@ -459,7 +430,7 @@ function buildDemoNetworkSnapshot(
     }
   }
   const visibleNodes = nodes
-    .filter((node) => role === "admin" || visibleNodeIds.has(node.id))
+    .filter((node) => visibleNodeIds.has(node.id))
     .map((node) => ({
       id: node.id,
       name: node.name,
@@ -474,8 +445,8 @@ function buildDemoNetworkSnapshot(
   }
 
   return {
-    revision: `demo-${role}-${fixtures?.recordedAt ?? 0}-${demoPortLinks.map((item) => item.id).join(".")}`,
-    scope: role === "admin" ? "full" : "visible",
+    revision: `demo-${fixtures?.recordedAt ?? 0}-${demoPortLinks.map((item) => item.id).join(".")}`,
+    scope: "full",
     generatedAt: Date.now(),
     nodes: visibleNodes,
     segments: linkedSegments,
@@ -508,11 +479,8 @@ async function answer(config: InternalAxiosRequestConfig) {
   const last = bare.split("/").pop() ?? "";
   const write = isWrite(last);
   const delta = Math.max(0, Date.now() - fixtures.recordedAt);
-  const role = getDemoRole();
 
   if (bare.startsWith("notification/telegram/")) {
-    if (role !== "admin")
-      return { code: 403, msg: "仅限管理员", ts: Date.now() };
     if (bare !== "notification/telegram/get")
       return { code: -1, msg: "演示环境不保存渠道或发送消息", ts: Date.now() };
 
@@ -553,8 +521,6 @@ async function answer(config: InternalAxiosRequestConfig) {
     };
   }
   if (bare === "login/stats") {
-    if (role !== "admin")
-      return { code: 403, msg: "仅限管理员", ts: Date.now() };
     const q = JSON.parse(key || "{}");
     const now = Date.now();
     const sample = {
@@ -624,7 +590,7 @@ async function answer(config: InternalAxiosRequestConfig) {
     return {
       code: 0,
       msg: "操作成功",
-      data: buildDemoNetworkSnapshot(role, book),
+      data: buildDemoNetworkSnapshot(book),
       ts: Date.now(),
     };
   }
@@ -637,7 +603,7 @@ async function answer(config: InternalAxiosRequestConfig) {
     } catch {
       body = {};
     }
-    const snapshot = buildDemoNetworkSnapshot(role, book);
+    const snapshot = buildDemoNetworkSnapshot(book);
 
     if (!body.revision || body.revision !== snapshot.revision) {
       return {
@@ -707,19 +673,17 @@ async function answer(config: InternalAxiosRequestConfig) {
     } catch {
       body = {};
     }
-    const totals = demoTrafficTotals(book, role, body.scope, body.id);
+    const totals = demoTrafficTotals(book, body.scope, body.id);
 
     return {
       code: 0,
       msg: "操作成功",
-      data: buildDemoStatisticsFlows(role, totals),
+      data: buildDemoStatisticsFlows(totals),
       ts: Date.now(),
     };
   }
 
   if (bare === "node/agent-status" || bare === "node/agent-update") {
-    if (role !== "admin")
-      return { code: 403, msg: "仅限管理员", ts: Date.now() };
     const rows = (book["node/list"]?.[0]?.res.data ?? []) as {
       id: number;
       version: string;
@@ -767,15 +731,14 @@ async function answer(config: InternalAxiosRequestConfig) {
     } catch {
       body = {};
     }
-    const snapshot = buildDemoNetworkSnapshot(role, book);
+    const snapshot = buildDemoNetworkSnapshot(book);
     const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
       id: number;
       name: string;
       userId?: number;
       remoteAddr?: string;
     }>;
-    const visibleForwards =
-      role === "user" ? forwards.filter((item) => item.userId === 2) : forwards;
+    const visibleForwards = forwards;
     const upstream = visibleForwards.find(
       (item) => item.id === body.upstreamForwardId,
     );
@@ -886,8 +849,7 @@ async function answer(config: InternalAxiosRequestConfig) {
       userId?: number;
       remoteAddr?: string;
     }>;
-    const visibleForwards =
-      role === "user" ? forwards.filter((item) => item.userId === 2) : forwards;
+    const visibleForwards = forwards;
     const forward = visibleForwards.find((item) => item.id === body.forwardId);
 
     if (!forward) {
@@ -987,8 +949,7 @@ async function answer(config: InternalAxiosRequestConfig) {
         id: number;
         inNodeId?: Array<{ nodeId: number }>;
       }>;
-      const visible =
-        role === "admin" ? forwards : forwards.filter((f) => f.userId === 2);
+      const visible = forwards;
 
       for (const row of cloned.data as Array<Record<string, number>>) {
         const nodeTunnelIds = new Set(
@@ -1002,67 +963,6 @@ async function answer(config: InternalAxiosRequestConfig) {
 
         row.inFlow = matching.reduce((sum, f) => sum + (f.inFlow ?? 0), 0);
         row.outFlow = matching.reduce((sum, f) => sum + (f.outFlow ?? 0), 0);
-      }
-    }
-
-    // Scope forwards & authorized tunnels when browsing as the demo user (xiaoming, id=2).
-    if (role === "user" && Array.isArray(cloned.data)) {
-      if (bare === "forward/list") {
-        cloned.data = (cloned.data as Array<{ userId?: number }>).filter(
-          (item) => item.userId === 2,
-        );
-      } else if (bare === "tunnel/user/tunnel") {
-        cloned.data = (cloned.data as Array<{ id?: number }>).filter(
-          (item) => item.id === 1 || item.id === 2,
-        );
-      }
-    }
-
-    if (
-      bare === "user/package" &&
-      cloned.data &&
-      typeof cloned.data === "object" &&
-      !Array.isArray(cloned.data)
-    ) {
-      const pkg = cloned.data as Record<string, unknown>;
-
-      if (!Array.isArray(pkg.statisticsFlows)) {
-        pkg.statisticsFlows = buildDemoStatisticsFlows("user");
-      }
-      if (!Array.isArray(pkg.tunnelPermissions)) {
-        const pkgTunnels = Array.isArray(pkg.tunnels)
-          ? (pkg.tunnels as Array<{
-              id?: number;
-              tunnelId?: number;
-              tunnelName?: string;
-              name?: string;
-            }>)
-          : [];
-        const userInfo = (pkg.userInfo ?? {}) as {
-          id?: number;
-          expTime?: number;
-          flowResetTime?: number;
-        };
-
-        pkg.tunnelPermissions = pkgTunnels.map((tun, idx) => ({
-          id: idx + 1,
-          userId: userInfo.id ?? 2,
-          tunnelId: tun.tunnelId ?? tun.id ?? idx + 1,
-          tunnelName: tun.tunnelName ?? tun.name ?? `Tunnel ${idx + 1}`,
-          status: 1,
-          tunnelFlow: idx === 0 ? 1 : 2,
-          flow: 100,
-          flowMiB: 102400,
-          flowLimitBytes: 100 * 1024 ** 3,
-          inFlow: idx === 0 ? 12_884_901_888 : 4_294_967_296,
-          outFlow: idx === 0 ? 19_327_352_832 : 6_442_450_944,
-          num: 5,
-          forwardCount: idx === 0 ? 1 : 0,
-          flowResetTime: userInfo.flowResetTime ?? 1,
-          expTime: userInfo.expTime ?? 0,
-          overQuota: false,
-          expired: false,
-        }));
       }
     }
 
@@ -1091,10 +991,7 @@ async function answer(config: InternalAxiosRequestConfig) {
         userId?: number;
         remoteAddr?: string;
       }>;
-      const visibleForwards =
-        role === "user"
-          ? forwards.filter((item) => item.userId === 2)
-          : forwards;
+      const visibleForwards = forwards;
       const upstream = visibleForwards.find(
         (item) => item.id === body.upstreamForwardId,
       );
@@ -1166,7 +1063,7 @@ async function answer(config: InternalAxiosRequestConfig) {
           ts: Date.now(),
         };
       }
-      const snapshot = buildDemoNetworkSnapshot(role, book);
+      const snapshot = buildDemoNetworkSnapshot(book);
       const targetSegments = snapshot.segments.filter(
         (segment) =>
           segment.forwardId === upstream.id &&
@@ -1259,35 +1156,12 @@ async function answer(config: InternalAxiosRequestConfig) {
           ts: Date.now(),
         };
       }
-      if (role === "user") {
-        const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
-          id: number;
-          userId?: number;
-        }>;
-        const visibleIds = new Set(
-          forwards.filter((item) => item.userId === 2).map((item) => item.id),
-        );
-
-        if (
-          !visibleIds.has(target.upstreamForwardId) ||
-          !visibleIds.has(target.downstreamForwardId)
-        ) {
-          return {
-            code: -1,
-            msg: "端口互联标记不存在",
-            data: null,
-            ts: Date.now(),
-          };
-        }
-      }
       demoPortLinks = demoPortLinks.filter((item) => item.id !== body.id);
 
       return { code: 0, msg: "操作成功", data: null, ts: Date.now() };
     }
 
     if (bare === "node/delete" || bare === "node/batch-delete") {
-      if (role !== "admin")
-        return { code: 403, msg: "仅限管理员", ts: Date.now() };
       const { ids, uninstall } = JSON.parse(key);
       const count = new Set(ids).size;
 
@@ -1344,13 +1218,12 @@ const demoAdapter: AxiosAdapter = async (config) => {
 /** Answers the API in the browser and signs in as the demo admin. */
 export function installDemo() {
   axios.defaults.adapter = demoAdapter;
-  const admin = getDemoRole() === "admin";
 
   writeLoginSession(
     {
-      userId: admin ? 1 : 2,
-      role_id: admin ? 0 : 1,
-      name: admin ? "admin_user" : "xiaoming",
+      userId: 1,
+      role_id: 0,
+      name: "admin_user",
       expiresAt: 4102444800000,
     },
     false,

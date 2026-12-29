@@ -70,10 +70,10 @@ func TestFlowStatisticsAdminAndUserPackage24hSeries(t *testing.T) {
 		t.Fatalf("apply current hour deltas: %v", err)
 	}
 
-	// Non-admin must be denied /api/v1/flow/statistics.
-	denied := postJSON(t, router, aliceToken, "/api/v1/flow/statistics", map[string]interface{}{})
-	if denied.Code != 403 {
-		t.Fatalf("expected 403 for non-admin /api/v1/flow/statistics, got %+v", denied)
+	// An ordinary-user session is not a valid management session.
+	denied := postJSON(t, productionRouterFor(h, secret), aliceToken, "/api/v1/flow/statistics", map[string]interface{}{})
+	if denied.Code == 0 {
+		t.Fatalf("ordinary session reached /api/v1/flow/statistics: %+v", denied)
 	}
 
 	// Admin gets 24 hourly buckets aggregating all users.

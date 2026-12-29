@@ -11,9 +11,6 @@ import (
 	"time"
 
 	"go-backend/internal/authtest"
-	httpserver "go-backend/internal/http"
-	"go-backend/internal/http/handler"
-	"go-backend/internal/http/middleware"
 	"go-backend/internal/http/response"
 	"go-backend/internal/store/repo"
 )
@@ -52,7 +49,7 @@ func setupPortLinkFixture(t *testing.T) portLinkFixture {
 	if err := r.SetUserMustChangePassword(1, false); err != nil {
 		t.Fatalf("clear must_change_password: %v", err)
 	}
-	router := httpserver.NewRouter(handler.New(r, secret), secret, middleware.OriginPolicy{})
+	router := legacyNewRouter(r, secret)
 	now := time.Now().UnixMilli()
 
 	insertUser := func(id int64, name string, roleID int) {

@@ -32,12 +32,6 @@ import {
   resetNodeFlow,
 } from "@/api";
 import { PageLoadingState } from "@/components/page-state";
-import { NetworkGlobe } from "@/components/globe/network-globe";
-import {
-  buildGlobeModel,
-  selectionMatchesServer,
-} from "@/components/globe/model";
-import { useGlobeSelection } from "@/components/globe/use-globe-selection";
 import { ActionSheet } from "@/components/action-sheet";
 import {
   ResetTrafficModal,
@@ -81,11 +75,6 @@ import {
   useCachedState,
 } from "@/hooks/use-cached-state";
 import { useVisiblePolling } from "@/hooks/use-visible-polling";
-import { useNetworkSnapshot } from "@/hooks/use-network-snapshot";
-import {
-  snapshotNeedsSyncForAnyNode,
-  snapshotNeedsSyncForNode,
-} from "@/utils/network-snapshot-sync";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
 import { loadStoredOrder, saveOrder } from "@/utils/order-storage";
 import { Node, NodeForm, NodeFilterMode } from "@/pages/node/types";
@@ -154,8 +143,6 @@ export default function NodePage({
   onEditorChange?: (open: boolean) => void;
 }) {
   const { t: tr } = useI18n();
-  const { snapshot: networkSnapshot, reload: reloadNetworkSnapshot } =
-    useNetworkSnapshot();
   // A revisit shows the last data at once and reloads in the background;
   // live metrics then arrive over the WebSocket as usual.
   const [nodeList, setNodeList] = useCachedState<Node[]>(PAGE, "nodes", []);
@@ -628,10 +615,6 @@ export default function NodePage({
     setDeleteLoading(true);
     try {
       const deletedNodeId = nodeToDelete.id;
-      const shouldSyncSnapshot = snapshotNeedsSyncForNode(
-        networkSnapshot,
-        deletedNodeId,
-      );
       const res = await deleteNode(deletedNodeId, uninstall);
 
       if (res.code === 0) {
@@ -649,7 +632,6 @@ export default function NodePage({
         setNodeList((prev) => prev.filter((n) => n.id !== deletedNodeId));
         setDeleteModalOpen(false);
         setNodeToDelete(null);
-        if (shouldSyncSnapshot) void reloadNetworkSnapshot();
       } else {
         toast.error(res.msg || "删除失败");
       }
@@ -715,11 +697,6 @@ export default function NodePage({
 
     try {
       const edit = editSnapshot ? nodeEditPayload(form, editSnapshot) : null;
-      const shouldSyncSnapshot = snapshotNeedsSyncForNode(
-        networkSnapshot,
-        edit?.id ?? 0,
-        !edit,
-      );
       const res = edit
         ? await updateNode(edit)
         : await createNode({ id: form.id, ...nodeFields(form) });
@@ -751,7 +728,6 @@ export default function NodePage({
         } else {
           void loadNodes();
         }
-        if (shouldSyncSnapshot) void reloadNetworkSnapshot();
       } else {
         toast.error(res.msg || (isEdit ? "更新失败" : "创建失败"));
       }
@@ -890,10 +866,6 @@ export default function NodePage({
   const handleBatchDelete = async (uninstall: boolean) => {
     if (selectedIds.size === 0) return;
     const deletingIds = Array.from(selectedIds);
-    const shouldSyncSnapshot = snapshotNeedsSyncForAnyNode(
-      networkSnapshot,
-      deletingIds,
-    );
 
     setBatchLoading(true);
     try {
@@ -902,7 +874,6 @@ export default function NodePage({
       const r = res.data;
 
       if (res.code === 0) {
-        if (shouldSyncSnapshot) void reloadNetworkSnapshot();
         const parts = [`已删除 ${r.deleted} 个服务器`];
 
         if (r.failed) parts.push(`${r.failed} 个删除失败`);
@@ -1058,26 +1029,6 @@ export default function NodePage({
     [sortedNodes, agentById, agentOverview],
   );
 
-  const globeModel = useMemo(
-    () =>
-      buildGlobeModel({
-        servers: localNodes.map((node) => ({
-          id: node.id,
-          name: node.name,
-          status: node.connectionStatus === "online" ? 1 : 0,
-          countryCode: node.countryCode,
-          countrySource: node.countrySource,
-        })),
-        externalNodes: networkSnapshot?.externalNodes ?? [],
-        segments: networkSnapshot?.segments ?? [],
-        results: networkSnapshot?.results ?? {},
-      }),
-    [localNodes, networkSnapshot?.segments, networkSnapshot?.results],
-  );
-
-  const { globeSelection: activeGlobeSelection, setGlobeSelection } =
-    useGlobeSelection(globeModel);
-
   const filteredLocalNodes = useMemo(() => {
     const keywordFiltered = filterNodesByKeyword(
       localNodes,
@@ -1096,36 +1047,27 @@ export default function NodePage({
       return true;
     });
 
-    const filteredByMode =
-      nodeFilterMode === "all"
-        ? keywordFiltered
-        : keywordFiltered.filter((node) => {
-            const expiryMeta = getNodeExpiryMeta(
-              node.expiryTime,
-              node.renewalCycle,
-            );
+    return nodeFilterMode === "all"
+      ? keywordFiltered
+      : keywordFiltered.filter((node) => {
+          const expiryMeta = getNodeExpiryMeta(
+            node.expiryTime,
+            node.renewalCycle,
+          );
 
-            switch (nodeFilterMode) {
-              case "expiringSoon":
-                return expiryMeta.state === "expiringSoon";
-              case "expired":
-                return expiryMeta.state === "expired";
-              case "withExpiry":
-                return getNodeReminderEnabled(node);
-              default:
-                return true;
-            }
-          });
-
-    if (!activeGlobeSelection) return filteredByMode;
-
-    return filteredByMode.filter((node) =>
-      selectionMatchesServer(globeModel, activeGlobeSelection, node.id),
-    );
+          switch (nodeFilterMode) {
+            case "expiringSoon":
+              return expiryMeta.state === "expiringSoon";
+            case "expired":
+              return expiryMeta.state === "expired";
+            case "withExpiry":
+              return getNodeReminderEnabled(node);
+            default:
+              return true;
+          }
+        });
   }, [
-    activeGlobeSelection,
     filterNodesByKeyword,
-    globeModel,
     localNodes,
     localSearchKeyword,
     nodeFilterMode,
@@ -1227,10 +1169,7 @@ export default function NodePage({
   const hasKeywordSearch = currentSearchKeyword.trim().length > 0;
   const hasActiveFilters = nodeFilterMode !== "all" || statusFilter !== "all";
   const isDisplayFiltered =
-    hasKeywordSearch ||
-    hasActiveFilters ||
-    activeGlobeSelection !== null ||
-    sortMode !== "manual";
+    hasKeywordSearch || hasActiveFilters || sortMode !== "manual";
 
   const sortableNodeIds = useMemo(
     () => displayNodes.map((n) => n.id),
@@ -1424,14 +1363,6 @@ export default function NodePage({
         </div>
       )}
 
-      <NetworkGlobe
-        className="mb-3"
-        model={globeModel}
-        pageKey="node"
-        selection={activeGlobeSelection}
-        onSelectionChange={setGlobeSelection}
-      />
-
       {/* A connection that comes up within a moment needs no notice. */}
       {!wsConnected && !wsStarting && (
         <Alert
@@ -1461,21 +1392,15 @@ export default function NodePage({
         <EmptyHint
           action={
             isDisplayFiltered
-              ? activeGlobeSelection
-                ? {
-                    key: "clear-globe",
-                    label: tr("清除地图条件"),
-                    onPress: () => setGlobeSelection(null),
-                  }
-                : {
-                    key: "reset",
-                    label: tr("清空条件"),
-                    onPress: () => {
-                      setLocalSearchKeyword("");
-                      setStatusFilter("all");
-                      resetNodeFilterMode();
-                    },
-                  }
+              ? {
+                  key: "reset",
+                  label: tr("清空条件"),
+                  onPress: () => {
+                    setLocalSearchKeyword("");
+                    setStatusFilter("all");
+                    resetNodeFilterMode();
+                  },
+                }
               : undefined
           }
           text={isDisplayFiltered ? tr("没有匹配的服务器") : tr("暂无服务器")}

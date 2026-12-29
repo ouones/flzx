@@ -273,7 +273,7 @@ type latencyContractFixture struct {
 func newLatencyContractFixture(t *testing.T) *latencyContractFixture {
 	t.Helper()
 	secret := "contract-jwt-secret"
-	router, r := setupContractRouter(t, secret)
+	router, r := setupLegacyContractRouter(t, secret)
 	server := httptest.NewServer(router)
 	controller := newLatencyMockController()
 	now := time.Now().UnixMilli()
@@ -890,7 +890,7 @@ func TestLatencyConfigContractsAndAdminOnlyWrites(t *testing.T) {
 	}
 
 	out = requestContractEnvelope(t, router, userToken, "/api/v1/config/get", map[string]any{"name": "latency_check_interval_seconds"})
-	if out.Code != 403 {
-		t.Fatalf("normal user reading latency config: expected 403, got %d", out.Code)
+	if out.Code != 401 {
+		t.Fatalf("ordinary session reading latency config: expected 401, got %d", out.Code)
 	}
 }

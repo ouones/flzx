@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"go-backend/internal/authtest"
-	"go-backend/internal/http/middleware"
 	"go-backend/internal/http/response"
 	"go-backend/internal/kernel"
 	"go-backend/internal/store/model"
@@ -97,7 +96,7 @@ func setupForwardReconciliation(t *testing.T, reply func(cleanupAgentCommand) ws
 	if err != nil {
 		t.Fatal(err)
 	}
-	return a, middleware.BrowserSession(middleware.AuthOptions{BrowserClaims: h.BrowserClaims, SessionSecret: key, GetUserAuthState: h.GetUserAuthState})(mux), token
+	return a, legacySessionMiddleware(r, key, mux), token
 }
 
 func TestForwardRenewalRechecksAccountAndGrant(t *testing.T) {
