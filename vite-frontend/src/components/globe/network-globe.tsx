@@ -429,7 +429,13 @@ export function NetworkGlobe({
           >
             <Suspense
               fallback={
-                <div className="px-3 py-6 text-center text-xs text-muted-data sm:px-4">
+                <div
+                  className={`flex w-full items-center justify-center text-xs text-muted-data ${
+                    size === "large"
+                      ? "aspect-[1000/480] max-h-[470px] min-h-[260px]"
+                      : "aspect-[1000/480] max-h-[320px] min-h-[220px]"
+                  }`}
+                >
                   {t("正在加载地图...")}
                 </div>
               }

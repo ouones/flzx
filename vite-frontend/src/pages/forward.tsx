@@ -3,6 +3,7 @@ import type { Forward, Node, Tunnel } from "@/pages/forward/types";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
+import { useLocation, useNavigate } from "react-router-dom";
 import { GitBranch, List, Table2 } from "lucide-react";
 
 import {
@@ -20,6 +21,7 @@ import { NetworkGlobe } from "@/components/globe/network-globe";
 import {
   buildGlobeModel,
   isGlobeSelectionValid,
+  resolveGlobeSelection,
   selectionMatchesForward,
   type GlobeSelection,
 } from "@/components/globe/model";
@@ -39,6 +41,7 @@ import {
 } from "@/hooks/use-cached-state";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
 import { useNetworkSnapshot } from "@/hooks/use-network-snapshot";
+import { useVisiblePolling } from "@/hooks/use-visible-polling";
 import { useI18n } from "@/i18n";
 import {
   AddressListModal,
@@ -91,6 +94,8 @@ const PAGE = "forward";
 
 export default function ForwardPage() {
   const { t: tr } = useI18n();
+  const location = useLocation();
+  const navigate = useNavigate();
   const tokenUserId = getUserId();
   const tokenRoleId = getRoleId();
   const isAdmin = tokenRoleId === 0;
@@ -138,12 +143,16 @@ export default function ForwardPage() {
       }),
     [networkSnapshot],
   );
+  const activeGlobeSelection = useMemo(
+    () => resolveGlobeSelection(globeModel, globeSelection),
+    [globeModel, globeSelection],
+  );
   const globeForwardIds = useMemo(
     () =>
-      globeSelection
-        ? selectionMatchesForward(globeModel, globeSelection)
+      activeGlobeSelection
+        ? selectionMatchesForward(globeModel, activeGlobeSelection)
         : null,
-    [globeModel, globeSelection],
+    [activeGlobeSelection, globeModel],
   );
 
   useEffect(() => {
@@ -175,6 +184,26 @@ export default function ForwardPage() {
     [],
   );
   const [sheetForwardId, setSheetForwardId] = useState<number | null>(null);
+  const requestedForwardId = (location.state as { forwardId?: number } | null)
+    ?.forwardId;
+
+  useEffect(() => {
+    if (!requestedForwardId || loading) return;
+    const target = forwards.find((item) => item.id === requestedForwardId);
+
+    if (target) setSheetForwardId(target.id);
+    navigate(`${location.pathname}${location.search}`, {
+      replace: true,
+      state: null,
+    });
+  }, [
+    forwards,
+    loading,
+    location.pathname,
+    location.search,
+    navigate,
+    requestedForwardId,
+  ]);
   const [markForward, setMarkForward] = useState<Forward | null>(null);
   const [pendingUnmarkMarker, setPendingUnmarkMarker] =
     useState<PortLinkMarkerInfo | null>(null);
@@ -262,6 +291,11 @@ export default function ForwardPage() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useVisiblePolling(
+    useCallback(() => refreshForwardList(false, false), [refreshForwardList]),
+    15_000,
+  );
 
   const {
     compactMode,
@@ -700,7 +734,7 @@ export default function ForwardPage() {
         model={globeModel}
         pageKey="forward"
         scope={networkSnapshot?.scope}
-        selection={globeSelection}
+        selection={activeGlobeSelection}
         onSelectionChange={setGlobeSelection}
       />
 
@@ -711,14 +745,19 @@ export default function ForwardPage() {
         />
       ) : sortedForwards.length === 0 ? (
         <EmptyHint
-          action={{
-            key: "reset",
-            label: tr("清空条件"),
-            onPress: () => {
-              resetSearchParams();
-              setGlobeSelection(null);
-            },
-          }}
+          action={
+            activeGlobeSelection
+              ? {
+                  key: "clear-globe",
+                  label: tr("清除地图条件"),
+                  onPress: () => setGlobeSelection(null),
+                }
+              : {
+                  key: "reset",
+                  label: tr("清空条件"),
+                  onPress: resetSearchParams,
+                }
+          }
           text={tr("没有匹配的规则")}
         />
       ) : viewMode === "path" ? (

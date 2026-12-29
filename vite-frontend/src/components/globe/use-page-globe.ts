@@ -2,7 +2,11 @@ import type { GlobeModel, GlobeSelection } from "./model.ts";
 
 import { useEffect, useMemo, useState } from "react";
 
-import { buildGlobeModel, isGlobeSelectionValid } from "./model.ts";
+import {
+  buildGlobeModel,
+  isGlobeSelectionValid,
+  resolveGlobeSelection,
+} from "./model.ts";
 
 import { useNetworkSnapshot } from "@/hooks/use-network-snapshot";
 import { getRoleId, getUserId } from "@/utils/session";
@@ -43,10 +47,15 @@ export function usePageGlobe() {
     }
   }, [globeModel, globeSelection, networkSnapshot]);
 
+  const effectiveSelection = useMemo(
+    () => resolveGlobeSelection(globeModel, globeSelection),
+    [globeModel, globeSelection],
+  );
+
   return {
     networkSnapshot,
     globeModel,
-    globeSelection,
+    globeSelection: effectiveSelection,
     setGlobeSelection,
   };
 }

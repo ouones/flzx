@@ -35,6 +35,7 @@ import { NetworkGlobe } from "@/components/globe/network-globe";
 import {
   buildGlobeModel,
   isGlobeSelectionValid,
+  resolveGlobeSelection,
   selectionMatchesServer,
   type GlobeSelection,
 } from "@/components/globe/model";
@@ -1016,6 +1017,11 @@ export default function NodePage({
     [localNodes, networkSnapshot?.segments, networkSnapshot?.results],
   );
 
+  const activeGlobeSelection = useMemo(
+    () => resolveGlobeSelection(globeModel, globeSelection),
+    [globeModel, globeSelection],
+  );
+
   useEffect(() => {
     setGlobeSelection(null);
   }, [tokenUserId, tokenRoleId]);
@@ -1066,15 +1072,15 @@ export default function NodePage({
             }
           });
 
-    if (!globeSelection) return filteredByMode;
+    if (!activeGlobeSelection) return filteredByMode;
 
     return filteredByMode.filter((node) =>
-      selectionMatchesServer(globeModel, globeSelection, node.id),
+      selectionMatchesServer(globeModel, activeGlobeSelection, node.id),
     );
   }, [
+    activeGlobeSelection,
     filterNodesByKeyword,
     globeModel,
-    globeSelection,
     localNodes,
     localSearchKeyword,
     nodeFilterMode,
@@ -1178,7 +1184,7 @@ export default function NodePage({
   const isDisplayFiltered =
     hasKeywordSearch ||
     hasActiveFilters ||
-    globeSelection !== null ||
+    activeGlobeSelection !== null ||
     sortMode !== "manual";
 
   const sortableNodeIds = useMemo(
@@ -1377,7 +1383,7 @@ export default function NodePage({
         className="mb-3"
         model={globeModel}
         pageKey="node"
-        selection={globeSelection}
+        selection={activeGlobeSelection}
         onSelectionChange={setGlobeSelection}
       />
 
@@ -1408,6 +1414,25 @@ export default function NodePage({
         />
       ) : displayNodes.length === 0 ? (
         <EmptyHint
+          action={
+            isDisplayFiltered
+              ? activeGlobeSelection
+                ? {
+                    key: "clear-globe",
+                    label: tr("清除地图条件"),
+                    onPress: () => setGlobeSelection(null),
+                  }
+                : {
+                    key: "reset",
+                    label: tr("清空条件"),
+                    onPress: () => {
+                      setLocalSearchKeyword("");
+                      setStatusFilter("all");
+                      resetNodeFilterMode();
+                    },
+                  }
+              : undefined
+          }
           text={isDisplayFiltered ? tr("没有匹配的服务器") : tr("暂无服务器")}
         />
       ) : viewMode === "table" ? (

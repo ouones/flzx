@@ -1079,14 +1079,8 @@ test("#29 marker and region filters aggregate visible members and keep line pare
     ["hk-us-managed"],
   );
   assert.deepEqual(selectionParent(nested), parent);
-  assert.equal(
-    selectionParent({ kind: "line", from: "HK", to: "US" }),
-    null,
-  );
-  assert.deepEqual(
-    [...selectionMatchesForward(model, nested)].sort(),
-    [101],
-  );
+  assert.equal(selectionParent({ kind: "line", from: "HK", to: "US" }), null);
+  assert.deepEqual([...selectionMatchesForward(model, nested)].sort(), [101]);
   assert.deepEqual(
     [
       ...selectionMatchesForward(model, {
@@ -1146,4 +1140,102 @@ test("#29 shared probe keeps one result while independent equal values keep coun
     [42, 42],
   );
   assert.equal(formatGlobeLineSummary(independentSummary), "2 条线路");
+});
+
+test("#30 line selection with parent is invalid when no member intersects the parent", () => {
+  const baseSegments = (includeExternal: boolean) => [
+    segment("hk-us-managed", 1, 1, 4, {
+      targetCountryCode: "US",
+      targetIP: "203.0.113.9",
+      targetPort: 22001,
+    }),
+    ...(includeExternal
+      ? [
+          segment("hk-us-external", 2, 2, 4, {
+            targetManaged: false,
+            targetCountryCode: "US",
+            targetHost: "198.51.100.20",
+            targetIP: "198.51.100.20",
+            targetPort: 443,
+            externalNodeId: "ext:198.51.100.20",
+          }),
+        ]
+      : []),
+    // Keeps the line HK>US alive, the US external region present and the
+    // saved parent server/region individually valid after member removal.
+    segment("jp-us-external", 3, 3, 4, {
+      targetManaged: false,
+      targetCountryCode: "US",
+      targetHost: "198.51.100.21",
+      targetIP: "198.51.100.21",
+      targetPort: 443,
+      externalNodeId: "ext:198.51.100.21",
+    }),
+    segment("hk-jp-managed", 4, 1, 3, {
+      targetCountryCode: "JP",
+      targetIP: "198.51.100.8",
+      targetPort: 22002,
+    }),
+    segment("hk-us-server-2", 5, 2, 4, {
+      targetCountryCode: "US",
+      targetIP: "203.0.113.9",
+      targetPort: 22003,
+    }),
+  ];
+  const parentCases = [
+    {
+      parent: {
+        kind: "region" as const,
+        regionCode: "US",
+        marker: "external" as const,
+      },
+      retainedForwardId: 2,
+    },
+    {
+      parent: { kind: "server" as const, serverId: 2 },
+      retainedForwardId: 5,
+    },
+  ];
+
+  for (const item of parentCases) {
+    const beforeSegments = baseSegments(true);
+    const before = buildGlobeModel({ servers, segments: beforeSegments });
+    const lineSelection = {
+      kind: "line" as const,
+      from: "HK",
+      to: "US",
+      parent: item.parent,
+    };
+
+    assert.equal(isGlobeSelectionValid(before, lineSelection), true);
+    const beforeForwards = [
+      ...selectionMatchesForward(before, lineSelection),
+    ].sort();
+
+    assert.ok(beforeForwards.includes(item.retainedForwardId));
+
+    const afterSegments = beforeSegments.filter(
+      (seg) => seg.id !== "hk-us-external" && seg.id !== "hk-us-server-2",
+    );
+    const after = buildGlobeModel({ servers, segments: afterSegments });
+
+    assert.ok(
+      after.lines.some((line) => line.key === "HK>US"),
+      "line HK>US itself must remain",
+    );
+    assert.equal(
+      after.lines
+        .find((line) => line.key === "HK>US")!
+        .members.map((member) => member.segmentId)
+        .join(","),
+      "hk-us-managed",
+    );
+    assert.equal(
+      isGlobeSelectionValid(after, item.parent),
+      true,
+      "parent selection alone must remain valid",
+    );
+    assert.equal(isGlobeSelectionValid(after, lineSelection), false);
+    assert.deepEqual([...selectionMatchesForward(after, lineSelection)], []);
+  }
 });

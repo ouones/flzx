@@ -7,6 +7,7 @@ import type {
 } from "../globe/model.ts";
 
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 
 import {
   formatGlobeGroupResult,
@@ -31,6 +32,7 @@ import { useI18n } from "@/i18n";
 import { countryDisplayName, regionName } from "@/lib/regions";
 import { MAX_GLOBE_DETAIL_MEMBERS } from "@/lib/render-limit";
 import { formatHostPort } from "@/pages/forward/path-view";
+import { getRoleId } from "@/utils/session";
 
 export interface MapSidePanelProps {
   model: GlobeModel;
@@ -96,6 +98,8 @@ export default function MapSidePanel({
   size = "compact",
 }: MapSidePanelProps) {
   const { t } = useI18n();
+  const navigate = useNavigate();
+  const canOpenServerPage = getRoleId() === 0;
   const [managedGroupOpen, setManagedGroupOpen] = useState(true);
   const [externalGroupOpen, setExternalGroupOpen] = useState(true);
   const selectedRegionCode =
@@ -215,32 +219,61 @@ export default function MapSidePanel({
     model.servers.find((server) => server.id === serverId)?.name ??
     `#${serverId}`;
 
+  const openServerPage = (serverId: number) => {
+    navigate("/node", { state: { editNodeId: serverId } });
+  };
+  const openForwardPage = (forwardId: number) => {
+    navigate("/forward", { state: { forwardId } });
+  };
+
   const serverButton = (server: (typeof model.servers)[number]) => (
-    <button
+    <div
       key={server.id}
-      className="flex w-full items-center justify-between gap-2 rounded-lg border border-divider px-2 py-1.5 text-left text-xs transition-colors hover:bg-default-100"
-      data-globe-server={server.id}
-      data-globe-server-status={server.offline ? "offline" : "online"}
-      type="button"
-      onClick={() => onSelectionChange({ kind: "server", serverId: server.id })}
+      className="flex items-center gap-1 rounded-lg border border-divider pr-1"
+      data-globe-server-row={server.id}
     >
-      <span className="min-w-0 truncate font-medium text-foreground">
-        {server.name}
-      </span>
-      <span className="flex shrink-0 items-center gap-1 text-[0.65rem] text-muted-data">
-        <span
-          className={server.offline ? "text-danger" : "text-success"}
-          data-testid="globe-server-status"
-        >
-          {server.offline ? t("离线") : t("在线")}
+      <button
+        className="flex min-w-0 flex-1 items-center justify-between gap-2 px-2 py-1.5 text-left text-xs transition-colors hover:bg-default-100"
+        data-globe-server={server.id}
+        data-globe-server-status={server.offline ? "offline" : "online"}
+        type="button"
+        onClick={() =>
+          onSelectionChange({ kind: "server", serverId: server.id })
+        }
+      >
+        <span className="min-w-0 truncate font-medium text-foreground">
+          {server.name}
         </span>
-        {server.regionCode ? (
-          <span>{regionName(server.regionCode)}</span>
-        ) : (
-          <span>{t("未定位")}</span>
-        )}
-      </span>
-    </button>
+        <span className="flex shrink-0 items-center gap-1 text-[0.65rem] text-muted-data">
+          <span
+            className={server.offline ? "text-danger" : "text-success"}
+            data-testid="globe-server-status"
+          >
+            {server.offline ? t("离线") : t("在线")}
+          </span>
+          {server.regionCode ? (
+            <span>{regionName(server.regionCode)}</span>
+          ) : (
+            <span>{t("未定位")}</span>
+          )}
+        </span>
+      </button>
+      {canOpenServerPage && (
+        <button
+          aria-label={t("打开服务器 {name}", { name: server.name })}
+          className="shrink-0 rounded-md px-1.5 py-1 text-[0.62rem] text-primary transition-colors hover:bg-default-100"
+          data-globe-open-server={server.id}
+          data-testid="globe-open-server"
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            openServerPage(server.id);
+          }}
+        >
+          {t("打开服务器")}
+        </button>
+      )}
+    </div>
   );
 
   const externalNodeItem = (
@@ -642,20 +675,36 @@ export default function MapSidePanel({
               ? regionName(selectedServer.regionCode)
               : t("未定位")}
           </div>
-          {selectedServer.regionCode && (
-            <button
-              className="rounded-md border border-divider px-2 py-1 text-[0.7rem] text-default-700 transition-colors hover:bg-default-100"
-              type="button"
-              onClick={() =>
-                onSelectionChange({
-                  kind: "region",
-                  regionCode: selectedServer.regionCode!,
-                })
-              }
-            >
-              {t("返回地区")} {selectedRegionOfServer?.name}
-            </button>
-          )}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {selectedServer.regionCode && (
+              <button
+                className="rounded-md border border-divider px-2 py-1 text-[0.7rem] text-default-700 transition-colors hover:bg-default-100"
+                type="button"
+                onClick={() =>
+                  onSelectionChange({
+                    kind: "region",
+                    regionCode: selectedServer.regionCode!,
+                  })
+                }
+              >
+                {t("返回地区")} {selectedRegionOfServer?.name}
+              </button>
+            )}
+            {canOpenServerPage && (
+              <button
+                aria-label={t("打开服务器 {name}", {
+                  name: selectedServer.name,
+                })}
+                className="rounded-md border border-primary/40 px-2 py-1 text-[0.7rem] text-primary transition-colors hover:bg-primary/5"
+                data-globe-open-server={selectedServer.id}
+                data-testid="globe-server-open"
+                type="button"
+                onClick={() => openServerPage(selectedServer.id)}
+              >
+                {t("打开服务器")}
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -858,9 +907,43 @@ export default function MapSidePanel({
                             {t("端口")} {member.targetPort || "—"}
                           </span>
                         </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[0.62rem] text-muted-data">
+                        <div className="mt-0.5 flex flex-wrap items-center justify-between gap-x-1.5 gap-y-0.5 text-[0.62rem] text-muted-data">
                           <span data-testid="globe-line-member-reason">
                             {t("原因")}：{memberReasonText(member)}
+                          </span>
+                          <span className="flex shrink-0 items-center gap-1">
+                            {canOpenServerPage && (
+                              <button
+                                aria-label={t("打开服务器 {name}", {
+                                  name: serverName(member.sourceServerId),
+                                })}
+                                className="rounded px-1.5 py-0.5 text-[0.62rem] text-primary hover:bg-default-100"
+                                data-globe-open-server={member.sourceServerId}
+                                data-testid="globe-open-server"
+                                type="button"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  openServerPage(member.sourceServerId);
+                                }}
+                              >
+                                {t("打开服务器")}
+                              </button>
+                            )}
+                            <button
+                              aria-label={t("打开规则 {name}", {
+                                name: member.forwardName,
+                              })}
+                              className="rounded px-1.5 py-0.5 text-[0.62rem] text-primary hover:bg-default-100"
+                              data-globe-open-forward={member.forwardId}
+                              data-testid="globe-open-forward"
+                              type="button"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                openForwardPage(member.forwardId);
+                              }}
+                            >
+                              {t("打开规则")}
+                            </button>
                           </span>
                         </div>
                       </li>

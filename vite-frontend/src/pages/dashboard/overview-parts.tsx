@@ -152,7 +152,9 @@ export function ForwardSummary({
                 className="flex w-full items-center gap-2 border-t border-divider/80 py-2.5 text-left text-sm transition-colors hover:bg-default-50"
                 title={`${f.name} → ${f.remoteAddr || f.tunnelName || "-"}`}
                 type="button"
-                onClick={() => navigate("/forward")}
+                onClick={() =>
+                  navigate("/forward", { state: { forwardId: f.id } })
+                }
               >
                 <span
                   className={`h-2 w-2 shrink-0 rounded-full ${

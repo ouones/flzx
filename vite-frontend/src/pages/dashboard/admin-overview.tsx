@@ -655,7 +655,9 @@ export function AdminOverview() {
                       className="group block w-full py-1.5 text-left"
                       title={f.name}
                       type="button"
-                      onClick={() => navigate("/forward")}
+                      onClick={() =>
+                        navigate("/forward", { state: { forwardId: f.id } })
+                      }
                     >
                       <div className="flex items-center justify-between gap-2 text-[13px]">
                         <span className="min-w-0 truncate font-medium text-foreground">

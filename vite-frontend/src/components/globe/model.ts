@@ -878,15 +878,31 @@ export function isGlobeSelectionValid(
     return model.servers.some((server) => server.id === selection.serverId);
   }
   if (selection.kind === "line") {
-    return (
-      model.lines.some(
-        (line) => line.from === selection.from && line.to === selection.to,
-      ) &&
-      (!selection.parent || isGlobeSelectionValid(model, selection.parent))
+    const line = model.lines.find(
+      (item) => item.from === selection.from && item.to === selection.to,
     );
+
+    if (!line) return false;
+    if (
+      !line.members.some((member) => segmentMatchesSelection(member, selection))
+    ) {
+      return false;
+    }
+
+    return !selection.parent || isGlobeSelectionValid(model, selection.parent);
   }
 
   return unlocatedNodeCount(model) > 0;
+}
+
+/** Returns the selection only while it still matches visible model data. */
+export function resolveGlobeSelection(
+  model: GlobeModel,
+  selection: GlobeSelection | null,
+): GlobeSelection | null {
+  if (!selection) return null;
+
+  return isGlobeSelectionValid(model, selection) ? selection : null;
 }
 
 export function selectionMatchesServer(

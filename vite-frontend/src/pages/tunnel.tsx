@@ -33,10 +33,12 @@ import { NetworkGlobe } from "@/components/globe/network-globe";
 import {
   buildGlobeModel,
   isGlobeSelectionValid,
+  resolveGlobeSelection,
   selectionMatchesTunnelIds,
   type GlobeSelection,
 } from "@/components/globe/model";
 import { useNetworkSnapshot } from "@/hooks/use-network-snapshot";
+import { useVisiblePolling } from "@/hooks/use-visible-polling";
 import { Checkbox } from "@/shadcn-bridge/heroui/checkbox";
 import { Chip } from "@/shadcn-bridge/heroui/chip";
 import { Alert } from "@/shadcn-bridge/heroui/alert";
@@ -186,12 +188,16 @@ export default function TunnelPage() {
       }),
     [networkSnapshot],
   );
+  const activeGlobeSelection = useMemo(
+    () => resolveGlobeSelection(globeModel, globeSelection),
+    [globeModel, globeSelection],
+  );
   const globeTunnelIds = useMemo(
     () =>
-      globeSelection
-        ? selectionMatchesTunnelIds(globeModel, globeSelection)
+      activeGlobeSelection
+        ? selectionMatchesTunnelIds(globeModel, activeGlobeSelection)
         : null,
-    [globeModel, globeSelection],
+    [activeGlobeSelection, globeModel],
   );
 
   useEffect(() => {
@@ -346,6 +352,15 @@ export default function TunnelPage() {
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useVisiblePolling(
+    useCallback(
+      () =>
+        Promise.all([refreshTunnelList(false), refreshNodes()]).then(() => {}),
+      [refreshNodes, refreshTunnelList],
+    ),
+    15_000,
+  );
 
   const resetDeleteState = useCallback(() => {
     setDeleteLoading(false);
@@ -1059,16 +1074,20 @@ export default function TunnelPage() {
     }),
   );
 
+  const globeFilteredTunnels = useMemo(
+    () =>
+      globeTunnelIds
+        ? tunnels.filter((tunnel) => globeTunnelIds.has(tunnel.id))
+        : tunnels,
+    [globeTunnelIds, tunnels],
+  );
+
   // 根据排序顺序获取隧道列表
   const sortedTunnels = useMemo((): Tunnel[] => {
     if (!tunnels || tunnels.length === 0) return [];
 
     const nameLookup = new Map(nodes.map((n) => [n.id, n.name] as const));
-    let filteredTunnels = tunnels;
-
-    if (globeTunnelIds) {
-      filteredTunnels = filteredTunnels.filter((t) => globeTunnelIds.has(t.id));
-    }
+    let filteredTunnels = globeFilteredTunnels;
 
     if (statusFilter !== "all") {
       filteredTunnels = filteredTunnels.filter((t) =>
@@ -1128,7 +1147,7 @@ export default function TunnelPage() {
     searchKeyword,
     statusFilter,
     nodes,
-    globeTunnelIds,
+    globeFilteredTunnels,
   ]);
 
   const sortableTunnelIds = useMemo(
@@ -1348,14 +1367,14 @@ export default function TunnelPage() {
     searchKeyword.trim() !== "" ||
     statusFilter !== "all" ||
     groupMode !== "none" ||
-    globeSelection !== null;
+    activeGlobeSelection !== null;
   const addAction = { key: "add", label: tr("新建隧道"), onPress: handleAdd };
   const sheetTunnel = tunnels.find((t) => t.id === sheetTunnelId) ?? null;
 
   const statusCounts = {
-    all: tunnels.length,
-    ok: tunnels.filter((t) => t.status === 1).length,
-    bad: tunnels.filter((t) => t.status !== 1).length,
+    all: globeFilteredTunnels.length,
+    ok: globeFilteredTunnels.filter((t) => t.status === 1).length,
+    bad: globeFilteredTunnels.filter((t) => t.status !== 1).length,
   };
 
   const effectiveGroupMode: TunnelGroupMode =
@@ -1613,7 +1632,7 @@ export default function TunnelPage() {
         model={globeModel}
         pageKey="tunnel"
         scope={networkSnapshot?.scope}
-        selection={globeSelection}
+        selection={activeGlobeSelection}
         onSelectionChange={setGlobeSelection}
       />
       <GeoAttribution className="mt-1" />
@@ -1643,7 +1662,26 @@ export default function TunnelPage() {
           )}
         />
       ) : sortedTunnels.length === 0 ? (
-        <EmptyHint text={tr("没有匹配的隧道")} />
+        <EmptyHint
+          action={
+            activeGlobeSelection
+              ? {
+                  key: "clear-globe",
+                  label: tr("清除地图条件"),
+                  onPress: () => setGlobeSelection(null),
+                }
+              : {
+                  key: "reset",
+                  label: tr("清空条件"),
+                  onPress: () => {
+                    setSearchKeyword("");
+                    setStatusFilter("all");
+                    setGroupMode("none");
+                  },
+                }
+          }
+          text={tr("没有匹配的隧道")}
+        />
       ) : viewMode === "table" ? (
         <div className="phone-card phone-card-fill overflow-x-auto rounded-xl bg-content1 shadow-panel">
           <table className="w-full min-w-[640px] text-left text-xs">
