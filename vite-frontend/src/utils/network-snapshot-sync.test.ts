@@ -7,7 +7,6 @@ import {
   snapshotNeedsSyncForNode,
   snapshotReferencesNode,
   snapshotReferencesTunnel,
-  syncForwardSnapshotAfterMutation,
 } from "./network-snapshot-sync.ts";
 
 const snapshot = {
@@ -48,18 +47,4 @@ test("P1 tunnel snapshot sync only triggers when segments use that tunnel", () =
   assert.equal(snapshotReferencesTunnel(null, 7), false);
   assert.equal(snapshotNeedsSyncForAnyTunnel(snapshot, [8, 9]), false);
   assert.equal(snapshotNeedsSyncForAnyTunnel(snapshot, [8, 7]), true);
-});
-
-test("D1 single-forward delete and toggle sync the snapshot once only on success", () => {
-  let reloads = 0;
-  const reloadSnapshot = () => {
-    reloads += 1;
-  };
-
-  syncForwardSnapshotAfterMutation("success", reloadSnapshot);
-  assert.equal(reloads, 1);
-
-  syncForwardSnapshotAfterMutation("failure", reloadSnapshot);
-  syncForwardSnapshotAfterMutation("cancelled", reloadSnapshot);
-  assert.equal(reloads, 1);
 });

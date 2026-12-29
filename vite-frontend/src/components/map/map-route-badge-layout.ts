@@ -260,6 +260,7 @@ function runLayoutPass(
   seeds: MapRouteBadgeSeed[],
   markers: MapPoint[],
   options: LayoutPassOptions,
+  stopOnFailure = false,
 ): { positions: Record<string, MapPoint>; complete: boolean } {
   const boxes = new CenterGrid<Box>();
   const markerGrid =
@@ -293,11 +294,16 @@ function runLayoutPass(
       maxHalfHeight,
       options,
     );
+
+    if (!box) {
+      complete = false;
+      if (stopOnFailure) break;
+    }
+
     const resolved =
       box ??
       clampBoxCenter(seed, width, height, options.marginX, options.marginY);
 
-    if (!box) complete = false;
     boxes.add(resolved);
     positions[seed.key] = { x: resolved.x, y: resolved.y };
   }
@@ -321,12 +327,17 @@ export function layoutMapRouteBadges(
   const marginX = options.marginX ?? 10;
   const marginY = options.marginY ?? 10;
 
-  const primary = runLayoutPass(seeds, markers, {
-    gap,
-    markerRadius,
-    marginX,
-    marginY,
-  });
+  const primary = runLayoutPass(
+    seeds,
+    markers,
+    {
+      gap,
+      markerRadius,
+      marginX,
+      marginY,
+    },
+    true,
+  );
 
   if (primary.complete) return primary.positions;
   const relaxed = runLayoutPass(seeds, markers, {

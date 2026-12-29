@@ -24,7 +24,7 @@ import {
   lineSelectionForFilter,
   selectionLabel,
   toggleGlobeSelection,
-  uniqueExternalHosts,
+  uniqueExternalHostCount,
   unlocatedNodeCount,
 } from "./model.ts";
 import { useGlobeCollapsed } from "./use-globe-collapsed";
@@ -37,10 +37,12 @@ const MapView = lazy(() => import("../map/map-view.tsx"));
 function GlobeFallbackList({
   model,
   selection,
+  unlocatedCount,
   onSelectionChange,
 }: {
   model: GlobeModel;
   selection: GlobeSelection | null;
+  unlocatedCount: number;
   onSelectionChange: (next: GlobeSelection | null) => void;
 }) {
   const { t } = useI18n();
@@ -86,7 +88,7 @@ function GlobeFallbackList({
           const active =
             selection?.kind === "region" &&
             selection.regionCode === region.regionCode &&
-            selection.marker === "external";
+            !selection.marker;
 
           return (
             <button
@@ -100,11 +102,7 @@ function GlobeFallbackList({
               data-globe-fallback-external-region={region.regionCode}
               type="button"
               onClick={() =>
-                pick({
-                  kind: "region",
-                  regionCode: region.regionCode,
-                  marker: "external",
-                })
+                pick({ kind: "region", regionCode: region.regionCode })
               }
             >
               <CountryFlag code={region.regionCode} />
@@ -112,7 +110,7 @@ function GlobeFallbackList({
             </button>
           );
         })}
-        {unlocatedNodeCount(model) > 0 && (
+        {unlocatedCount > 0 && (
           <button
             aria-pressed={selection?.kind === "unlocated"}
             className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs transition-colors ${
@@ -123,7 +121,7 @@ function GlobeFallbackList({
             type="button"
             onClick={() => pick({ kind: "unlocated" })}
           >
-            {t("未定位")} · {unlocatedNodeCount(model)}
+            {t("未定位")} · {unlocatedCount}
           </button>
         )}
       </div>
@@ -248,7 +246,7 @@ export function NetworkGlobe({
     [model, selection],
   );
   const unlocatedCount = unlocatedNodeCount(model);
-  const externalCount = uniqueExternalHosts(model.externalNodes).length;
+  const externalCount = uniqueExternalHostCount(model.externalNodes);
   const heading = title ?? t("全球链路");
 
   const handleSelectionChange = (next: GlobeSelection | null) => {
@@ -459,6 +457,7 @@ export function NetworkGlobe({
               <GlobeFallbackList
                 model={model}
                 selection={selection}
+                unlocatedCount={unlocatedCount}
                 onSelectionChange={handleSelectionChange}
               />
             }

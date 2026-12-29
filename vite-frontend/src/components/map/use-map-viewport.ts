@@ -286,10 +286,6 @@ export function useMapViewport() {
   return {
     view,
     transform,
-    isHome:
-      view.x === MAP_HOME_VIEWPORT.x &&
-      view.y === MAP_HOME_VIEWPORT.y &&
-      view.zoom === MAP_HOME_VIEWPORT.zoom,
     reset,
     stageRef,
     stageHandlers: {

@@ -36,7 +36,6 @@ import {
   forwardSavedDespiteDrop,
 } from "@/pages/forward/save-recovery";
 import { copyWithToast } from "@/utils/clipboard";
-import { syncForwardSnapshotAfterMutation } from "@/utils/network-snapshot-sync";
 import {
   applyForwardServiceToggleState,
   applyForwardServiceToggleSuccess,
@@ -413,7 +412,7 @@ export function useForwardCrud({
         return next;
       });
       removeSelectedId(id);
-      syncForwardSnapshotAfterMutation("success", reloadNetworkSnapshot);
+      void reloadNetworkSnapshot();
     } catch {
       toast.error("删除失败");
     } finally {
@@ -558,7 +557,7 @@ export function useForwardCrud({
         setForwards((prev) =>
           applyForwardServiceToggleSuccess(prev, forward.id, targetState),
         );
-        syncForwardSnapshotAfterMutation("success", reloadNetworkSnapshot);
+        void reloadNetworkSnapshot();
       } else {
         invalidateForwardListRequests();
         setForwards((prev) =>

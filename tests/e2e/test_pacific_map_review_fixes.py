@@ -1,5 +1,7 @@
 """Review regressions for #24/#31: map geometry, cards, keyboard, details and stale lists."""
 
+import time
+
 from playwright.sync_api import Page, expect
 
 from test_map_markers_26 import dense_marker_data
@@ -476,6 +478,104 @@ def test_stale_forward_list_request_does_not_read_extra_snapshot(
     assert requests.count("network/refresh") == 0
     expect(main).to_contain_text("New rule")
     expect(main).not_to_contain_text("Old rule")
+
+
+def test_single_forward_mutation_reloads_snapshot_only_on_success(
+    page: Page, frontend_url: str
+):
+    page.set_viewport_size({"width": 1280, "height": 900})
+    nodes = [
+        node(1, "HK-01", "192.0.2.1", "HK"),
+        node(2, "JP-01", "198.51.100.8", "JP"),
+    ]
+    rule = forward_item(
+        401,
+        "Single rule",
+        in_ip="192.0.2.1",
+        in_port=31001,
+        remote_addr="198.51.100.8:22001",
+    )
+    data = common_data(
+        snapshot(nodes, [], revision="mutation-sync"),
+        forwards=[rule],
+        tunnels=[tunnel_item(1, "tunnel-1", 1)],
+        nodes=nodes,
+    )
+    requests: list[str] = []
+    state = {"fail_toggle": False}
+
+    def handle(route):
+        path = route.request.url.split("/api/v1/")[1].split("?")[0]
+        requests.append(path)
+        if path == "forward/pause":
+            route.fulfill(json={"code": 0, "msg": "", "data": {}})
+            return
+        if path == "forward/resume":
+            if state["fail_toggle"]:
+                route.fulfill(
+                    json={"code": 1, "msg": "服务启动失败", "data": {}}
+                )
+            else:
+                route.fulfill(json={"code": 0, "msg": "", "data": {}})
+            return
+        if path == "forward/delete":
+            data["forward/list"] = []
+            route.fulfill(json={"code": 0, "msg": "", "data": {}})
+            return
+        route.fulfill(json={"code": 0, "msg": "", "data": data.get(path, [])})
+
+    def wait_snapshot_count(count: int):
+        deadline = time.time() + 5
+        while requests.count("network/snapshot") != count:
+            if time.time() > deadline:
+                raise AssertionError(
+                    "expected snapshot requests "
+                    f"{count}, got {requests.count('network/snapshot')}"
+                )
+            page.wait_for_timeout(50)
+
+    page.route("**/api/v1/**", handle)
+    page.goto(f"{frontend_url}/forward")
+    main = page.locator("main")
+    expect(main.get_by_test_id("network-globe")).to_contain_text(
+        "2 台服务器", timeout=10000
+    )
+    page.get_by_role("button", name="表格").click()
+    expect(main).to_contain_text("Single rule", timeout=10000)
+
+    # Successful pause reloads the snapshot once.
+    before = requests.count("network/snapshot")
+    page.get_by_role("switch", name="启用Single rule").click()
+    wait_snapshot_count(before + 1)
+
+    # Failed resume is rolled back without requesting a snapshot.
+    state["fail_toggle"] = True
+    before = requests.count("network/snapshot")
+    page.get_by_role("switch", name="启用Single rule").click()
+    page.wait_for_timeout(300)
+    assert requests.count("forward/resume") >= 1
+    assert requests.count("network/snapshot") == before
+
+    # Cancelling delete performs no request or snapshot reload.
+    main.get_by_role("button", name="Single rule").click()
+    page.get_by_role("button", name="删除", exact=True).click()
+    confirm = page.get_by_role("dialog").filter(has_text="确认删除")
+    expect(confirm).to_be_visible()
+    before = requests.count("network/snapshot")
+    confirm.get_by_role("button", name="取消").click()
+    expect(confirm).to_be_hidden()
+    page.wait_for_timeout(200)
+    assert requests.count("forward/delete") == 0
+    assert requests.count("network/snapshot") == before
+
+    # Confirmed delete reloads the snapshot once.
+    main.get_by_role("button", name="Single rule").click()
+    page.get_by_role("button", name="删除", exact=True).click()
+    confirm = page.get_by_role("dialog").filter(has_text="确认删除")
+    expect(confirm).to_be_visible()
+    confirm.get_by_role("button", name="删除", exact=True).click()
+    wait_snapshot_count(before + 1)
+    assert requests.count("forward/delete") == 1
 
 
 def test_stale_snapshot_reload_keeps_latest_result(page: Page, frontend_url: str):

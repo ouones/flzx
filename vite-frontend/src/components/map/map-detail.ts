@@ -114,7 +114,15 @@ export function externalHostGroups(
 
 /** Unique external host count across resolved branches of the same host. */
 export function externalHostCount(nodes: GlobeExternalNode[]): number {
-  return externalHostGroups(nodes).length;
+  const hosts = new Set<string>();
+
+  for (const node of nodes) {
+    const host = externalNodeHost(node);
+
+    if (host) hosts.add(host);
+  }
+
+  return hosts.size;
 }
 
 /** Unique external hostnames with all resolved IP addresses preserved. */

@@ -7,6 +7,8 @@ import {
   buildGlobeModel,
   isGlobeSelectionValid,
   unlocatedNodeCount,
+  uniqueExternalHostCount,
+  uniqueExternalHosts,
 } from "../globe/model.ts";
 
 import {
@@ -268,6 +270,11 @@ test("P2-3 region and unlocated detail counts use deduped hosts while keeping IP
   assert.equal(model.unlocatedExternalNodes.length, 2);
   assert.equal(unlocatedNodeCount(model), 1);
   assert.equal(externalHostCount(model.unlocatedExternalNodes), 1);
+  assert.equal(uniqueExternalHostCount(model.unlocatedExternalNodes), 1);
+  assert.equal(
+    uniqueExternalHostCount(model.unlocatedExternalNodes),
+    uniqueExternalHosts(model.unlocatedExternalNodes).length,
+  );
   assert.deepEqual(
     externalHostGroups(model.unlocatedExternalNodes)[0].endpoints,
     [

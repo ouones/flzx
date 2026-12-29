@@ -489,6 +489,10 @@ export function externalNodeHost(
   );
 }
 
+export function uniqueExternalHostCount(nodes: GlobeExternalNode[]): number {
+  return new Set(nodes.map(externalNodeHost)).size;
+}
+
 export function uniqueExternalHosts(nodes: GlobeExternalNode[]): string[] {
   return Array.from(new Set(nodes.map(externalNodeHost))).sort((a, b) =>
     a.localeCompare(b, undefined, { numeric: true }),
@@ -590,6 +594,12 @@ function buildRegions(
     externalByCode.set(node.regionCode, list);
   }
 
+  const externalHostsByCode = new Map<string, string[]>();
+
+  for (const [regionCode, list] of externalByCode.entries()) {
+    externalHostsByCode.set(regionCode, uniqueExternalHosts(list));
+  }
+
   const regions: GlobeRegionNode[] = [];
 
   // Flags and region filters represent managed-server regions only. External
@@ -608,7 +618,8 @@ function buildRegions(
       serverIds: list.map((server) => server.id),
       externalNodes: externalList,
       externalNodeIds: externalList.map((node) => node.id),
-      nodeCount: list.length + uniqueExternalHosts(externalList).length,
+      nodeCount:
+        list.length + (externalHostsByCode.get(regionCode)?.length ?? 0),
       onlineCount: list.length - offlineCount,
       offlineCount,
       hasOffline: offlineCount > 0,
@@ -618,7 +629,7 @@ function buildRegions(
   const externalRegions: GlobeExternalRegionNode[] = [];
 
   for (const [regionCode, list] of externalByCode.entries()) {
-    const hosts = uniqueExternalHosts(list);
+    const hosts = externalHostsByCode.get(regionCode) ?? [];
 
     externalRegions.push({
       regionCode,
@@ -922,7 +933,7 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
 export function unlocatedNodeCount(model: GlobeModel): number {
   return (
     model.unlocatedServers.length +
-    uniqueExternalHosts(model.unlocatedExternalNodes).length
+    uniqueExternalHostCount(model.unlocatedExternalNodes)
   );
 }
 

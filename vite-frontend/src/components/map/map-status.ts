@@ -209,18 +209,12 @@ export function relatedMapMarkerKeys(
       addRegion(selection.regionCode, false);
     }
   }
+  // Unlocated rules still highlight the managed regions of their entries.
   for (const segment of model.segments) {
     if (!segmentMatchesSelection(segment, selection)) continue;
     addRegion(segment.sourceRegion, true);
     if (segment.targetRegion) {
       addRegion(segment.targetRegion, segment.targetManaged);
-    }
-  }
-  if (selection.kind === "unlocated") {
-    // Unlocated rules still highlight the managed regions of their entries.
-    for (const segment of model.segments) {
-      if (!segmentMatchesSelection(segment, selection)) continue;
-      addRegion(segment.sourceRegion, true);
     }
   }
 

@@ -23,11 +23,7 @@ import {
   unlocatedNodeCount,
 } from "../globe/model.ts";
 
-import {
-  externalHostCount,
-  externalHostGroups,
-  regionDetailNodes,
-} from "./map-detail.ts";
+import { externalHostGroups, regionDetailNodes } from "./map-detail.ts";
 import {
   MANAGED_REGION_STATUS_LABEL,
   managedRegionStatus,
@@ -125,20 +121,30 @@ function MapSidePanel({
   const selectedRegionExists = Boolean(
     selectedManagedRegion || selectedExternalRegion,
   );
-  const selectedRegionNodes = selectedRegionCode
-    ? regionDetailNodes(model, selectedRegionCode, selectedMarker)
-    : { name: "", servers: [], externalNodes: [] };
+  const selectedRegionNodes = useMemo(
+    () =>
+      selectedRegionCode
+        ? regionDetailNodes(model, selectedRegionCode, selectedMarker)
+        : { name: "", servers: [], externalNodes: [] },
+    [model, selectedRegionCode, selectedMarker],
+  );
   const selectedRegionName =
     selectedRegionNodes.name ||
     (selectedRegionCode ? regionName(selectedRegionCode) : "");
   const selectedRegionServers = selectedRegionNodes.servers;
-  const selectedRegionExternalNodes = selectedRegionNodes.externalNodes;
-  const selectedRegionExternalHostCount = externalHostCount(
-    selectedRegionExternalNodes,
+  const selectedRegionExternalGroups = useMemo(
+    () => externalHostGroups(selectedRegionNodes.externalNodes),
+    [selectedRegionNodes.externalNodes],
   );
-  const unlocatedExternalHostCount = externalHostCount(
-    model.unlocatedExternalNodes,
+  const selectedRegionExternalHostCount = selectedRegionExternalGroups.length;
+  const unlocatedSelected = selection?.kind === "unlocated";
+  const unlocatedExternalGroups = useMemo(
+    () =>
+      unlocatedSelected ? externalHostGroups(model.unlocatedExternalNodes) : [],
+    [model.unlocatedExternalNodes, unlocatedSelected],
   );
+  const unlocatedExternalHostCount = unlocatedExternalGroups.length;
+  const unlocatedCount = useMemo(() => unlocatedNodeCount(model), [model]);
   const regionSelection = selection?.kind === "region" ? selection : null;
   const selectedRegionLines = useMemo<
     Array<{
@@ -395,7 +401,7 @@ function MapSidePanel({
             {(model.unlocatedServers.length > 0 ||
               model.unlocatedExternalNodes.length > 0) && (
               <option value="unlocated">
-                {t("未定位")} ({unlocatedNodeCount(model)})
+                {t("未定位")} ({unlocatedCount})
               </option>
             )}
           </optgroup>
@@ -686,12 +692,12 @@ function MapSidePanel({
               {selectedRegionServers.map(serverButton)}
             </div>
           )}
-          {selectedRegionExternalNodes.length > 0 && (
+          {selectedRegionExternalGroups.length > 0 && (
             <div className="space-y-1">
               <div className="text-[0.65rem] font-medium text-muted-data">
                 {t("外部节点")}
               </div>
-              {externalHostGroups(selectedRegionExternalNodes).map((group) =>
+              {selectedRegionExternalGroups.map((group) =>
                 externalHostItem(group),
               )}
             </div>
@@ -1027,12 +1033,12 @@ function MapSidePanel({
               {model.unlocatedServers.map(serverButton)}
             </div>
           )}
-          {model.unlocatedExternalNodes.length > 0 && (
+          {unlocatedExternalGroups.length > 0 && (
             <div className="space-y-1">
               <div className="text-[0.65rem] font-medium text-muted-data">
                 {t("外部节点")}
               </div>
-              {externalHostGroups(model.unlocatedExternalNodes).map((group) =>
+              {unlocatedExternalGroups.map((group) =>
                 externalHostItem(group, true),
               )}
             </div>

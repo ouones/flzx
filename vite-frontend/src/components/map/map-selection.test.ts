@@ -158,6 +158,23 @@ test("related map markers dim unrelated marker types and regions", () => {
   assert.equal(relatedMapMarkerKeys(data, null), null);
 });
 
+test("unlocated selection keeps related managed entry markers", () => {
+  const data = buildGlobeModel({
+    servers: [...servers, { id: 4, name: "UN-01", status: 1 }],
+    segments: [
+      segment("hk-unlocated", 1, 1, {
+        nodeId: 4,
+      }),
+    ],
+  });
+  const keys = relatedMapMarkerKeys(data, { kind: "unlocated" });
+
+  assert.ok(keys);
+  assert.equal(keys.has("managed:HK"), true);
+  assert.equal(keys.has("managed:US"), false);
+  assert.equal(keys.has("external:HK"), false);
+});
+
 test("S2 shared line presentation keeps the related parent filter only when members match", () => {
   const data = model();
   const hkUs = data.lines.find((line) => line.key === "HK>US");
