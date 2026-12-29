@@ -2,6 +2,8 @@
 
 本目录保存验收脚本与结果文件；正式结论、环境、指标和限制见 [`doc/guide/acceptance.md`](../../doc/guide/acceptance.md)。依赖只写入临时目录，不改项目模块。除特别说明外，在仓库根目录执行。
 
+> 最新 `86a0f23` 的实际状态仍为**待验收**：CI 同范围前端单测 130/130、另测 `agent-update.test.ts` 5/5、`tsc`、`eslint`、生产构建与演示构建为本地执行结果，**并非 GitHub CI 通过**；浏览器仅完成远程环境的部分受控数据场景、管理员真实隔离后端只读路径和四态截图，普通用户/撤权、原生键盘与触摸、减少动态效果等未覆盖或跳过。旧版八场景未全部通过，旧版 105/13 等数据仅为历史。下面命令是复跑入口，不代表本次已执行或全部通过；本次未运行本地浏览器、E2E 或演示浏览器脚本。
+
 ## 1. 隔离 Realm 与面板实际上报结算
 
 需要 Linux user+network namespace、`unshare`、`ip`、`nftables`、Go、Python 3，以及经 SHA-256 校验的 Realm 2.9.6：
@@ -113,8 +115,11 @@ python tests/acceptance/frontend_load.py \
 ```bash
 (cd vite-frontend && pnpm install --frozen-lockfile)
 
-# Node 单元测试（113 项，含地图投影、标记避让、引线、浮卡、键盘与线路徽标占位）
+# Node 单元测试（CI 同范围 130 项，含地图投影、标记避让、引线、浮卡、键盘与线路徽标占位）
 (cd vite-frontend && bash -c 'shopt -s globstar nullglob; files=(src/pages/forward/**/*.test.ts src/pages/forward/**/*.test.js src/pages/forward/**/*.test.mjs src/utils/**/*.test.ts src/components/map/**/*.test.ts); node --experimental-strip-types --test "${files[@]}" scripts/nginx-csp.test.mjs')
+
+# CI 范围之外另测（5 项，不属于上面的 130 项）
+(cd vite-frontend && node --experimental-strip-types --test src/pages/node/agent-update.test.ts)
 
 # 生产构建与离线演示浏览器检查（7 admin + 3 user 页面；含 2D 地图双标记避让、跨太平洋线路、外部节点、目标类型标签与端口互联流程）
 (cd vite-frontend && pnpm run build)
@@ -126,7 +131,7 @@ Playwright 端到端测试的依赖安装与手动运行方式见 [`tests/e2e/RE
 ```bash
 cd tests/e2e
 
-# 正常组（113 项）：API、导航、完整路径与目标类型标签、2D 太平洋地图四态／线路／触控／密集标记／筛选与权限、大快照、完整 IX 验收与交接修复回归
+# 正常组（114 项）：API、导航、完整路径与目标类型标签、2D 太平洋地图四态／线路／触控／密集标记／筛选与权限、大快照、完整 IX 验收与交接修复回归（含新增第 9 项单条转发快照同步）
 python with_server.py -- pytest test_api.py test_dashboard.py::TestNavigation test_forward_network.py test_network_globe.py test_network_external_details.py test_globe_flags.py test_network_review_regression.py test_user_permissions.py test_ix_acceptance.py test_forward_target_label.py test_pacific_map.py test_pacific_map_routes.py test_pacific_map_selection_29.py test_pacific_map_touch.py test_map_markers_26.py test_pacific_map_filtering_30.py test_pacific_map_24_closeout.py test_pacific_map_review_fixes.py
 
 # 首次改密组（13 项）：登录、首次强制改密与初始仪表盘
