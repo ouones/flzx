@@ -11,16 +11,14 @@ import (
 	"go-backend/internal/store/model"
 )
 
-// ListForwards scopes the query before loading ingress data. Zero selects the admin view.
-func (r *Repository) ListForwards(userID int64) ([]map[string]interface{}, error) {
+// ListForwards lists every forward rule visible to the single administrator.
+func (r *Repository) ListForwards() ([]map[string]interface{}, error) {
 	if err := r.ensureReady(); err != nil {
 		return nil, err
 	}
 
 	type fwdRow struct {
 		ID                   int64
-		UserID               int64
-		UserName             string
 		Name                 string
 		TunnelID             int64
 		TunnelName           string
@@ -39,14 +37,9 @@ func (r *Repository) ListForwards(userID int64) ([]map[string]interface{}, error
 	}
 
 	var rows []fwdRow
-	query := r.db.Model(&model.Forward{})
-	if userID != 0 {
-		query = query.Where("forward.user_id = ?", userID)
-	}
-	err := query.
-		Select(`forward.id, forward.user_id, COALESCE(NULLIF("user"."user", ''), forward.user_name) AS user_name, forward.name, forward.tunnel_id, COALESCE(tunnel.name, '') AS tunnel_name, COALESCE(tunnel.ip_preference, '') AS ip_preference, forward.remote_addr, COALESCE(forward.strategy, 'round') AS strategy, forward.in_flow, forward.out_flow, forward.created_time, forward.updated_time, forward.status, forward.inx, forward.proxy_protocol, forward.proxy_protocol_receive, forward.proxy_protocol_send`).
+	err := r.db.Model(&model.Forward{}).
+		Select(`forward.id, forward.name, forward.tunnel_id, COALESCE(tunnel.name, '') AS tunnel_name, COALESCE(tunnel.ip_preference, '') AS ip_preference, forward.remote_addr, COALESCE(forward.strategy, 'round') AS strategy, forward.in_flow, forward.out_flow, forward.created_time, forward.updated_time, forward.status, forward.inx, forward.proxy_protocol, forward.proxy_protocol_receive, forward.proxy_protocol_send`).
 		Joins("LEFT JOIN tunnel ON tunnel.id = forward.tunnel_id").
-		Joins(`LEFT JOIN "user" ON "user".id = forward.user_id`).
 		Order("forward.inx ASC, forward.id ASC").
 		Find(&rows).Error
 	if err != nil {
@@ -66,7 +59,7 @@ func (r *Repository) ListForwards(userID int64) ([]map[string]interface{}, error
 		proxyProtocolReceive, proxyProtocolSend := NormalizeForwardProxyProtocol(row.ProxyProtocol, row.ProxyProtocolReceive, row.ProxyProtocolSend)
 		inIP, inPort := resolveForwardIngress(ingress[row.ID], strings.TrimSpace(row.IPPreference))
 		item := map[string]interface{}{
-			"id": row.ID, "userId": row.UserID, "userName": row.UserName,
+			"id":   row.ID,
 			"name": row.Name, "tunnelId": row.TunnelID, "tunnelName": row.TunnelName,
 			"inIp": nullableForwardIngress(inIP), "inPort": nullableInt64(inPort),
 			"remoteAddr": row.RemoteAddr, "strategy": row.Strategy,

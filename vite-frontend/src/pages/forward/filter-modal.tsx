@@ -17,7 +17,6 @@ export interface ForwardFilterModalProps {
   resetSearchParams: () => void;
   searchParams: {
     name: string;
-    userId: string;
     tunnelId: string;
     inPort: string;
     remoteAddr: string;
@@ -26,7 +25,6 @@ export interface ForwardFilterModalProps {
   setSearchParams: Dispatch<
     SetStateAction<{
       name: string;
-      userId: string;
       tunnelId: string;
       inPort: string;
       remoteAddr: string;

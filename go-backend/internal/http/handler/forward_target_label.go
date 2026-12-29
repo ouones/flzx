@@ -25,7 +25,7 @@ func (h *Handler) forwardTargetLabelSet(w http.ResponseWriter, r *http.Request) 
 		response.WriteJSON(w, response.ErrDefault("请求参数错误"))
 		return
 	}
-	actorID, roleID, err := userRoleFromRequest(r)
+	actorID, err := userIDFromRequest(r)
 	if err != nil {
 		response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
 		return
@@ -42,7 +42,7 @@ func (h *Handler) forwardTargetLabelSet(w http.ResponseWriter, r *http.Request) 
 	spec := network.TargetSpec{Index: 0, Raw: parsed.Normalized, Host: parsed.Host, Port: parsed.Port}
 	host := normalizeForwardTargetHost(parsed.Host)
 
-	if _, allowed, accessErr := portLinkForwardAccess(h.repo, actorID, roleID, req.ForwardID); accessErr != nil {
+	if _, allowed, accessErr := portLinkForwardAccess(h.repo, req.ForwardID); accessErr != nil {
 		writeInternalError(w, "forward.target-label.access", accessErr)
 		return
 	} else if !allowed {
@@ -52,7 +52,7 @@ func (h *Handler) forwardTargetLabelSet(w http.ResponseWriter, r *http.Request) 
 
 	err = h.withPortLinkWriteLock([]int64{req.ForwardID}, func() error {
 		return h.repo.Transaction(func(tx *repo.Repository) error {
-			forward, ok, err := portLinkForwardAccess(tx, actorID, roleID, req.ForwardID)
+			forward, ok, err := portLinkForwardAccess(tx, req.ForwardID)
 			if err != nil {
 				return err
 			}

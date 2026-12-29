@@ -34,17 +34,17 @@ func TestForwardPathsUseIPLiteralWithoutDNSResolution(t *testing.T) {
 	f := newNetworkDomainFixture(t)
 	calls := guardForwardDNS(t)
 
-	forwardID := f.addForward(1, "admin_user", "ipv4 v6 multi", f.tunnelAdmin, "198.51.100.8:443,[2001:DB8::9]:8443", f.nodeAdmin, 31501)
-	if _, err := f.h.buildNetworkSnapshot(1, 0, nil); err != nil {
+	forwardID := f.addForward("ipv4 v6 multi", f.tunnelAdmin, "198.51.100.8:443,[2001:DB8::9]:8443", f.nodeAdmin, 31501)
+	if _, err := f.h.buildNetworkSnapshot(nil); err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}
-	if _, err := f.h.buildNetworkSnapshotContext(context.Background(), 1, 0, nil); err != nil {
+	if _, err := f.h.buildNetworkSnapshotContext(context.Background(), nil); err != nil {
 		t.Fatalf("snapshot context: %v", err)
 	}
-	if _, err := f.h.prepareForwardForRuntime(&forwardRecord{UserID: 1, RemoteAddr: "198.51.100.8:443,[2001:db8::9]:8443"}); err != nil {
+	if _, err := prepareForwardForRuntime(&forwardRecord{RemoteAddr: "198.51.100.8:443,[2001:db8::9]:8443"}); err != nil {
 		t.Fatalf("runtime prepare: %v", err)
 	}
-	if _, _, err := f.h.prepareForwardDiagnosis(&forwardRecord{ID: forwardID, UserID: 1, Name: "ip", TunnelID: f.tunnelAdmin, RemoteAddr: "198.51.100.8:443,[2001:DB8::9]:8443"}); err != nil {
+	if _, _, err := f.h.prepareForwardDiagnosis(&forwardRecord{ID: forwardID, Name: "ip", TunnelID: f.tunnelAdmin, RemoteAddr: "198.51.100.8:443,[2001:DB8::9]:8443"}); err != nil {
 		t.Fatalf("diagnosis prepare: %v", err)
 	}
 	if _, _, err := f.h.realmNodeEndpoints(f.nodeAdmin, realmRenderOptions{}); err != nil {
@@ -52,7 +52,7 @@ func TestForwardPathsUseIPLiteralWithoutDNSResolution(t *testing.T) {
 	}
 
 	// Domain target is rejected without DNS resolution.
-	if _, err := f.h.prepareForwardForRuntime(&forwardRecord{UserID: 1, RemoteAddr: "relay.example:443"}); err == nil {
+	if _, err := prepareForwardForRuntime(&forwardRecord{RemoteAddr: "relay.example:443"}); err == nil {
 		t.Fatal("domain target must be rejected")
 	}
 	res := postJSON(t, f.router, f.adminToken, "/api/v1/forward/create", map[string]any{
@@ -62,7 +62,7 @@ func TestForwardPathsUseIPLiteralWithoutDNSResolution(t *testing.T) {
 		t.Fatal("create accepted domain target")
 	}
 	// Valid IPv4/IPv6 runtime preparation and render succeed without DNS.
-	prepared, err := f.h.prepareForwardForRuntime(&forwardRecord{UserID: 1, RemoteAddr: "198.51.100.8:443\n[2001:DB8::9]:8443"})
+	prepared, err := prepareForwardForRuntime(&forwardRecord{RemoteAddr: "198.51.100.8:443\n[2001:DB8::9]:8443"})
 	if err != nil || prepared.RemoteAddr != "198.51.100.8:443,[2001:db8::9]:8443" {
 		t.Fatalf("valid IPv4/IPv6 runtime prepare failed: prepared=%+v err=%v", prepared, err)
 	}
@@ -75,8 +75,8 @@ func TestLegacyInvalidTargetsStayUnresolvedWithoutDNS(t *testing.T) {
 	f := newNetworkDomainFixture(t)
 	calls := guardForwardDNS(t)
 
-	legacy := f.addForward(1, "admin_user", "legacy", f.tunnelAdmin, "relay.example:443", f.nodeAdmin, 31511)
-	snap, err := f.h.buildNetworkSnapshot(1, 0, nil)
+	legacy := f.addForward("legacy", f.tunnelAdmin, "relay.example:443", f.nodeAdmin, 31511)
+	snap, err := f.h.buildNetworkSnapshot(nil)
 	if err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}
@@ -91,7 +91,7 @@ func TestLegacyInvalidTargetsStayUnresolvedWithoutDNS(t *testing.T) {
 		t.Fatalf("legacy snapshot performed %d DNS lookups", calls.Load())
 	}
 	// Legacy invalid target is rejected by runtime prepare/render.
-	if _, err := f.h.prepareForwardForRuntime(&forwardRecord{UserID: 1, RemoteAddr: "relay.example:443"}); err == nil {
+	if _, err := prepareForwardForRuntime(&forwardRecord{RemoteAddr: "relay.example:443"}); err == nil {
 		t.Fatal("legacy domain target must be rejected by runtime")
 	}
 }
@@ -102,15 +102,15 @@ func TestMultiEntryIPv4IPv6ActualTargetAndPortLinkPreserved(t *testing.T) {
 
 	// Node JP has IPv4 and IPv6; dual stack entry serves both actual addresses.
 	// Downstream entry listens on IPv6 only (explicit bind) and matches by actual IP+port.
-	up := f.addForward(1, "admin_user", "up multi", f.tunnelAdmin, "198.51.100.8:22001,[2001:DB8::8]:22001", f.nodeAdmin, 31601)
-	down := f.addForward(1, "admin_user", "down v6", f.tunnelJP, "203.0.113.9:443", f.nodeJP, 22001)
+	up := f.addForward("up multi", f.tunnelAdmin, "198.51.100.8:22001,[2001:DB8::8]:22001", f.nodeAdmin, 31601)
+	down := f.addForward("down v6", f.tunnelJP, "203.0.113.9:443", f.nodeJP, 22001)
 	_ = down
 	// Explicitly bind downstream entry to IPv6 only to verify address-specific matching.
 	f.exec(`UPDATE forward_port SET in_ip = '2001:db8::8' WHERE forward_id = ?`, down)
 	// Also bind upsream entry to a single IPv4 so the upstream segment exists once.
 	f.exec(`UPDATE forward_port SET in_ip = '192.0.2.50' WHERE forward_id = ?`, up)
 
-	snap, err := f.h.buildNetworkSnapshot(1, 0, nil)
+	snap, err := f.h.buildNetworkSnapshot(nil)
 	if err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}
@@ -150,8 +150,8 @@ func TestMultiEntryIPv4IPv6ActualTargetAndPortLinkPreserved(t *testing.T) {
 		t.Fatalf("expected one auto link for IPv6 target, got %d links=%+v", linksForV6, snap.Links)
 	}
 	// Targets with same IP multiple ports count once as external node listing all ports.
-	multiPort := f.addForward(1, "admin_user", "same ip ports", f.tunnelAdmin, "198.51.100.44:80,198.51.100.44:443", f.nodeAdmin, 31602)
-	snap2, err := f.h.buildNetworkSnapshot(1, 0, nil)
+	multiPort := f.addForward("same ip ports", f.tunnelAdmin, "198.51.100.44:80,198.51.100.44:443", f.nodeAdmin, 31602)
+	snap2, err := f.h.buildNetworkSnapshot(nil)
 	if err != nil {
 		t.Fatalf("snapshot 2: %v", err)
 	}
@@ -180,8 +180,8 @@ func TestMultiEntryIPv4IPv6ActualTargetAndPortLinkPreserved(t *testing.T) {
 func TestPortLinkIdentityWithIPv4AndIPv6Targets(t *testing.T) {
 	f := newNetworkDomainFixture(t)
 	calls := guardForwardDNS(t)
-	up := f.addForward(1, "admin_user", "up", f.tunnelAdmin, "198.51.100.8:22001,[2001:DB8::8]:22001", f.nodeAdmin, 31701)
-	down := f.addForward(1, "admin_user", "down", f.tunnelJP, "203.0.113.9:443", f.nodeJP, 22001)
+	up := f.addForward("up", f.tunnelAdmin, "198.51.100.8:22001,[2001:DB8::8]:22001", f.nodeAdmin, 31701)
+	down := f.addForward("down", f.tunnelJP, "203.0.113.9:443", f.nodeJP, 22001)
 	// Make upstream targets distinct: target 1 is IPv6 to JP entry port 22001.
 	// Bind downstream entry to IPv6 so only the IPv6 target auto-links; IPv4 target is manual-only.
 	f.exec(`UPDATE forward_port SET in_ip = '2001:db8::8' WHERE forward_id = ?`, down)
@@ -196,7 +196,7 @@ func TestPortLinkIdentityWithIPv4AndIPv6Targets(t *testing.T) {
 	if res.Code != 0 {
 		t.Fatalf("port link create on IPv6-only entry target failed: %+v", res)
 	}
-	snap, err := f.h.buildNetworkSnapshot(1, 0, nil)
+	snap, err := f.h.buildNetworkSnapshot(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

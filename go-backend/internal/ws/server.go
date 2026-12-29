@@ -761,11 +761,11 @@ func (s *Server) validateAdminSession(userID int64, claims auth.Claims) bool {
 }
 
 func (s *Server) adminAccountActive(userID int64, claims auth.Claims) bool {
-	if claims.RoleID != 0 || claims.Exp <= time.Now().Unix() || s.getUserAuthState == nil {
+	if userID != 1 || claims.Exp <= time.Now().Unix() || s.getUserAuthState == nil {
 		return false
 	}
 	state, err := s.getUserAuthState(userID)
-	if err != nil || state == nil || state.Status != 1 || state.RoleID != claims.RoleID || !claims.MatchesCredentialVersion(state.PasswordChangedAt) || state.MustChangePassword {
+	if err != nil || state == nil || state.ID != userID || state.Status != 1 || !claims.MatchesCredentialVersion(state.PasswordChangedAt) || state.MustChangePassword {
 		return false
 	}
 	return true

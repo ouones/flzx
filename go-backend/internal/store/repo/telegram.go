@@ -18,7 +18,7 @@ func (r *Repository) TelegramSettings() (model.TelegramSettings, error) {
 		err = nil
 	}
 	if cfg.DailyReport.Time == "" {
-		cfg.DailyReport = model.TelegramDailyReport{Time: "08:00", Users: true, Tunnels: true, Forwards: true, Limit: 5}
+		cfg.DailyReport = model.TelegramDailyReport{Time: "08:00", Tunnels: true, Forwards: true, Limit: 5}
 	}
 	return cfg, err
 }

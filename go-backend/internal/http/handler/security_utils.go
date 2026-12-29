@@ -7,8 +7,6 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
-
-	"go-backend/internal/store/model"
 )
 
 // DisableSafeRemoteAddrCheckForTesting allows bypassing the safety check during integration tests.
@@ -98,18 +96,6 @@ func isPublicForwardIP(ip net.IP) bool {
 	return true
 }
 
-// Validate stored targets and send only checked IP literals to the forwarding
-// engine. This also checks old rules during redeploy and diagnosis.
-// Validate stored targets and send only canonical IP literals to the
-// forwarding engine. This also checks old rules during redeploy and diagnosis.
-func (h *Handler) prepareForwardForRuntime(forward *forwardRecord) (*forwardRecord, error) {
-	user, err := h.repo.GetUserByID(forward.UserID)
-	if err != nil {
-		return nil, err
-	}
-	return prepareForwardForRuntimeWithOwner(forward, user)
-}
-
 var errForwardRuntimeInvalid = errors.New("invalid forward runtime target")
 
 type forwardRuntimeInvalidError struct {
@@ -119,24 +105,15 @@ type forwardRuntimeInvalidError struct {
 func (e forwardRuntimeInvalidError) Error() string { return e.msg }
 func (e forwardRuntimeInvalidError) Unwrap() error { return errForwardRuntimeInvalid }
 
-func prepareForwardForRuntimeWithOwner(forward *forwardRecord, owner *model.User) (*forwardRecord, error) {
-	if owner == nil {
-		return nil, forwardRuntimeInvalidError{msg: "转发所属用户不存在"}
+// Validate stored targets and send only canonical IP literals to the
+// forwarding engine. This also checks old rules during redeploy and diagnosis.
+func prepareForwardForRuntime(forward *forwardRecord) (*forwardRecord, error) {
+	if forward == nil {
+		return nil, forwardRuntimeInvalidError{msg: "转发不存在"}
 	}
 	remote, err := normalizeForwardRemoteAddr(forward.RemoteAddr)
 	if err != nil {
 		return nil, forwardRuntimeInvalidError{msg: err.Error()}
-	}
-	if owner.RoleID != 0 && !DisableSafeRemoteAddrCheckForTesting {
-		for _, target := range strings.Split(remote, ",") {
-			host, _, _, parseErr := parseForwardTarget(target)
-			if parseErr != nil {
-				return nil, forwardRuntimeInvalidError{msg: parseErr.Error()}
-			}
-			if !isPublicForwardIP(net.ParseIP(host)) {
-				return nil, forwardRuntimeInvalidError{msg: fmt.Sprintf("普通用户的目标地址 %q 不允许指向本机、内网或特殊用途地址", target)}
-			}
-		}
 	}
 	copy := *forward
 	copy.RemoteAddr = remote

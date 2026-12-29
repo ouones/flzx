@@ -38,39 +38,21 @@ func setupPartialForward(t *testing.T, offlineFirst bool) (*cleanupAgent, time.T
 }
 
 func TestForwardPausedRedeployOfflineEntryFirst(t *testing.T) {
-	for _, reason := range []string{model.ForwardPauseReasonManual, model.ForwardPauseReasonDisabled} {
-		t.Run(reason, func(t *testing.T) {
-			a, now := setupPartialForward(t, true)
-			r := a.h.repo
-			if reason == model.ForwardPauseReasonManual {
-				if err := r.UpdateForwardStatusWithReason(31, 0, reason, now.UnixMilli()); err != nil {
-					t.Fatal(err)
-				}
-			} else if err := r.MarkForwardPausePending(31, reason, now.UnixMilli()); err != nil {
-				t.Fatal(err)
-			}
-			if err := a.h.redeployTunnelAndForwards(10); err != nil && !isNodeOfflineOrTimeoutError(err) {
-				t.Fatal(err)
-			}
-			cmds := a.commandsOfType("KernelApply")
-			if len(cmds) != 1 || strings.Contains(string(cmds[0].Data), ":30001") {
-				t.Fatalf("online entry should render without paused forward: %+v", cmds)
-			}
-			if reason == model.ForwardPauseReasonDisabled {
-				if err := r.DB().Model(&model.UserTunnel{}).Where("id = 51").Update("status", 0).Error; err != nil {
-					t.Fatal(err)
-				}
-				count := len(cmds)
-				a.h.retryPendingPauseForwards()
-				if len(a.commandsOfType("KernelApply")) == count {
-					t.Fatal("offline first entry blocked pause retry")
-				}
-			}
-		})
+	a, now := setupPartialForward(t, true)
+	r := a.h.repo
+	if err := r.UpdateForwardStatusWithReason(31, 0, model.ForwardPauseReasonManual, now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.h.redeployTunnelAndForwards(10); err != nil && !isNodeOfflineOrTimeoutError(err) {
+		t.Fatal(err)
+	}
+	cmds := a.commandsOfType("KernelApply")
+	if len(cmds) != 1 || strings.Contains(string(cmds[0].Data), ":30001") {
+		t.Fatalf("online entry should render without paused forward: %+v", cmds)
 	}
 }
 
-func TestForwardPartialPauseReverseDirectionWithoutQuotaSideEffects(t *testing.T) {
+func TestDisabledTunnelPauseConfirmsAfterOfflineEntryRemoved(t *testing.T) {
 	a, _ := setupPartialForward(t, false)
 	h := a.h
 	assertPending := func(status, pause int) {
@@ -80,22 +62,22 @@ func TestForwardPartialPauseReverseDirectionWithoutQuotaSideEffects(t *testing.T
 			t.Fatalf("want status=%d pending pause=%d, got %+v %v", status, pause, f, err)
 		}
 	}
-	if err := h.repo.DB().Model(&model.UserTunnel{}).Where("id = 51").Update("status", 0).Error; err != nil {
+	if err := h.repo.DB().Model(&model.Tunnel{}).Where("id = ?", 10).Update("status", 0).Error; err != nil {
 		t.Fatal(err)
 	}
-	h.pauseUserForwardsOnTunnelWithReason(2, 0, model.ForwardPauseReasonDisabled)
+	reason := model.ForwardPauseReasonDisabled
+	forwards, err := h.repo.ListActiveForwards()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.reconcilePauseForwardsLocked(forwards, &reason, false)
 	assertPending(1, 1)
 	cmds := a.commandsOfType("KernelApply")
 	if len(cmds) == 0 || strings.Contains(string(cmds[len(cmds)-1].Data), ":30001") {
 		t.Fatalf("online entry not paused: %+v", cmds)
 	}
-	// Traffic updates never resume or pause a rule once quota controls are gone.
-	if err := h.repo.DB().Model(&model.User{}).Where("id=2").Update("in_flow", 1048576).Error; err != nil {
-		t.Fatal(err)
-	}
-	a.h.runResetAndExpiryJob(time.Now())
+	h.runResetAndExpiryJob(time.Now())
 	assertPending(1, 1)
-	// The offline entry is removed. The remaining entry can now confirm the pause.
 	if err := h.repo.ReplaceForwardPorts(31, []forwardPortReplaceEntry{{NodeID: 1, Port: 30001}}); err != nil {
 		t.Fatal(err)
 	}
@@ -110,16 +92,12 @@ func TestManualPauseStaysPausedAfterFlowResetAndResumeWorks(t *testing.T) {
 	a, _, _ := setupForwardReconciliation(t, nil)
 	h := a.h
 	now := time.Now()
-	if err := h.repo.SetManualForwardStatus(2, 31, 0, now.UnixMilli()); err != nil {
+	if err := h.repo.SetManualForwardStatus(31, 0, now.UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	f, err := h.getForwardRecord(31)
 	if err != nil || f.Status != 0 || f.PauseReason != model.ForwardPauseReasonManual {
 		t.Fatalf("manual pause: %+v %v", f, err)
-	}
-	// Crossing old quota/expiry conditions has no effect on a running rule.
-	if err := h.repo.DB().Exec("UPDATE user SET in_flow = 1048576, out_flow = 1048576 WHERE id = 2").Error; err != nil {
-		t.Fatal(err)
 	}
 	h.runResetAndExpiryJob(now)
 	if err := h.repo.ResetForwardFlow(31, now.Add(time.Minute).UnixMilli()); err != nil {
@@ -161,7 +139,7 @@ func TestForwardRealmReconnectAppliesOnce(t *testing.T) {
 	})
 	db := a.h.repo.DB()
 	for _, row := range []any{
-		&model.Forward{ID: 32, UserID: 2, UserName: "review", Name: "second", TunnelID: 10, RemoteAddr: "192.0.2.2:81", Strategy: "round", Status: 1},
+		&model.Forward{ID: 32, Name: "second", TunnelID: 10, RemoteAddr: "192.0.2.2:81", Strategy: "round", Status: 1},
 		&model.ForwardPort{ForwardID: 32, NodeID: 1, Port: 30002},
 	} {
 		if err := db.Create(row).Error; err != nil {

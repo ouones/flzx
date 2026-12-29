@@ -8,7 +8,6 @@ import {
   ShieldCheck,
   LogOut,
   Settings,
-  Users,
   type LucideIcon,
 } from "lucide-react";
 
@@ -170,13 +169,6 @@ export default function ProfilePage() {
 
   // On phones the sidebar is gone; these are its admin pages.
   const shortcuts: RowItem[] = [
-    {
-      key: "/user",
-      label: t("用户管理"),
-      description: t("分配中转隧道"),
-      icon: Users,
-      onPress: go("/user"),
-    },
     {
       key: "/config",
       label: t("网站配置"),

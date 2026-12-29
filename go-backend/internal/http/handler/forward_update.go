@@ -17,14 +17,14 @@ var errForwardSaveBusy = errors.New("该转发正在保存，请稍后重试")
 
 // Only an authorized editor may observe or claim the save marker. Re-read
 // the rule after claiming it in case another save completed in between.
-func (h *Handler) beginForwardEdit(actorID int64, role int, id int64) (*forwardRecord, error) {
-	if _, err := h.ensureForwardAccessByActor(actorID, role, id); err != nil {
+func (h *Handler) beginForwardEdit(id int64) (*forwardRecord, error) {
+	if _, err := h.getForwardRecord(id); err != nil {
 		return nil, err
 	}
 	if !h.beginForwardSave(id) {
 		return nil, errForwardSaveBusy
 	}
-	f, err := h.ensureForwardAccessByActor(actorID, role, id)
+	f, err := h.getForwardRecord(id)
 	if err != nil {
 		h.finishForwardSave(id)
 		return nil, err
@@ -43,12 +43,11 @@ func (h *Handler) forwardUpdate(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSON(w, response.ErrDefault("转发ID不能为空"))
 		return
 	}
-	actorUserID, actorRole, err := userRoleFromRequest(r)
-	if err != nil {
+	if _, err := userIDFromRequest(r); err != nil {
 		response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
 		return
 	}
-	forward, err := h.beginForwardEdit(actorUserID, actorRole, id)
+	forward, err := h.beginForwardEdit(id)
 	if err != nil {
 		writeForwardError(w, "forward.update.access", err)
 		return
@@ -66,21 +65,7 @@ func (h *Handler) forwardUpdate(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSON(w, response.ErrDefault("隧道ID不能为空"))
 		return
 	}
-	if tunnelID != forward.TunnelID {
-		if actorRole != 0 {
-			if err := h.checkForwardActionAllowed(actorUserID, actorRole, tunnelID, "迁移"); err != nil {
-				writeForwardError(w, "forward.update.migration", err)
-				return
-			}
-		}
-		if err := h.checkForwardMigrationOwner(h.repo, forward, tunnelID); err != nil {
-			writeForwardError(w, "forward.update.owner", err)
-			return
-		}
-	} else if err := h.checkForwardActionAllowed(actorUserID, actorRole, tunnelID, "更新"); err != nil {
-		writeForwardError(w, "forward.update.quota", err)
-		return
-	}
+
 	tunnel, err := h.getTunnelRecord(tunnelID)
 	if err != nil {
 		writeForwardError(w, "forward.update.tunnel", err)
@@ -109,7 +94,7 @@ func (h *Handler) forwardUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	remoteAddr = normalizedRemoteAddr
-	if _, err := h.prepareForwardForRuntime(&forwardRecord{UserID: forward.UserID, RemoteAddr: remoteAddr}); err != nil {
+	if _, err := prepareForwardForRuntime(&forwardRecord{RemoteAddr: remoteAddr}); err != nil {
 		writeForwardError(w, "forward.update.target", err)
 		return
 	}
@@ -132,7 +117,7 @@ func (h *Handler) forwardUpdate(w http.ResponseWriter, r *http.Request) {
 		if tunnelID == forward.TunnelID {
 			current = oldPorts
 		}
-		if err := h.validateUserListenIP(tunnelID, inIp, current); err != nil {
+		if err := h.validateEntryListenIP(tunnelID, inIp, current); err != nil {
 			writeForwardError(w, "forward.update.address", err)
 			return
 		}
@@ -331,11 +316,8 @@ func (h *Handler) saveForwardChange(old *forwardRecord, target int64, entries []
 			if err != nil {
 				return err
 			}
-			if current == nil || current.TunnelID != old.TunnelID || current.UserID != old.UserID {
+			if current == nil || current.TunnelID != old.TunnelID {
 				return newForwardActionDeniedError("转发已变更，请刷新后重试")
-			}
-			if err := h.checkForwardMigrationOwner(tx, old, target); err != nil {
-				return err
 			}
 			if err := tx.QueueForwardMigration(old); err != nil {
 				return err
@@ -359,8 +341,8 @@ func (h *Handler) saveForwardChange(old *forwardRecord, target int64, entries []
 	return oldLinks, oldLabels, nil
 }
 
-func (h *Handler) migrateForward(id, actorID int64, role int, target int64) ([]string, error) {
-	f, err := h.beginForwardEdit(actorID, role, id)
+func (h *Handler) migrateForward(id int64, target int64) ([]string, error) {
+	f, err := h.beginForwardEdit(id)
 	if err != nil {
 		return nil, err
 	}
@@ -519,12 +501,8 @@ func (h *Handler) rollbackForwardMutationWithRelease(oldForward *forwardRecord, 
 				}
 				cleanupNodes = forwardPortNodeIDs(ports)
 			}
-			userName := oldForward.UserName
-			if strings.TrimSpace(current.UserName) != "" {
-				userName = current.UserName
-			}
 			if err := tx.RollbackForwardFields(
-				oldForward.ID, oldForward.UserID, userName, oldForward.Name,
+				oldForward.ID, oldForward.Name,
 				oldForward.TunnelID, oldForward.RemoteAddr, oldForward.Strategy, current.Status,
 				oldForward.ProxyProtocol, oldForward.ProxyProtocolReceive, oldForward.ProxyProtocolSend,
 				time.Now().UnixMilli(),

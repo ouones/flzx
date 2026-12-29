@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -123,7 +124,7 @@ func TestForwardReplayDuringApply(t *testing.T) {
 			if (result.Code == 0) == tc.reject {
 				t.Fatalf("original: %s", want)
 			}
-			rows, err := a.h.repo.ListForwards(0)
+			rows, err := a.h.repo.ListForwards()
 			mustWriteFixture(t, err)
 			count := 1
 			if tc.action == "create" && !tc.reject {
@@ -144,8 +145,6 @@ func TestForwardReplayDuringApply(t *testing.T) {
 
 func TestForwardReplayScopesAndValidation(t *testing.T) {
 	a, router, tok := setupForwardReconciliation(t, nil)
-	ordinary, err := authtest.Session(a.h.repo, 2, "local-review-key")
-	mustWriteFixture(t, err)
 	call := func(token, key, body string) response.R {
 		return decodeForwardResult(t, sendForwardWrite(context.Background(), router, token, "create", key, body))
 	}
@@ -162,9 +161,6 @@ func TestForwardReplayScopesAndValidation(t *testing.T) {
 	if res := call("", replayTestKey, body); res.Code != 401 {
 		t.Fatalf("missing credentials: %+v", res)
 	}
-	if res := call(ordinary, replayTestKey, body); res.Code == 0 || res.Code == 401 {
-		t.Fatalf("wrong account: %+v", res)
-	}
 	if res := call(tok, "", body); res.Code == 0 || !strings.Contains(res.Msg, "已被其他转发占用") {
 		t.Fatalf("legacy conflict: %+v", res)
 	}
@@ -177,7 +173,7 @@ func TestForwardReplayExpiryAndCapacity(t *testing.T) {
 	var c forwardReplayCache
 	now := time.Now()
 	hash := [32]byte{}
-	key := forwardReplayKey{user: 1, id: replayTestKey}
+	key := forwardReplayKey{path: "/p", id: replayTestKey}
 	pending, _ := c.claim(key, hash, now)
 	if item, created := c.claim(key, hash, now.Add(2*forwardReplayTTL)); item != pending || created {
 		t.Fatal("pending entry expired")
@@ -188,9 +184,9 @@ func TestForwardReplayExpiryAndCapacity(t *testing.T) {
 		t.Fatal("completed entry did not expire")
 	}
 	for i := 2; i <= forwardReplayLimit; i++ {
-		c.claim(forwardReplayKey{user: int64(i)}, hash, now)
+		c.claim(forwardReplayKey{path: "/" + strconv.Itoa(int(i)), id: replayTestKey}, hash, now)
 	}
-	if item, ok := c.claim(forwardReplayKey{user: 99_999}, hash, now); ok || item != nil {
+	if item, ok := c.claim(forwardReplayKey{path: "/overflow", id: replayTestKey}, hash, now); ok || item != nil {
 		t.Fatal("evicted a pending operation")
 	}
 }

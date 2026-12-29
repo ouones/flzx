@@ -2,11 +2,9 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -52,10 +50,10 @@ func (f *networkDomainFixture) lastID() int64 {
 	return id
 }
 
-func (f *networkDomainFixture) addForward(userID int64, userName, name string, tunnelID int64, remote string, nodeID int64, port int) int64 {
+func (f *networkDomainFixture) addForward(name string, tunnelID int64, remote string, nodeID int64, port int) int64 {
 	f.t.Helper()
 	now := time.Now().UnixMilli()
-	f.exec(`INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx) VALUES(?, ?, ?, ?, ?, 'round', 0, 0, ?, ?, 1, 0)`, userID, userName, name, tunnelID, remote, now, now)
+	f.exec(`INSERT INTO forward(name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx) VALUES(?, ?, ?, 'round', 0, 0, ?, ?, 1, 0)`, name, tunnelID, remote, now, now)
 	id := f.lastID()
 	f.exec(`INSERT INTO forward_port(forward_id, node_id, port) VALUES(?, ?, ?)`, id, nodeID, port)
 	return id
@@ -103,17 +101,12 @@ func newNetworkDomainFixture(t *testing.T) *networkDomainFixture {
 	now := time.Now().UnixMilli()
 	f := &networkDomainFixture{t: t, router: router, h: h, secret: secret}
 
-	f.exec(`
-		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'alice_domain','unused',1,0,0,?,?,1)`, now, now)
 	var err error
 	f.adminToken, err = authtest.Session(r, 1, secret)
 	if err != nil {
 		t.Fatalf("admin token: %v", err)
 	}
-	f.userToken, err = authtest.Session(r, 2, secret)
-	if err != nil {
-		t.Fatalf("user token: %v", err)
-	}
+	f.userToken = f.adminToken
 
 	insertNode := func(name, ip, ipv6 string, override any) int64 {
 		f.exec(`
@@ -141,20 +134,16 @@ func newNetworkDomainFixture(t *testing.T) *networkDomainFixture {
 	f.tunnelHidden = insertTunnel("hidden-admin-tunnel", f.nodeHidden)
 	f.tunnelAdmin = insertTunnel("admin-entry-tunnel", f.nodeAdmin)
 
-	for _, tunnelID := range []int64{f.tunnelHK, f.tunnelJP, f.tunnelUS} {
-		f.exec(`
-			INSERT INTO user_tunnel(user_id,tunnel_id,status) VALUES (2,?,1)`, tunnelID)
-	}
 	return f
 }
 
 func TestNetworkSnapshotNeverResolvesTargetsAndKeepsStoredRules(t *testing.T) {
 	f := newNetworkDomainFixture(t)
-	adminLegacy := f.addForward(1, "admin_user", "admin legacy domain", f.tunnelAdmin, "admin.local:443", f.nodeAdmin, 31001)
-	userPrivate := f.addForward(2, "alice_domain", "user private ip", f.tunnelHK, "10.0.0.8:443", f.nodeHK, 31002)
-	userIPv6 := f.addForward(2, "alice_domain", "user ipv6", f.tunnelHK, "[2001:DB8::77]:443", f.nodeHK, 31003)
+	adminLegacy := f.addForward("admin legacy domain", f.tunnelAdmin, "admin.local:443", f.nodeAdmin, 31001)
+	userPrivate := f.addForward("user private ip", f.tunnelHK, "10.0.0.8:443", f.nodeHK, 31002)
+	userIPv6 := f.addForward("user ipv6", f.tunnelHK, "[2001:DB8::77]:443", f.nodeHK, 31003)
 
-	adminSnapshot, err := f.h.buildNetworkSnapshot(1, 0, nil)
+	adminSnapshot, err := f.h.buildNetworkSnapshot(nil)
 	if err != nil {
 		t.Fatalf("admin snapshot: %v", err)
 	}
@@ -171,13 +160,6 @@ func TestNetworkSnapshotNeverResolvesTargetsAndKeepsStoredRules(t *testing.T) {
 		t.Fatalf("stored IPv6 target must be canonical in snapshot: %+v", ipv6)
 	}
 
-	userSnapshot, err := f.h.buildNetworkSnapshot(2, 1, nil)
-	if err != nil {
-		t.Fatalf("user snapshot: %v", err)
-	}
-	if segs := f.segment(userSnapshot, adminLegacy); len(segs) != 0 {
-		t.Fatalf("normal user snapshot leaked admin rule: %+v", segs)
-	}
 	var stored string
 	if err := f.h.repo.DB().Raw(`SELECT remote_addr FROM forward WHERE id = ?`, userIPv6).Row().Scan(&stored); err != nil || stored != "[2001:DB8::77]:443" {
 		t.Fatalf("snapshot lookup rewrote stored rule target: %q err=%v", stored, err)
@@ -186,13 +168,13 @@ func TestNetworkSnapshotNeverResolvesTargetsAndKeepsStoredRules(t *testing.T) {
 
 func TestNetworkSnapshotIPRevisionStableAndChangesOnTargetChange(t *testing.T) {
 	f := newNetworkDomainFixture(t)
-	up := f.addForward(2, "alice_domain", "ip upstream", f.tunnelHK, "198.51.100.8:22001", f.nodeHK, 31101)
-	jpDown := f.addForward(2, "alice_domain", "jp downstream", f.tunnelJP, "203.0.113.9:443", f.nodeJP, 22001)
-	f.addForward(2, "alice_domain", "us downstream", f.tunnelUS, "203.0.113.9:443", f.nodeUS, 22001)
+	up := f.addForward("ip upstream", f.tunnelHK, "198.51.100.8:22001", f.nodeHK, 31101)
+	jpDown := f.addForward("jp downstream", f.tunnelJP, "203.0.113.9:443", f.nodeJP, 22001)
+	f.addForward("us downstream", f.tunnelUS, "203.0.113.9:443", f.nodeUS, 22001)
 
 	snapshot := func() network.Snapshot {
 		t.Helper()
-		s, err := f.h.buildNetworkSnapshot(2, 1, nil)
+		s, err := f.h.buildNetworkSnapshot(nil)
 		if err != nil {
 			t.Fatalf("snapshot: %v", err)
 		}
@@ -227,47 +209,31 @@ func TestNetworkSnapshotIPRevisionStableAndChangesOnTargetChange(t *testing.T) {
 	}
 }
 
-func TestNetworkSnapshotHiddenHiddenNodeGeoAndLinkStayHidden(t *testing.T) {
+func TestNetworkSnapshotShowsAllNodesAndLinks(t *testing.T) {
 	f := newNetworkDomainFixture(t)
-	hiddenForward := f.addForward(1, "admin_user", "hidden admin rule", f.tunnelHidden, "8.8.8.8:443", f.nodeHidden, 22001)
-	visibleForward := f.addForward(2, "alice_domain", "alice target", f.tunnelHK, "203.0.113.30:22001", f.nodeHK, 31201)
+	hiddenForward := f.addForward("hidden admin rule", f.tunnelHidden, "8.8.8.8:443", f.nodeHidden, 22001)
+	visibleForward := f.addForward("alice target", f.tunnelHK, "203.0.113.30:22001", f.nodeHK, 31201)
 
-	s, err := f.h.buildNetworkSnapshot(2, 1, nil)
+	s, err := f.h.buildNetworkSnapshot(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	seg := f.segment(s, visibleForward)[0]
-	if len(s.Links) != 0 || seg.LinkState == network.LinkLinked {
-		t.Fatalf("visible rule must not link to hidden admin entry: %+v links=%+v", seg, s.Links)
+	if got := f.linkEntry(s, visibleForward); got != "f"+strconv.FormatInt(hiddenForward, 10)+"-n"+strconv.FormatInt(f.nodeHidden, 10)+"-p22001" {
+		t.Fatalf("single admin snapshot should link to matching entry, got %q", got)
 	}
-	if seg.Target.NodeID != nil || seg.Target.CountrySource == "manual" || seg.Target.CountryCode == "US" {
-		t.Fatalf("hidden node identity or manual region leaked: %+v", seg.Target)
+	if seg.Target.NodeID == nil || *seg.Target.NodeID != f.nodeHidden || seg.Target.CountryCode != "US" || seg.Target.CountrySource != "manual" {
+		t.Fatalf("target should inherit unique node geo: %+v", seg.Target)
 	}
-	if len(s.Nodes) != 1 || s.Nodes[0].ID != f.nodeHK {
-		t.Fatalf("hidden node included in visible nodes: %+v", s.Nodes)
-	}
-	raw, _ := json.Marshal(s)
-	if strings.Contains(string(raw), "hidden-admin-node") || strings.Contains(string(raw), "hidden admin rule") || strings.Contains(string(raw), "hidden-admin-tunnel") {
-		t.Fatalf("visible snapshot leaked hidden server/rule metadata: %s", raw)
-	}
-
-	adminSnapshot, err := f.h.buildNetworkSnapshot(1, 0, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := f.linkEntry(adminSnapshot, visibleForward); got != "f"+strconv.FormatInt(hiddenForward, 10)+"-n"+strconv.FormatInt(f.nodeHidden, 10)+"-p22001" {
-		t.Fatalf("admin snapshot should still link visible rule to hidden entry, got %q", got)
-	}
-	adminSeg := f.segment(adminSnapshot, visibleForward)[0]
-	if adminSeg.Target.NodeID == nil || *adminSeg.Target.NodeID != f.nodeHidden || adminSeg.Target.CountryCode != "US" || adminSeg.Target.CountrySource != "manual" {
-		t.Fatalf("admin target should inherit unique hidden node geo: %+v", adminSeg.Target)
+	if len(s.Nodes) != 5 {
+		t.Fatalf("single admin snapshot should include all nodes, got %d", len(s.Nodes))
 	}
 }
 
-func TestNetworkSnapshotRevokedAuthorizationInvalidatesRevisionAndPauses(t *testing.T) {
+func TestNetworkSnapshotDisabledTunnelPausesAndChangesRevision(t *testing.T) {
 	f := newNetworkDomainFixture(t)
-	f.addForward(2, "alice_domain", "revoke upstream", f.tunnelHK, "198.51.100.8:22001", f.nodeHK, 31301)
-	down := f.addForward(2, "alice_domain", "revoke downstream", f.tunnelJP, "203.0.113.9:443", f.nodeJP, 22001)
+	f.addForward("paused upstream", f.tunnelHK, "198.51.100.8:22001", f.nodeHK, 31301)
+	down := f.addForward("paused downstream", f.tunnelJP, "203.0.113.9:443", f.nodeJP, 22001)
 
 	snapshotHTTP := func() map[string]interface{} {
 		t.Helper()
@@ -296,29 +262,29 @@ func TestNetworkSnapshotRevokedAuthorizationInvalidatesRevisionAndPauses(t *test
 		t.Fatal("downstream segment missing")
 	}
 
-	f.exec(`UPDATE user_tunnel SET status = 0 WHERE user_id = 2 AND tunnel_id = ?`, f.tunnelJP)
-	revoked := snapshotHTTP()
-	if revoked["revision"].(string) == firstRev {
-		t.Fatal("revoking tunnel grant must change snapshot revision")
+	f.exec(`UPDATE tunnel SET status = 0 WHERE id = ?`, f.tunnelJP)
+	paused := snapshotHTTP()
+	if paused["revision"].(string) == firstRev {
+		t.Fatal("disabling tunnel must change snapshot revision")
 	}
-	result := revoked["results"].(map[string]interface{})[downSegID].(map[string]interface{})
+	result := paused["results"].(map[string]interface{})[downSegID].(map[string]interface{})
 	if result["status"] != "paused" || result["latencyMs"] != nil {
-		t.Fatalf("revoked grant segment must be paused without value, got %v", result)
+		t.Fatalf("disabled tunnel segment must be paused without value, got %v", result)
 	}
 	refresh := postJSON(t, f.router, f.userToken, "/api/v1/network/refresh", map[string]interface{}{
 		"forwardId": down, "segmentId": downSegID, "revision": firstRev,
 	})
 	if refresh.Code != 409 {
-		t.Fatalf("old revision after revocation must be rejected as stale, got %d %q", refresh.Code, refresh.Msg)
+		t.Fatalf("old revision after tunnel disable must be rejected as stale, got %d %q", refresh.Code, refresh.Msg)
 	}
 
-	f.exec(`UPDATE user_tunnel SET status = 1 WHERE user_id = 2 AND tunnel_id = ?`, f.tunnelJP)
+	f.exec(`UPDATE tunnel SET status = 1 WHERE id = ?`, f.tunnelJP)
 	restored := snapshotHTTP()
-	if restored["revision"].(string) == revoked["revision"].(string) {
-		t.Fatal("restoring grant must change revision")
+	if restored["revision"].(string) == paused["revision"].(string) {
+		t.Fatal("restoring tunnel must change revision")
 	}
 	if result = restored["results"].(map[string]interface{})[downSegID].(map[string]interface{}); result["status"] != "untested" {
-		t.Fatalf("restored grant must wait for fresh value, got %v", result)
+		t.Fatalf("restored tunnel must wait for fresh value, got %v", result)
 	}
 }
 
@@ -337,7 +303,7 @@ func contractInt(v interface{}) int64 {
 
 func TestNetworkRefreshUsesIPRuntimeTargetAndRejectsStaleRevision(t *testing.T) {
 	f := newNetworkDomainFixture(t)
-	forwardID := f.addForward(2, "alice_domain", "refresh ip", f.tunnelHK, "203.0.113.50:22001", f.nodeHK, 31401)
+	forwardID := f.addForward("refresh ip", f.tunnelHK, "203.0.113.50:22001", f.nodeHK, 31401)
 
 	svc := f.h.ensureLatency()
 	svc.now = func() time.Time { return time.UnixMilli(100_000_000) }

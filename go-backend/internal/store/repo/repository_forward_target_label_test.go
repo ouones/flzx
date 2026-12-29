@@ -10,8 +10,7 @@ import (
 
 func seedTargetLabelForward(t *testing.T, r *Repository, name, remoteAddr string) int64 {
 	t.Helper()
-	f := model.Forward{
-		UserID: 1, UserName: "admin_user", Name: name, TunnelID: 1,
+	f := model.Forward{Name: name, TunnelID: 1,
 		RemoteAddr: remoteAddr, Strategy: "round", Status: 1,
 		CreatedTime: 1, UpdatedTime: 1,
 	}
@@ -192,7 +191,7 @@ func TestForwardTargetLabelMissingTableRejectedIntact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.DB().Create(&model.Forward{UserID: 1, UserName: "admin_user", Name: "existing", TunnelID: 1, RemoteAddr: "198.51.100.160:20001", Strategy: "round", CreatedTime: 1, UpdatedTime: 1, Status: 1}).Error; err != nil {
+	if err := r.DB().Create(&model.Forward{Name: "existing", TunnelID: 1, RemoteAddr: "198.51.100.160:20001", Strategy: "round", CreatedTime: 1, UpdatedTime: 1, Status: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := r.DB().Exec("DROP TABLE forward_target_label").Error; err != nil {

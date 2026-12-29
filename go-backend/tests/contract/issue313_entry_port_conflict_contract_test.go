@@ -55,13 +55,9 @@ func TestIssue313_EntryPortCrossTunnelConflictContract(t *testing.T) {
 		t.Fatalf("insert chain_tunnel entry b1: %v", err)
 	}
 
-	if err := repo.DB().Exec(`INSERT INTO user_tunnel(id,user_id,tunnel_id,status) VALUES (3131,1,?,1)`, tunnelAID).Error; err != nil {
-		t.Fatalf("insert user_tunnel for tunnel a: %v", err)
-	}
-
 	if err := repo.DB().Exec(`
-		INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
-		VALUES(1, 'admin_user', 'issue313-forward-a', ?, '1.1.1.1:443', 'round', 0, 0, ?, ?, 1, 0)
+		INSERT INTO forward(name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
+		VALUES('issue313-forward-a', ?, '1.1.1.1:443', 'round', 0, 0, ?, ?, 1, 0)
 	`, tunnelAID, now, now).Error; err != nil {
 		t.Fatalf("insert forward a: %v", err)
 	}
@@ -71,13 +67,9 @@ func TestIssue313_EntryPortCrossTunnelConflictContract(t *testing.T) {
 		t.Fatalf("insert forward_port a: %v", err)
 	}
 
-	if err := repo.DB().Exec(`INSERT INTO user_tunnel(id,user_id,tunnel_id,status) VALUES (3132,1,?,1)`, tunnelBID).Error; err != nil {
-		t.Fatalf("insert user_tunnel for tunnel b: %v", err)
-	}
-
 	if err := repo.DB().Exec(`
-		INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
-		VALUES(1, 'admin_user', 'issue313-forward-b', ?, '2.2.2.2:443', 'round', 0, 0, ?, ?, 1, 0)
+		INSERT INTO forward(name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
+		VALUES('issue313-forward-b', ?, '2.2.2.2:443', 'round', 0, 0, ?, ?, 1, 0)
 	`, tunnelBID, now, now).Error; err != nil {
 		t.Fatalf("insert forward b: %v", err)
 	}

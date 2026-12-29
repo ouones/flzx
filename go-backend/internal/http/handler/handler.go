@@ -27,11 +27,6 @@ import (
 	"go-backend/internal/ws"
 )
 
-type userTunnelSlotKey struct {
-	userID   int64
-	tunnelID int64
-}
-
 type forwardPortKey struct {
 	nodeID int64
 	port   int
@@ -48,7 +43,6 @@ type Handler struct {
 	wsServer  *ws.Server
 	geoDB     *geo.DB
 
-	quotaControlMu     sync.Mutex
 	forwardReplays     forwardReplayCache
 	forwardUpdates     sync.Map // forward ID -> struct{} while runtime changes can still roll back
 	forwardSaveVersion atomic.Uint64
@@ -201,11 +195,6 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/config/update-single", h.updateSingleConfig)
 	mux.HandleFunc("/api/v1/captcha/check", h.checkCaptcha)
 	mux.HandleFunc("/api/v1/user/updatePassword", h.updatePassword)
-	mux.HandleFunc("/api/v1/user/list", h.userList)
-	mux.HandleFunc("/api/v1/user/create", h.userCreate)
-	mux.HandleFunc("/api/v1/user/update", h.userUpdate)
-	mux.HandleFunc("/api/v1/user/delete", h.userDelete)
-	mux.HandleFunc("/api/v1/user/package", h.userPackage)
 	mux.HandleFunc("/api/v1/node/list", h.nodeList)
 	mux.HandleFunc("/api/v1/node/reset-flow", h.nodeResetFlow)
 	mux.HandleFunc("/api/v1/node/create", h.nodeCreate)
@@ -253,11 +242,6 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/forward/batch-resume", h.forwardBatchResume)
 	mux.HandleFunc("/api/v1/forward/batch-redeploy", h.forwardBatchRedeploy)
 	mux.HandleFunc("/api/v1/forward/batch-change-tunnel", h.forwardBatchChangeTunnel)
-	mux.HandleFunc("/api/v1/tunnel/user/tunnel", h.userTunnelVisibleList)
-	mux.HandleFunc("/api/v1/tunnel/user/assign", h.userTunnelAssign)
-	mux.HandleFunc("/api/v1/tunnel/user/list", h.userTunnelList)
-	mux.HandleFunc("/api/v1/tunnel/user/update", h.userTunnelUpdate)
-	mux.HandleFunc("/api/v1/tunnel/user/remove", h.userTunnelRemove)
 	mux.HandleFunc("/api/v1/flow/statistics", h.flowStatistics)
 	mux.HandleFunc("/api/v1/network/refresh", h.networkRefresh)
 
@@ -350,7 +334,7 @@ func (h *Handler) loginWithVerifier(w http.ResponseWriter, r *http.Request, veri
 		response.WriteJSON(w, response.ErrDefault("账号或密码错误"))
 		return
 	}
-	attempt.identify(user.ID, user.RoleID, user.User)
+	attempt.identify(user.ID, user.User)
 	if !verify(user.Pwd, req.Password) {
 		attempt.result("failure", "password")
 		outcome = loginFailed
@@ -363,14 +347,14 @@ func (h *Handler) loginWithVerifier(w http.ResponseWriter, r *http.Request, veri
 		response.WriteJSON(w, response.Err(-2, "读取账号状态失败"))
 		return
 	}
-	if current == nil || current.PasswordChangedAt != user.PasswordChangedAt || current.Pwd != user.Pwd || current.User != user.User || current.RoleID != user.RoleID {
+	if current == nil || current.PasswordChangedAt != user.PasswordChangedAt || current.Pwd != user.Pwd || current.User != user.User {
 		attempt.result("failure", "changed")
 		outcome = loginFailed
 		response.WriteJSON(w, response.ErrDefault("账号或密码错误"))
 		return
 	}
 	user = current
-	if user.RoleID != 0 {
+	if user.ID != 1 {
 		attempt.result("failure", "password")
 		outcome = loginFailed
 		response.WriteJSON(w, response.ErrDefault("账号或密码错误"))
@@ -384,7 +368,7 @@ func (h *Handler) loginWithVerifier(w http.ResponseWriter, r *http.Request, veri
 	}
 	outcome = loginSucceeded
 	mustRename := !security.ValidUsername(user.User)
-	requirePasswordChange := mustRename || user.MustChangePassword != 0 || (user.RoleID == 0 && (user.User == "admin_user" || req.Password == "admin_user"))
+	requirePasswordChange := mustRename || user.MustChangePassword != 0 || user.User == "admin_user" || req.Password == "admin_user"
 	if requirePasswordChange && user.MustChangePassword == 0 {
 		if err := h.repo.RequirePasswordChangeAtVersion(user.ID, user.PasswordChangedAt); err != nil {
 			if errors.Is(err, repo.ErrCredentialsChanged) {
@@ -414,7 +398,7 @@ func (h *Handler) loginWithVerifier(w http.ResponseWriter, r *http.Request, veri
 		response.WriteJSON(w, response.OK(map[string]any{"requireTotp": true, "challenge": challenge, "expiresIn": 180}))
 		return
 	}
-	h.loginBrowser(w, r, user.ID, user.RoleID, user.User, user.PasswordChangedAt, requirePasswordChange, attempt)
+	h.loginBrowser(w, r, user.ID, user.User, user.PasswordChangedAt, requirePasswordChange, attempt)
 }
 
 func (h *Handler) getConfigByName(w http.ResponseWriter, r *http.Request) {
@@ -545,22 +529,13 @@ func (h *Handler) forwardList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	userID, roleID, err := userRoleFromRequest(r)
-	if err != nil {
-		response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
-		return
-	}
-
-	if roleID == 0 {
-		userID = 0
-	}
 	// Keep the IDs that were in flight before the first SELECT. A rollback
 	// during the read must not turn a transient result into a confirmed save.
 	for attempt := 0; ; attempt++ {
 		version := h.forwardSaveVersion.Load()
 		pending := make(map[int64]bool)
 		h.forwardUpdates.Range(func(key, value any) bool { pending[key.(int64)] = true; return true })
-		items, err := h.repo.ListForwards(userID)
+		items, err := h.repo.ListForwards()
 		if err != nil {
 			writeForwardError(w, "forward.list", err)
 			return
@@ -571,7 +546,7 @@ func (h *Handler) forwardList(w http.ResponseWriter, r *http.Request) {
 		if changed && attempt == 0 {
 			continue
 		}
-		h.applyForwardGeo(items, roleID)
+		h.applyForwardGeo(items)
 		for _, item := range items {
 			if changed || pending[item["id"].(int64)] {
 				item["savePending"] = true
@@ -592,31 +567,6 @@ func (h *Handler) beginForwardSave(id int64) bool {
 
 func (h *Handler) finishForwardSave(id int64) {
 	h.forwardUpdates.Delete(id)
-}
-
-func (h *Handler) userTunnelVisibleList(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		response.WriteJSON(w, response.ErrDefault("请求失败"))
-		return
-	}
-
-	userID, roleID, err := userRoleFromRequest(r)
-	if err != nil {
-		response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
-		return
-	}
-
-	var items []map[string]interface{}
-	if roleID == 0 {
-		items, err = h.repo.ListEnabledTunnelSummaries()
-	} else {
-		items, err = h.repo.ListEnabledTunnelSummariesForUser(userID)
-	}
-	if err != nil {
-		response.WriteJSON(w, response.Err(-2, err.Error()))
-		return
-	}
-	response.WriteJSON(w, response.OK(items))
 }
 
 func (h *Handler) checkCaptcha(w http.ResponseWriter, r *http.Request) {
@@ -742,7 +692,18 @@ func isAdminRequest(r *http.Request) bool {
 		return false
 	}
 	claims, ok := r.Context().Value(middleware.ClaimsContextKey).(auth.Claims)
-	return ok && claims.RoleID == 0
+	if !ok || claims.Sub != "1" {
+		return false
+	}
+	return true
+}
+
+func userIDFromRequest(r *http.Request) (int64, error) {
+	claims, ok := r.Context().Value(middleware.ClaimsContextKey).(auth.Claims)
+	if !ok {
+		return 0, strconv.ErrSyntax
+	}
+	return parseUserID(claims.Sub)
 }
 
 func normalizeAndValidateConfigValue(key, value string) (string, error) {
@@ -882,7 +843,7 @@ func (h *Handler) updatePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if user.MustChangePassword != 0 || (user.RoleID == 0 && user.User == "admin_user") {
+	if user.MustChangePassword != 0 || user.User == "admin_user" {
 		if req.NewUsername == "admin_user" {
 			response.WriteJSON(w, response.ErrDefault("首次修改时不能继续使用默认用户名 admin_user"))
 			return
@@ -1005,18 +966,6 @@ func parseUserID(sub string) (int64, error) {
 		return 0, strconv.ErrSyntax
 	}
 	return id, nil
-}
-
-func userRoleFromRequest(r *http.Request) (int64, int, error) {
-	claims, ok := r.Context().Value(middleware.ClaimsContextKey).(auth.Claims)
-	if !ok {
-		return 0, 0, strconv.ErrSyntax
-	}
-	userID, err := parseUserID(claims.Sub)
-	if err != nil {
-		return 0, 0, err
-	}
-	return userID, claims.RoleID, nil
 }
 
 func (h *Handler) verifyCloudflareTurnstile(ctx context.Context, token, secretKey string) bool {

@@ -23,7 +23,7 @@ func Session(r *repo.Repository, uid int64, secret string) (string, error) {
 	now := time.Now()
 	s := model.BrowserSession{
 		Hash: auth.SessionDigest(value, secret), DeviceID: auth.OpaqueID(),
-		UserID: u.ID, RoleID: u.RoleID, Version: u.PasswordChangedAt,
+		UserID: u.ID, Version: u.PasswordChangedAt,
 		CreatedAtMs: now.UnixMilli(), ActiveAtMs: now.UnixMilli(),
 		ExpiresAtMs: now.Add(auth.BrowserLifetime).UnixMilli(),
 	}

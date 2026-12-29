@@ -49,7 +49,6 @@ export interface ForwardApiItem {
   addressGeo?: Record<string, GeoLocation>;
   inFlow?: number;
   outFlow?: number;
-  userId?: number;
   tunnelId?: number;
   proxyProtocol?: number;
   proxyProtocolReceive?: number;
@@ -64,43 +63,8 @@ export interface PortRange {
   max: number;
 }
 
-export interface UserTunnelApiItem {
-  portRanges?: PortRange[];
-  portRangeMin?: number;
-  portRangeMax?: number;
-  id: number;
-  name: string;
-  tunnelId?: number;
-  tunnelName?: string;
-  inNodePortSta?: number;
-  inNodePortEnd?: number;
-  [key: string]: unknown;
-}
-
-export interface UserTunnelPermissionApiItem {
-  id: number;
-  userId: number;
-  tunnelId: number;
-  tunnelName: string;
-  status: number;
-  forwardCount?: number;
-  [key: string]: unknown;
-}
-
-export interface UserTunnelAssignPayload {
-  userId: number;
-  tunnelId: number;
-  status?: number;
-}
-
-export interface UserTunnelUpdatePayload {
-  id: number;
-  status?: number;
-}
-
 export interface StatisticsFlowApiItem {
   id?: number;
-  userId?: number;
   flow: number;
   inFlow?: number;
   outFlow?: number;
@@ -165,8 +129,6 @@ export interface BatchOperationFailure {
 export interface TunnelDeletePreviewForwardApiItem {
   id: number;
   name: string;
-  userId: number;
-  userName: string;
   inPort: number;
   [key: string]: unknown;
 }
@@ -325,8 +287,6 @@ export interface NetworkSegmentApiItem {
   forwardName: string;
   tunnelId: number;
   tunnelName: string;
-  userId?: number;
-  userName?: string;
   strategy: string;
   status: number;
   paused: boolean;

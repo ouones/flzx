@@ -13,7 +13,7 @@ import {
   useState,
 } from "react";
 
-import { getRoleId, getUserId, SESSION_UPDATED_EVENT } from "@/utils/session";
+import { getUserId, SESSION_UPDATED_EVENT } from "@/utils/session";
 
 type RefreshSegment = (
   forwardId: number,
@@ -32,7 +32,7 @@ const NetworkLatencyContext = createContext<NetworkLatencyContextValue | null>(
 );
 
 function currentAccountKey(): string {
-  return `${getUserId() ?? ""}:${getRoleId() ?? ""}`;
+  return `${getUserId() ?? ""}`;
 }
 
 /**

@@ -11,11 +11,10 @@ import (
 
 func TestForwardMovePreservesConcurrentAndHiddenOrders(t *testing.T) {
 	router, _, r, secret := setupUsersTestRouter(t)
-	seedSecurityUser(t, r)
 	for _, f := range []model.Forward{
-		{ID: 21, UserID: 2, Inx: -8}, {ID: 22, UserID: 2, Inx: -5},
-		{ID: 23, UserID: 1, Inx: 7}, {ID: 24, UserID: 1, Inx: 30},
-		{ID: 25, UserID: 1, Inx: 10},
+		{ID: 21, Inx: -8}, {ID: 22, Inx: -5},
+		{ID: 23, Inx: 7}, {ID: 24, Inx: 30},
+		{ID: 25, Inx: 10},
 	} {
 		if err := r.DB().Create(&f).Error; err != nil {
 			t.Fatal(err)
@@ -25,33 +24,25 @@ func TestForwardMovePreservesConcurrentAndHiddenOrders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	user, err := authtest.Session(r, 2, secret)
-	if err != nil {
-		t.Fatal(err)
-	}
-	check := func(token, body string, code int) {
+	check := func(body string, code int) {
 		t.Helper()
-		res := postRawJSON(t, router, token, "/api/v1/forward/update-order", body)
+		res := postRawJSON(t, router, admin, "/api/v1/forward/update-order", body)
 		if res.Code != code {
 			t.Fatalf("%s: got %d %q, want %d", body, res.Code, res.Msg, code)
 		}
 	}
-	// The admin loaded the page before the other user moved their own pair.
-	check(user, `{"move":[{"id":22,"expectedInx":-5},{"id":21,"expectedInx":-8}]}`, 0)
 	var before model.Forward
 	if err := r.DB().First(&before, 22).Error; err != nil {
 		t.Fatal(err)
 	}
 	const swap = `{"move":[{"id":24,"expectedInx":30},{"id":23,"expectedInx":7}]}`
-	check(admin, swap, 0)
-	check(admin, swap, 409)
-	check(user, `{"move":[{"id":21,"expectedInx":-5},{"id":24,"expectedInx":7}]}`, 403)
-	check(admin, `{"move":[{"id":23,"expectedInx":30},{"id":24,"expectedInx":8}]}`, 409)
-	check(admin, `{"move":[{"id":23,"expectedInx":30},{"id":23,"expectedInx":30}]}`, -1)
-	check(admin, `{"move":[{"id":23},{"id":24,"expectedInx":7}]}`, -1)
-	check(admin, `{"move":[],"forwards":[{"id":21,"inx":99}]}`, -1)
-
-	for id, inx := range map[int64]int{21: -5, 22: -8, 23: 30, 24: 7, 25: 10} {
+	check(swap, 0)
+	check(swap, 409)
+	check(`{"move":[{"id":23,"expectedInx":30},{"id":24,"expectedInx":8}]}`, 409)
+	check(`{"move":[{"id":23,"expectedInx":30},{"id":23,"expectedInx":30}]}`, -1)
+	check(`{"move":[{"id":23},{"id":24,"expectedInx":7}]}`, -1)
+	check(`{"move":[],"forwards":[{"id":21,"inx":99}]}`, -1)
+	for id, inx := range map[int64]int{21: -8, 22: -5, 23: 30, 24: 7, 25: 10} {
 		var f model.Forward
 		if err := r.DB().First(&f, id).Error; err != nil {
 			t.Fatal(err)
@@ -69,7 +60,7 @@ func TestForwardMoveLargeListAndTiedPositions(t *testing.T) {
 	const count = maxOrderItems + 1
 	rows := make([]model.Forward, count)
 	for i := range rows {
-		rows[i] = model.Forward{ID: int64(i + 1), UserID: 1}
+		rows[i] = model.Forward{ID: int64(i + 1)}
 	}
 	if err := r.DB().CreateInBatches(&rows, 100).Error; err != nil {
 		t.Fatal(err)

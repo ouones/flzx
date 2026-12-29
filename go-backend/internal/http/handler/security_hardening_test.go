@@ -111,8 +111,7 @@ func TestDecodeJSONRejectsOversizedBody(t *testing.T) {
 }
 
 func TestLoginRateLimiterAndClientIPExtraction(t *testing.T) {
-	router, _, r, _ := setupUsersTestRouter(t)
-	seedSecurityUser(t, r)
+	router, _, _, _ := setupUsersTestRouter(t)
 
 	// Direct public client cannot spoof X-Forwarded-For.
 	pubReq := httptest.NewRequest(http.MethodPost, "/api/v1/user/login", nil)
@@ -191,75 +190,49 @@ func TestCrossNodeTrafficCounterForgeryIgnored(t *testing.T) {
 	}
 }
 
-func TestDisabledGrantBlocksUpdateAndDiagnose(t *testing.T) {
+func TestAdminManagesForwardWithoutGrantRecords(t *testing.T) {
 	router, h, r, secret := setupUsersTestRouter(t)
 	now := time.Now().UnixMilli()
-
-	if err := r.DB().Exec(`
-		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status)
-		VALUES(10, 'bob', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 1, 0, 0, ?, ?, 1)
-	`, now, now).Error; err != nil {
-		t.Fatal(err)
-	}
 	nodeID := seedRelayTargetNode(t, r, "diag-node", "198.51.100.9")
 	tunnelID := seedTunnelForNftables(t, h, "diag-tunnel", nodeID)
-	if err := r.DB().Create(&model.UserTunnel{UserID: 10, TunnelID: tunnelID, Status: 0}).Error; err != nil {
-		t.Fatal(err)
-	}
-	fwdID, err := r.CreateForwardTx(10, "bob", "bob-fwd", tunnelID, "192.0.2.10:443", "round", now, 1, []int64{nodeID}, 30001, "", 0, 0, 0)
+	fwdID, err := r.CreateForwardTx("admin-fwd", tunnelID, "192.0.2.10:443", "round", now, 1, []int64{nodeID}, 30001, "", 0, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	userTok, err := authtest.Session(r, 10, secret)
+	adminTok, err := authtest.Session(r, 1, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
-	updRes := postJSON(t, router, userTok, "/api/v1/forward/update", map[string]any{
-		"id": fwdID, "name": "bob-fwd-2", "tunnelId": tunnelID, "remoteAddr": "192.0.2.11:443",
+	updRes := postJSON(t, router, adminTok, "/api/v1/forward/update", map[string]any{
+		"id": fwdID, "name": "admin-fwd-2", "tunnelId": tunnelID, "remoteAddr": "192.0.2.11:443",
 	})
-	if updRes.Code == 0 || !strings.Contains(updRes.Msg, "权限已禁用") {
-		t.Fatalf("expected disabled grant forward/update blocked, got %+v", updRes)
+	if updRes.Code != 0 {
+		t.Fatalf("admin forward/update failed without grants: %+v", updRes)
 	}
-	diagRes := postJSON(t, router, userTok, "/api/v1/forward/diagnose", map[string]any{"forwardId": fwdID})
-	if diagRes.Code == 0 || !strings.Contains(diagRes.Msg, "权限已禁用") {
-		t.Fatalf("expected disabled grant forward/diagnose blocked, got %+v", diagRes)
+	diagRes := postJSON(t, router, adminTok, "/api/v1/forward/diagnose", map[string]any{"forwardId": fwdID})
+	if diagRes.Code == 0 && strings.Contains(diagRes.Msg, "权限") {
+		t.Fatalf("admin diagnose blocked by grants: %+v", diagRes)
 	}
 }
 
-func TestRealmRenderChecksOwnerAndGrantBeforeReconciliation(t *testing.T) {
+func TestRealmRenderIgnoresRemovedUserAndGrantTables(t *testing.T) {
 	a, _, _ := setupForwardReconciliation(t, nil)
 	h := a.h
 	db := h.repo.DB()
-	check := func(allowed bool) {
-		t.Helper()
-		endpoints, ports, err := h.realmNodeEndpoints(1, realmRenderOptions{})
-		if err != nil || (len(endpoints) > 0) != allowed || (len(ports) > 0) != allowed {
-			t.Fatalf("eligible=%v: %v %v %v", allowed, endpoints, ports, err)
-		}
-		_, _, err = h.realmNodeEndpoints(1, realmRenderOptions{requiredForwardID: 31})
-		if (err == nil) != allowed {
-			t.Fatalf("required rule eligible=%v: %v", allowed, err)
-		}
+	endpoints, ports, err := h.realmNodeEndpoints(1, realmRenderOptions{})
+	if err != nil || len(endpoints) == 0 || len(ports) == 0 {
+		t.Fatalf("eligible: %v %v %v", endpoints, ports, err)
 	}
-	check(true)
-	for _, entity := range []any{&model.User{ID: 2}, &model.UserTunnel{ID: 51}} {
-		if err := db.Model(entity).Update("status", 0).Error; err != nil {
-			t.Fatal(err)
-		}
-		check(false)
-		if err := db.Model(entity).Update("status", 1).Error; err != nil {
-			t.Fatal(err)
-		}
-		check(true)
+	if db.Migrator().HasTable("user_tunnel") || db.Migrator().HasColumn(&model.User{}, "role_id") || db.Migrator().HasColumn(&model.User{}, "exp_time") {
+		t.Fatal("fresh schema still contains removed user/role/grant storage")
 	}
-	// Legacy traffic/expiry columns no longer exist and cannot block rendering.
-	if db.Migrator().HasColumn(&model.User{}, "exp_time") || db.Migrator().HasColumn(&model.User{}, "flow") {
-		t.Fatal("legacy quota/expiry columns still exist on user")
-	}
-	if err := db.Delete(&model.UserTunnel{}, 51).Error; err != nil {
+	if err := db.Model(&model.Tunnel{}).Where("id = ?", 10).Update("status", 0).Error; err != nil {
 		t.Fatal(err)
 	}
-	check(false)
+	endpoints, ports, err = h.realmNodeEndpoints(1, realmRenderOptions{})
+	if err != nil || len(endpoints) != 0 || len(ports) != 0 {
+		t.Fatalf("disabled tunnel still rendered: %v %v %v", endpoints, ports, err)
+	}
 }
 
 func TestIdsFromBodyDeduplicatesAndCapsBatchSize(t *testing.T) {
@@ -336,18 +309,18 @@ func TestBatchMutationBoundaries(t *testing.T) {
 	}
 }
 
-func TestDiagnosisConcurrencySlotLimitsNormalUsers(t *testing.T) {
+func TestDiagnosisConcurrencySlotLimitsAdmin(t *testing.T) {
 	h := New(nil, "secret")
-	for i := 0; i < maxConcurrentDiagnosisPerUser; i++ {
-		if !h.acquireDiagnosisSlot(42, 1) {
+	for i := 0; i < maxConcurrentDiagnosisAdmin; i++ {
+		if !h.acquireDiagnosisSlot(1) {
 			t.Fatalf("failed to acquire slot %d", i+1)
 		}
 	}
-	if h.acquireDiagnosisSlot(42, 1) {
-		t.Fatal("expected normal user exceeding maxConcurrentDiagnosisPerUser to be rejected")
+	if h.acquireDiagnosisSlot(1) {
+		t.Fatal("expected admin exceeding maxConcurrentDiagnosisAdmin to be rejected")
 	}
-	h.releaseDiagnosisSlot(42)
-	if !h.acquireDiagnosisSlot(42, 1) {
+	h.releaseDiagnosisSlot(1)
+	if !h.acquireDiagnosisSlot(1) {
 		t.Fatal("expected slot to be available after release")
 	}
 }

@@ -43,16 +43,8 @@ func TestAgentStableVersion(t *testing.T) {
 func TestAgentUpdatePermissionsAndManualFallback(t *testing.T) {
 	router, h, r, key := setupUsersTestRouter(t)
 	h.wsServer = nil // startup before a transport is available
-	mustWriteFixture(t, r.DB().Create(&model.User{ID: 2, User: "viewer", RoleID: 1, Status: 1}).Error)
 	admin, err := authtest.Session(r, 1, key)
 	mustWriteFixture(t, err)
-	viewer, err := authtest.Session(r, 2, key)
-	mustWriteFixture(t, err)
-	for _, path := range []string{statusPath, updatePath} {
-		if res := postJSON(t, router, viewer, path, struct{}{}); res.Code != 403 {
-			t.Fatalf("non-admin %s: %+v", path, res)
-		}
-	}
 	const secret = "private-node-key-for-updates"
 	mustWriteFixture(t, r.CreateNode("docker", secret, "127.0.0.1", nil, nil, "30001", nil,
 		"1.0.2 (docker/amd64)", nil, nil, nil, 1, 0, "[::]", "[::]", 0, nil))

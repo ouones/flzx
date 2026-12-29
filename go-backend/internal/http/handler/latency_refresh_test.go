@@ -26,12 +26,8 @@ func seedLatencyRefreshFixture(t *testing.T, h *Handler) (token string, segment 
 		t.Fatalf("insert tunnel: %v", err)
 	}
 	if err := r.DB().Exec(`
-		INSERT INTO forward(id,user_id,user_name,name,tunnel_id,remote_addr,strategy,in_flow,out_flow,created_time,updated_time,status,pause_reason,pause_pending,inx) VALUES (30,1,'admin_user','lat-forward',20,'203.0.113.5:443','round',0,0,?,?,1,'',0,0)`, now, now).Error; err != nil {
+		INSERT INTO forward(id,name,tunnel_id,remote_addr,strategy,in_flow,out_flow,created_time,updated_time,status,pause_reason,pause_pending,inx) VALUES (30,'lat-forward',20,'203.0.113.5:443','round',0,0,?,?,1,'',0,0)`, now, now).Error; err != nil {
 		t.Fatalf("insert forward: %v", err)
-	}
-	if err := r.DB().Exec(`
-		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'lat_user','3c85cdebade1c51cf64ca9f3c09d182d',1,0,0,?,?,1)`, now, now).Error; err != nil {
-		t.Fatalf("insert normal user: %v", err)
 	}
 	secret := "users-test-secret"
 	token, err := authtest.Session(r, 1, secret)
@@ -41,7 +37,6 @@ func seedLatencyRefreshFixture(t *testing.T, h *Handler) (token string, segment 
 	segment = latencySegment{
 		ID:        "f30-n10-p31001-t0-ip:203.0.113.5:443",
 		ForwardID: 30,
-		UserID:    1,
 		TunnelID:  20,
 		Key: latencyProbeKey{
 			SourceNodeID: 10, TargetIP: "203.0.113.5", TargetPort: 443, Protocol: "tcp",
@@ -69,11 +64,8 @@ func TestNetworkRefreshValidatesVersionSegmentAndAuthorizationWithoutDispatch(t 
 		probes.Add(1)
 		return latencyProbeOutcome{Status: latencyStatusOK, LatencyMs: 12.5, HasLatency: true}
 	}
-	svc.actorCatalogProvider = func(_ context.Context, userID int64, roleID int) (latencyCatalog, error) {
-		if roleID == 0 {
-			return latencyCatalog{Revision: "rev-1", Segments: []latencySegment{seg}}, nil
-		}
-		return latencyCatalog{Revision: "rev-user", Segments: nil}, nil
+	svc.catalogProvider = func(context.Context) (latencyCatalog, error) {
+		return latencyCatalog{Revision: "rev-1", Segments: []latencySegment{seg}}, nil
 	}
 
 	out := postJSON(t, router, adminToken, "/api/v1/network/refresh", map[string]interface{}{
@@ -97,20 +89,6 @@ func TestNetworkRefreshValidatesVersionSegmentAndAuthorizationWithoutDispatch(t 
 	}
 	if probes.Load() != 0 {
 		t.Fatalf("forged segment dispatched a probe")
-	}
-
-	userToken, err := authtest.Session(h.repo, 2, "users-test-secret")
-	if err != nil {
-		t.Fatalf("user token: %v", err)
-	}
-	out = postJSON(t, router, userToken, "/api/v1/network/refresh", map[string]interface{}{
-		"forwardId": seg.ForwardID, "segmentId": seg.ID, "revision": "rev-user",
-	})
-	if out.Code == 0 || out.Msg != "转发或段不存在" {
-		t.Fatalf("unauthorized user: expected unified not-found error, got code=%d msg=%q", out.Code, out.Msg)
-	}
-	if probes.Load() != 0 {
-		t.Fatalf("unauthorized refresh dispatched a probe")
 	}
 
 	out = postJSON(t, router, adminToken, "/api/v1/network/refresh", map[string]interface{}{
@@ -153,7 +131,7 @@ func TestNetworkRefreshReturnsBlockedStatusesWithoutProbe(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			seg := baseSeg
 			tc.mutate(&seg)
-			svc.actorCatalogProvider = func(context.Context, int64, int) (latencyCatalog, error) {
+			svc.catalogProvider = func(context.Context) (latencyCatalog, error) {
 				return latencyCatalog{Revision: "rev-block", Segments: []latencySegment{seg}}, nil
 			}
 			out := postJSON(t, router, token, "/api/v1/network/refresh", map[string]interface{}{
@@ -177,7 +155,7 @@ func TestNetworkRefreshReturnsBlockedStatusesWithoutProbe(t *testing.T) {
 func TestNetworkRefreshBusyAndRateLimit(t *testing.T) {
 	router, h, token, seg := newLatencyRefreshRouter(t)
 	svc := h.ensureLatency()
-	svc.actorCatalogProvider = func(context.Context, int64, int) (latencyCatalog, error) {
+	svc.catalogProvider = func(context.Context) (latencyCatalog, error) {
 		return latencyCatalog{Revision: "rev-busy", Segments: []latencySegment{seg}}, nil
 	}
 	svc.probe = func(context.Context, latencyProbeKey) latencyProbeOutcome {
@@ -224,7 +202,7 @@ func TestNetworkRefreshRejectsConfigTargetChangeDuringProbe(t *testing.T) {
 	router, h, token, seg := newLatencyRefreshRouter(t)
 	svc := h.ensureLatency()
 	revision := "rev-start"
-	svc.actorCatalogProvider = func(context.Context, int64, int) (latencyCatalog, error) {
+	svc.catalogProvider = func(context.Context) (latencyCatalog, error) {
 		return latencyCatalog{Revision: revision, Segments: []latencySegment{seg}}, nil
 	}
 	started := make(chan struct{})
@@ -255,7 +233,7 @@ func TestNetworkRefreshRejectsConfigTargetChangeDuringProbe(t *testing.T) {
 func TestNetworkRefreshJoinsInFlightProbeAndReturnsSameResult(t *testing.T) {
 	router, h, token, seg := newLatencyRefreshRouter(t)
 	svc := h.ensureLatency()
-	svc.actorCatalogProvider = func(context.Context, int64, int) (latencyCatalog, error) {
+	svc.catalogProvider = func(context.Context) (latencyCatalog, error) {
 		return latencyCatalog{Revision: "rev-join", Segments: []latencySegment{seg}}, nil
 	}
 	started := make(chan struct{})

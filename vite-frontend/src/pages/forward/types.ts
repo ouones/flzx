@@ -20,8 +20,6 @@ export interface Forward {
   serviceRunning: boolean;
   createdTime: string;
   updatedTime?: number;
-  userName?: string;
-  userId?: number;
   inx?: number;
   proxyProtocol?: number;
   proxyProtocolReceive?: number;
@@ -39,10 +37,6 @@ export interface Tunnel {
   portRanges?: PortRange[];
   portRangeMin?: number;
   portRangeMax?: number;
-  /** Listen IP choices, from the user tunnel list (normal users). */
-  inIps?: string[];
-  /** Number of entry servers, from the user tunnel list (normal users). */
-  inNodeNum?: number;
 }
 
 export interface Node {
@@ -59,7 +53,6 @@ export interface Node {
 
 export interface ForwardForm {
   id?: number;
-  userId?: number;
   name: string;
   tunnelId: number | null;
   inPort: number | null;
@@ -70,12 +63,6 @@ export interface ForwardForm {
   proxyProtocol?: number;
   proxyProtocolReceive?: number;
   proxyProtocolSend?: number;
-}
-
-export interface ForwardUserGroup {
-  userId: number;
-  userName: string;
-  tunnels: ForwardTunnelGroup[];
 }
 
 export interface ForwardTunnelGroup {

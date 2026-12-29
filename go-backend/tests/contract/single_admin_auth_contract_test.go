@@ -4,21 +4,20 @@ import (
 	"net/http"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"go-backend/internal/auth"
-	"go-backend/internal/authtest"
 	httpserver "go-backend/internal/http"
 	"go-backend/internal/http/handler"
 	"go-backend/internal/http/middleware"
 	"go-backend/internal/store/repo"
 )
 
+// seedOrdinaryUser inserts a row outside the single administrator ID to prove
+// no ordinary account can obtain a management session.
 func seedOrdinaryUser(t *testing.T, r *repo.Repository, id int64, username, password string) {
 	t.Helper()
 	seedBcryptUserWithStatus(t, r, id, username, password, 1)
-	if err := r.DB().Exec("UPDATE user SET role_id=1 WHERE id=?", id).Error; err != nil {
-		t.Fatalf("mark %s as ordinary user: %v", username, err)
-	}
 }
 
 func loginWith(t *testing.T, router http.Handler, username, password string) *browserClient {
@@ -31,7 +30,7 @@ func loginWith(t *testing.T, router http.Handler, username, password string) *br
 func TestSingleAdminLoginAndSessionContract(t *testing.T) {
 	const secret = "contract-single-admin"
 	router, r := setupContractRouter(t, secret)
-	seedBcryptUserWithStatus(t, r, 9201, "single-admin", browserPassword, 1)
+	seedBcryptUserWithStatus(t, r, 1, "single-admin", browserPassword, 1)
 	seedOrdinaryUser(t, r, 9202, "ordinary-user", browserPassword)
 
 	// Wrong credentials never create a session.
@@ -48,13 +47,15 @@ func TestSingleAdminLoginAndSessionContract(t *testing.T) {
 		t.Fatal("ordinary user login created a session cookie")
 	}
 
-	// A pre-existing ordinary-user session is not a valid management session.
-	ordinarySession, err := authtest.Session(r, 9202, secret)
-	if err != nil {
+	// A pre-existing session bound to a non-admin account ID is rejected.
+	ordinaryValue := auth.OpaqueID()
+	if err := r.DB().Exec(`INSERT INTO browser_session(hash, device_id, user_id, version, agent, created_at_ms, active_at_ms, expires_at_ms) VALUES(?,?,?,?,?,?,?,?)`,
+		auth.SessionDigest(ordinaryValue, secret), auth.OpaqueID(), 9202, 0, "test", 1, time.Now().UnixMilli(), time.Now().Add(time.Hour).UnixMilli()).Error; err != nil {
 		t.Fatalf("seed ordinary session fixture: %v", err)
 	}
+	ordinarySession := ordinaryValue
 	stale := browserClient{t: t, router: router, cookie: &http.Cookie{Name: auth.BrowserCookie, Value: ordinarySession}}
-	for _, path := range []string{"node/list", "tunnel/list", "forward/list", "flow/statistics", "network/snapshot", "user/package", "session/current", "config/update"} {
+	for _, path := range []string{"node/list", "tunnel/list", "forward/list", "flow/statistics", "network/snapshot", "session/current", "config/update"} {
 		stale.post(path, map[string]any{}, 401)
 	}
 

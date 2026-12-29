@@ -19,38 +19,6 @@ var (
 	ErrTunnelNotFound      = errors.New("隧道不存在")
 )
 
-func (r *Repository) CreateUser(username, pwdHash string, roleID, status int, now int64) (int64, error) {
-	if err := r.ensureReady(); err != nil {
-		return 0, err
-	}
-	user := model.User{
-		User:              username,
-		Pwd:               pwdHash,
-		RoleID:            roleID,
-		InFlow:            0,
-		OutFlow:           0,
-		CreatedTime:       now,
-		UpdatedTime:       sql.NullInt64{Int64: now, Valid: true},
-		Status:            status,
-		PasswordChangedAt: now,
-	}
-	if err := r.db.Create(&user).Error; err != nil {
-		return 0, err
-	}
-	return user.ID, nil
-}
-
-func (r *Repository) GetUsernameByID(userID int64) string {
-	if r.ensureReady() != nil {
-		return ""
-	}
-	var user model.User
-	if err := r.db.Select("user").Where("id = ?", userID).First(&user).Error; err != nil {
-		return ""
-	}
-	return user.User
-}
-
 func (r *Repository) CreateNode(name, secret, serverIP string, serverIPV4, serverIPV6, port, interfaceName, version, remark, expiryTime, renewalCycle interface{}, now int64, status int, tcpAddr, udpAddr string, inx int, extraIPs interface{}, countryOverride ...interface{}) error {
 	if err := r.ensureReady(); err != nil {
 		return err
@@ -796,10 +764,7 @@ func (r *Repository) DeleteTunnelCascade(tunnelID int64) error {
 		return err
 	}
 	return r.db.Transaction(func(tx *gorm.DB) error {
-		if err := deleteTunnelForwardsTx(tx, tunnelID, 0); err != nil {
-			return err
-		}
-		if err := tx.Where("tunnel_id = ?", tunnelID).Delete(&model.UserTunnel{}).Error; err != nil {
+		if err := deleteTunnelForwardsTx(tx, tunnelID); err != nil {
 			return err
 		}
 		if err := tx.Where("tunnel_id = ?", tunnelID).Delete(&model.ChainTunnel{}).Error; err != nil {
@@ -922,7 +887,7 @@ func (r *Repository) ReplaceForwardPorts(forwardID int64, entries []struct {
 	})
 }
 
-func (r *Repository) RollbackForwardFields(id, userID int64, userName, name string, tunnelID int64, remoteAddr, strategy string, status int, proxyProtocol int, proxyProtocolReceive int, proxyProtocolSend int, now int64) error {
+func (r *Repository) RollbackForwardFields(id int64, name string, tunnelID int64, remoteAddr, strategy string, status int, proxyProtocol int, proxyProtocolReceive int, proxyProtocolSend int, now int64) error {
 	if err := r.ensureReady(); err != nil {
 		return err
 	}
@@ -930,8 +895,6 @@ func (r *Repository) RollbackForwardFields(id, userID int64, userName, name stri
 	return r.db.Model(&model.Forward{}).
 		Where("id = ?", id).
 		Updates(map[string]interface{}{
-			"user_id":                userID,
-			"user_name":              userName,
 			"name":                   name,
 			"tunnel_id":              tunnelID,
 			"remote_addr":            remoteAddr,
@@ -959,7 +922,7 @@ func (r *Repository) GetUsedPortsOnNodeAsMap(nodeID int64) (map[int]bool, error)
 	return used, nil
 }
 
-func (r *Repository) CreateForwardTx(userID int64, userName, name string, tunnelID int64, remoteAddr, strategy string, now int64, inx int, entryNodeIDs []int64, port int, inIp string, proxyProtocol int, proxyProtocolReceive int, proxyProtocolSend int) (int64, error) {
+func (r *Repository) CreateForwardTx(name string, tunnelID int64, remoteAddr, strategy string, now int64, inx int, entryNodeIDs []int64, port int, inIp string, proxyProtocol int, proxyProtocolReceive int, proxyProtocolSend int) (int64, error) {
 	if err := r.ensureReady(); err != nil {
 		return 0, err
 	}
@@ -967,8 +930,6 @@ func (r *Repository) CreateForwardTx(userID int64, userName, name string, tunnel
 	var forwardID int64
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		fwd := model.Forward{
-			UserID:               userID,
-			UserName:             userName,
 			Name:                 name,
 			TunnelID:             tunnelID,
 			RemoteAddr:           remoteAddr,
@@ -1220,7 +1181,7 @@ func (r *Repository) ListTunnelChainNodeIDsTx(tx *gorm.DB, tunnelID int64) ([]in
 
 // SetManualForwardStatus pauses or resumes a forward by hand. A paused rule
 // keeps pause_reason=manual until an administrator resumes it.
-func (r *Repository) SetManualForwardStatus(_ int64, forwardID int64, status int, now int64) error {
+func (r *Repository) SetManualForwardStatus(forwardID int64, status int, now int64) error {
 	reason := model.ForwardPauseReasonNone
 	if status == 0 {
 		reason = model.ForwardPauseReasonManual

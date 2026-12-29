@@ -4,19 +4,18 @@ import { useEffect, useMemo, useState } from "react";
 
 import { isGlobeSelectionValid, resolveGlobeSelection } from "./model.ts";
 
-import { getRoleId, getUserId } from "@/utils/session";
+import { getUserId } from "@/utils/session";
 
 /** Shared map selection lifecycle: account reset, validity cleanup, resolution. */
 export function useGlobeSelection(model: GlobeModel, ready = true) {
   const tokenUserId = getUserId();
-  const tokenRoleId = getRoleId();
   const [rawSelection, setGlobeSelection] = useState<GlobeSelection | null>(
     null,
   );
 
   useEffect(() => {
     setGlobeSelection(null);
-  }, [tokenUserId, tokenRoleId]);
+  }, [tokenUserId]);
 
   useEffect(() => {
     if (!ready || !rawSelection) return;

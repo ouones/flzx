@@ -215,8 +215,7 @@ func formatTelegramReport(panel string, now time.Time, data repo.TelegramTraffic
 			used += units(prefix) + lineSize
 		}
 	}
-	section("🏆 昨日用户用量排行", data.Users, true, false)
 	section("🚇 隧道累计用量", data.Tunnels, false, false)
-	section("🔀 转发规则累计用量", data.Forwards, false, data.HasRegularUsers)
+	section("🔀 转发规则累计用量", data.Forwards, false, false)
 	return append(pages, page.String())
 }

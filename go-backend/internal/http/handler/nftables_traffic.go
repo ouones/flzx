@@ -311,7 +311,6 @@ func buildNftFlowUploadBatch(deltas []nftTrafficDelta, metas map[int64]repo.Flow
 			ForwardID: key.forwardID,
 			NodeID:    key.nodeID,
 			TunnelID:  meta.TunnelID,
-			UserID:    meta.UserID,
 			InFlow:    raw.bytesIn,
 			OutFlow:   raw.bytesOut,
 		})

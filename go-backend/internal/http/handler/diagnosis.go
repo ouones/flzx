@@ -113,7 +113,6 @@ func (h *Handler) buildDiagnosisStreamStartItems(workItems []diagnosisWorkItem) 
 
 const (
 	diagnosisMaxConcurrency          = 8
-	maxConcurrentDiagnosisPerUser    = 2
 	maxConcurrentDiagnosisAdmin      = 4
 	defaultTunnelDiagnosisTargetHost = "www.bing.com"
 	defaultTunnelDiagnosisTargetPort = 443
@@ -121,14 +120,11 @@ const (
 	diagnosisMaxTargets = 64
 )
 
-func (h *Handler) acquireDiagnosisSlot(userID int64, roleID int) bool {
+func (h *Handler) acquireDiagnosisSlot(userID int64) bool {
 	if h == nil {
 		return true
 	}
-	limit := maxConcurrentDiagnosisPerUser
-	if roleID == 0 {
-		limit = maxConcurrentDiagnosisAdmin
-	}
+	limit := maxConcurrentDiagnosisAdmin
 	h.diagnosisLimiterMu.Lock()
 	defer h.diagnosisLimiterMu.Unlock()
 	if h.diagnosisInFlight == nil {
@@ -157,8 +153,8 @@ func (h *Handler) releaseDiagnosisSlot(userID int64) {
 	}
 }
 
-func (h *Handler) acquireDiagnosisLease(userID int64, roleID int) (func(), error) {
-	if !h.acquireDiagnosisSlot(userID, roleID) {
+func (h *Handler) acquireDiagnosisLease(userID int64) (func(), error) {
+	if !h.acquireDiagnosisSlot(userID) {
 		return nil, errDiagnosisRateLimited
 	}
 	var once sync.Once
@@ -188,23 +184,15 @@ func writeDiagnosisError(w http.ResponseWriter, op string, err error) {
 }
 
 func (h *Handler) prepareForwardDiagnosisRequest(r *http.Request, forwardID int64) (*preparedForwardDiagnosis, error) {
-	forward, actorUserID, actorRole, err := h.resolveForwardAccess(r, forwardID)
+	forward, err := h.resolveForwardAccess(r, forwardID)
 	if err != nil {
 		return nil, err
 	}
-	if actorRole != 0 {
-		tunnel, tErr := h.getTunnelRecord(forward.TunnelID)
-		if tErr != nil {
-			return nil, tErr
-		}
-		if tunnel.Status != 1 {
-			return nil, newDiagnosisClientError("隧道已禁用，无法诊断转发")
-		}
-		if qErr := h.checkForwardActionAllowed(actorUserID, actorRole, forward.TunnelID, "诊断"); qErr != nil {
-			return nil, qErr
-		}
+	actorUserID, err := userIDFromRequest(r)
+	if err != nil {
+		return nil, err
 	}
-	release, err := h.acquireDiagnosisLease(actorUserID, actorRole)
+	release, err := h.acquireDiagnosisLease(actorUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -222,11 +210,11 @@ func (h *Handler) prepareForwardDiagnosisRequest(r *http.Request, forwardID int6
 }
 
 func (h *Handler) prepareTunnelDiagnosisRequest(r *http.Request, tunnelID int64) (*preparedTunnelDiagnosis, error) {
-	actorUserID, actorRole, err := userRoleFromRequest(r)
+	actorUserID, err := userIDFromRequest(r)
 	if err != nil {
 		return nil, err
 	}
-	release, err := h.acquireDiagnosisLease(actorUserID, actorRole)
+	release, err := h.acquireDiagnosisLease(actorUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -248,7 +236,7 @@ func (h *Handler) prepareForwardDiagnosis(forward *forwardRecord) (string, []dia
 	if forward == nil {
 		return "", nil, errForwardNotFound
 	}
-	forward, err := h.prepareForwardForRuntime(forward)
+	forward, err := prepareForwardForRuntime(forward)
 	if err != nil {
 		return "", nil, err
 	}

@@ -27,24 +27,23 @@ func (r *Repository) QueueForwardMigration(f *model.ForwardRecord) error {
 		return nil
 	}
 	ids := r.db.Model(&model.Forward{}).Select("id").
-		Where("id = ? AND tunnel_id = ? AND user_id = ?", f.ID, f.TunnelID, f.UserID)
+		Where("id = ? AND tunnel_id = ?", f.ID, f.TunnelID)
 	return queueForwardAccountingTx(r.db, ids)
 }
 
-// Capture ownership before the forward, tunnel or grant disappears. A
-// late sample can still credit the surviving user. A never-deployed entry has
-// no kernel, baseline or receipt to settle. Keep its cleanup request without
-// requiring an impossible accounting ACK.
+// Capture the previous tunnel before the forward or tunnel disappears. A
+// late sample can still credit the surviving tunnel. A never-deployed entry
+// has no kernel, baseline or receipt to settle. Keep its cleanup request
+// without requiring an impossible accounting ACK.
 func queueForwardAccountingTx(tx, ids *gorm.DB) error {
 	return tx.Exec(`
         INSERT INTO pending_forward_cleanup
-            (node_id, forward_id, previous_user_id, previous_tunnel_id)
+            (node_id, forward_id, previous_tunnel_id)
         SELECT DISTINCT p.node_id, f.id,
                CASE WHEN EXISTS (SELECT 1 FROM node_kernel k WHERE k.node_id=p.node_id)
                       OR EXISTS (SELECT 1 FROM nft_counter_state c WHERE c.node_id=p.node_id AND c.forward_id=f.id)
                       OR EXISTS (SELECT 1 FROM pending_kernel_settlement s WHERE s.node_id=p.node_id)
-                    THEN f.user_id ELSE 0 END,
-               f.tunnel_id
+                    THEN f.tunnel_id ELSE 0 END
         FROM forward_port p JOIN forward f ON f.id = p.forward_id
         WHERE f.id IN (?)`, ids).Error
 }
@@ -79,18 +78,15 @@ func queueUnsettledForwardAccountingTx(tx *gorm.DB, forwardID int64, settledNode
 	}
 	return tx.Exec(`
         INSERT INTO pending_forward_cleanup
-            (node_id, forward_id, previous_user_id, previous_tunnel_id)
-        SELECT DISTINCT p.node_id, f.id, f.user_id, f.tunnel_id
+            (node_id, forward_id, previous_tunnel_id)
+        SELECT DISTINCT p.node_id, f.id, f.tunnel_id
         FROM forward_port p JOIN forward f ON f.id = p.forward_id
         WHERE p.forward_id = ? AND (`+nodeCond+`)`, args...).Error
 }
 
-// The caller removes the grant or tunnel in this same transaction.
-func deleteTunnelForwardsTx(tx *gorm.DB, tunnelID, userID int64) error {
+// The caller removes the tunnel in this same transaction.
+func deleteTunnelForwardsTx(tx *gorm.DB, tunnelID int64) error {
 	query := tx.Where("tunnel_id = ?", tunnelID)
-	if userID != 0 {
-		query = query.Where("user_id = ?", userID)
-	}
 	ids := query.Session(&gorm.Session{}).Model(&model.Forward{}).Select("id")
 	if err := queueForwardAccountingTx(tx, ids); err != nil {
 		return err
@@ -104,7 +100,7 @@ func deleteForwardRowsTx(tx, query *gorm.DB) error {
 	if err := tx.Where("forward_id IN (?)", ids).Where(`NOT EXISTS (
 		SELECT 1 FROM pending_forward_cleanup p
 		WHERE p.node_id = nft_counter_state.node_id
-		  AND p.forward_id = nft_counter_state.forward_id AND p.previous_user_id > 0
+		  AND p.forward_id = nft_counter_state.forward_id AND p.previous_tunnel_id > 0
 	)`).Delete(&model.NftCounterState{}).Error; err != nil {
 		return err
 	}
@@ -144,7 +140,7 @@ func (r *Repository) FinishForwardCleanups(nodeID, throughID int64) error {
 	}
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		var pending int64
-		if err := tx.Model(&model.PendingForwardCleanup{}).Where("node_id = ? AND id <= ? AND previous_user_id > 0", nodeID, throughID).Count(&pending).Error; err != nil {
+		if err := tx.Model(&model.PendingForwardCleanup{}).Where("node_id = ? AND id <= ? AND previous_tunnel_id > 0", nodeID, throughID).Count(&pending).Error; err != nil {
 			return err
 		}
 		if pending != 0 {

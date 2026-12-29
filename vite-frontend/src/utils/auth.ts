@@ -1,7 +1,7 @@
-import { getRoleId, hasSession } from "./session.ts";
+import { getAdminFlag, hasSession } from "./session.ts";
 
 export const isLoggedIn = () => hasSession() && isAdmin();
 
 export function isAdmin(): boolean {
-  return getRoleId() === 0;
+  return getAdminFlag();
 }

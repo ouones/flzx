@@ -257,8 +257,8 @@ func seedTunnelDeleteForward(t *testing.T, repo *storeRepo.Repository, now int64
 	t.Helper()
 
 	if err := repo.DB().Exec(`
-		INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
-		VALUES(2, 'contract-user', ?, ?, '1.1.1.1:443', 'fifo', 0, 0, ?, ?, 1, 0)
+		INSERT INTO forward(name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
+		VALUES(?, ?, '1.1.1.1:443', 'fifo', 0, 0, ?, ?, 1, 0)
 	`, forwardName, tunnelID, now, now).Error; err != nil {
 		t.Fatalf("insert forward %s: %v", forwardName, err)
 	}

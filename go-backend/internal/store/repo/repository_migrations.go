@@ -8,9 +8,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// Ticket 39 removes billing, quota and expiry storage columns. Existing
-// databases are rejected intact and must be replaced with a fresh data dir.
-const currentSchemaVersion = 13
+// Ticket 40 removes ordinary users, roles, tunnel grants and per-user
+// statistics storage. Existing databases are rejected intact and must be
+// replaced with a fresh data dir.
+const currentSchemaVersion = 14
 
 var ErrIncompatibleSchema = errors.New("数据库版本不兼容，请指定新的空数据卷或使用本版备份，原数据已保留")
 
@@ -24,8 +25,8 @@ func initializeSchema(db *gorm.DB) error {
 			required := []any{
 				&model.User{}, &model.Forward{}, &model.ForwardPort{}, &model.ForwardPortLink{}, &model.ForwardTargetLabel{},
 				&model.PendingForwardCleanup{}, &model.PendingKernelSettlement{}, &model.Node{}, &model.NodeUninstall{},
-				&model.NftCounterState{}, &model.StatisticsFlow{}, &model.TrafficFlow{}, &model.Tunnel{}, &model.ChainTunnel{},
-				&model.UserTunnel{}, &model.ViteConfig{}, &model.NodeKernel{}, &model.CounterStream{}, &model.CounterEpoch{},
+				&model.NftCounterState{}, &model.TrafficFlow{}, &model.Tunnel{}, &model.ChainTunnel{},
+				&model.ViteConfig{}, &model.NodeKernel{}, &model.CounterStream{}, &model.CounterEpoch{},
 				&model.LoginEvent{}, &model.TelegramSettings{}, &model.BrowserSession{}, &model.TOTPFactor{}, &model.RecoveryCode{},
 			}
 			for _, table := range required {
@@ -60,11 +61,9 @@ func initializeSchema(db *gorm.DB) error {
 			&model.Node{},
 			&model.NodeUninstall{},
 			&model.NftCounterState{},
-			&model.StatisticsFlow{},
 			&model.TrafficFlow{},
 			&model.Tunnel{},
 			&model.ChainTunnel{},
-			&model.UserTunnel{},
 			&model.ViteConfig{},
 			&model.SchemaVersion{},
 			&model.NodeKernel{},

@@ -132,18 +132,10 @@ func (r *Repository) TunnelListenOptions(tunnelIDs []int64) (map[int64]TunnelLis
 }
 
 func (r *Repository) ListEnabledTunnelSummaries() ([]map[string]interface{}, error) {
-	return r.ListEnabledTunnelSummariesForUser(0)
-}
-
-func (r *Repository) ListEnabledTunnelSummariesForUser(userID int64) ([]map[string]interface{}, error) {
 	if err := r.ensureReady(); err != nil {
 		return nil, err
 	}
 	query := r.db.Model(&model.Tunnel{}).Where("tunnel.status = 1")
-	if userID != 0 {
-		query = query.Joins("INNER JOIN user_tunnel ut ON ut.tunnel_id = tunnel.id").
-			Where("ut.user_id = ? AND ut.status = 1", userID)
-	}
 	var rows []struct {
 		ID     int64
 		Name   string

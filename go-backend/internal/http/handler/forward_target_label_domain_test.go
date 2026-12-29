@@ -6,7 +6,7 @@ import (
 
 func TestForwardTargetLabelRejectsDomainTargetsAndSupportsIPv6(t *testing.T) {
 	f := newNetworkDomainFixture(t)
-	forwardID := f.addForward(2, "alice_domain", "mixed targets", f.tunnelHK, "198.51.100.40:443,[2001:DB8::1]:8443", f.nodeHK, 31001)
+	forwardID := f.addForward("mixed targets", f.tunnelHK, "198.51.100.40:443,[2001:DB8::1]:8443", f.nodeHK, 31001)
 
 	res := postJSON(t, f.router, f.userToken, "/api/v1/forward/target-label/set", map[string]any{
 		"forwardId": forwardID,
@@ -30,7 +30,7 @@ func TestForwardTargetLabelRejectsDomainTargetsAndSupportsIPv6(t *testing.T) {
 		t.Fatalf("IPv6 target should be normalized: %v", data)
 	}
 
-	snap, err := f.h.buildNetworkSnapshot(2, 1, nil)
+	snap, err := f.h.buildNetworkSnapshot(nil)
 	if err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}
@@ -51,7 +51,7 @@ func TestForwardTargetLabelRejectsDomainTargetsAndSupportsIPv6(t *testing.T) {
 	if err := f.h.repo.UpdateForward(forwardID, "mixed targets", f.tunnelHK, "[2001:db8::1]:8443,198.51.100.40:443", "round", 2, 0, 0, 0); err != nil {
 		t.Fatalf("reorder: %v", err)
 	}
-	snap, err = f.h.buildNetworkSnapshot(2, 1, nil)
+	snap, err = f.h.buildNetworkSnapshot(nil)
 	if err != nil {
 		t.Fatalf("snapshot after reorder: %v", err)
 	}
@@ -66,7 +66,7 @@ func TestForwardTargetLabelRejectsDomainTargetsAndSupportsIPv6(t *testing.T) {
 	}); res.Code != 0 {
 		t.Fatalf("unmark IPv6: %+v", res)
 	}
-	snap, err = f.h.buildNetworkSnapshot(2, 1, nil)
+	snap, err = f.h.buildNetworkSnapshot(nil)
 	if err != nil {
 		t.Fatalf("snapshot after unmark: %v", err)
 	}

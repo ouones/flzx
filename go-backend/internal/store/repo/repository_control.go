@@ -12,20 +12,6 @@ import (
 	"go-backend/internal/store/model"
 )
 
-func (r *Repository) UserTunnelExistsByUserAndTunnel(userID, tunnelID int64) (bool, error) {
-	if err := r.ensureReady(); err != nil {
-		return false, err
-	}
-	var count int64
-	err := r.db.Model(&model.UserTunnel{}).
-		Where("user_id = ? AND tunnel_id = ? AND status = 1", userID, tunnelID).
-		Count(&count).Error
-	if err != nil {
-		return false, err
-	}
-	return count > 0, nil
-}
-
 func (r *Repository) ListForwardsByTunnel(tunnelID int64) ([]model.ForwardRecord, error) {
 	if err := r.ensureReady(); err != nil {
 		return nil, err
@@ -139,25 +125,6 @@ func (r *Repository) GetTunnelsByIDs(ids []int64) (map[int64]*model.TunnelRecord
 			Type:   t.Type,
 			Status: t.Status,
 		}
-	}
-	return out, nil
-}
-
-func (r *Repository) GetUsersByIDs(ids []int64) (map[int64]*model.User, error) {
-	if err := r.ensureReady(); err != nil {
-		return nil, err
-	}
-	out := make(map[int64]*model.User, len(ids))
-	if len(ids) == 0 {
-		return out, nil
-	}
-	var rows []model.User
-	if err := r.db.Where("id IN ?", ids).Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	for i := range rows {
-		u := rows[i]
-		out[u.ID] = &u
 	}
 	return out, nil
 }

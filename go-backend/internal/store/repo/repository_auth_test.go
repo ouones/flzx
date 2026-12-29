@@ -3,7 +3,6 @@ package repo
 import (
 	"path/filepath"
 	"testing"
-	"time"
 )
 
 func TestGetUserAuthStateReturnsPasswordChangedAt(t *testing.T) {
@@ -13,17 +12,15 @@ func TestGetUserAuthStateReturnsPasswordChangedAt(t *testing.T) {
 	}
 	defer r.Close()
 
-	now := time.Now().UnixMilli()
-	userID, err := r.CreateUser("admin_user", "pwd", 0, 1, now)
-	if err != nil {
-		t.Fatalf("CreateUser() error = %v", err)
+	user, err := r.GetUserByID(1)
+	if err != nil || user == nil {
+		t.Fatalf("seeded administrator missing: %+v %v", user, err)
 	}
-
-	state, err := r.GetUserAuthState(userID)
+	state, err := r.GetUserAuthState(1)
 	if err != nil {
 		t.Fatalf("GetUserAuthState() error = %v", err)
 	}
-	if state == nil || state.PasswordChangedAt != now || state.Status != 1 || state.RoleID != 0 {
+	if state == nil || state.ID != 1 || state.PasswordChangedAt != user.PasswordChangedAt || state.Status != 1 {
 		t.Fatalf("unexpected auth state: %+v", state)
 	}
 }

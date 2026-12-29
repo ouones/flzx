@@ -22,7 +22,6 @@ type portLinkSnapshotIndex struct {
 	snapshot                network.Snapshot
 	entries                 map[string]network.Entry
 	entryForwardName        map[string]string
-	entryForwardUser        map[string]int64
 	segmentsByID            map[string]network.Segment
 	segmentsByForwardTarget map[targetKey][]network.Segment
 	adjacency               map[string][]string
@@ -76,7 +75,6 @@ func buildPortLinkSnapshotIndex(snapshot network.Snapshot) *portLinkSnapshotInde
 		snapshot:                snapshot,
 		entries:                 make(map[string]network.Entry),
 		entryForwardName:        make(map[string]string),
-		entryForwardUser:        make(map[string]int64),
 		segmentsByID:            make(map[string]network.Segment),
 		segmentsByForwardTarget: make(map[targetKey][]network.Segment),
 		adjacency:               make(map[string][]string),
@@ -84,7 +82,6 @@ func buildPortLinkSnapshotIndex(snapshot network.Snapshot) *portLinkSnapshotInde
 	for _, seg := range snapshot.Segments {
 		index.entries[seg.Entry.ID] = seg.Entry
 		index.entryForwardName[seg.Entry.ID] = seg.ForwardName
-		index.entryForwardUser[seg.Entry.ID] = seg.UserID
 		index.segmentsByID[seg.ID] = seg
 		key := targetKey{forwardID: seg.ForwardID, index: seg.Target.Index}
 		index.segmentsByForwardTarget[key] = append(index.segmentsByForwardTarget[key], seg)
@@ -175,18 +172,13 @@ func validatePortLinkRelation(index *portLinkSnapshotIndex, upstreamID int64, ta
 	return nil
 }
 
-func (index *portLinkSnapshotIndex) entryOwnedByActor(entryID string, actorID int64) bool {
-	owner, ok := index.entryForwardUser[entryID]
-	return ok && owner == actorID
-}
-
-func (index *portLinkSnapshotIndex) hasVisibleAutoLink(upstreamID int64, targetIndex int, actorID int64) bool {
+func (index *portLinkSnapshotIndex) hasAutoLink(upstreamID int64, targetIndex int) bool {
 	for _, seg := range index.segmentsByForwardTarget[targetKey{forwardID: upstreamID, index: targetIndex}] {
-		if seg.LinkState != network.LinkLinked || seg.UserID != actorID {
+		if seg.LinkState != network.LinkLinked {
 			continue
 		}
 		for _, link := range index.snapshot.Links {
-			if link.Source == "auto" && link.UpstreamSegmentID == seg.ID && index.entryOwnedByActor(link.EntryID, actorID) {
+			if link.Source == "auto" && link.UpstreamSegmentID == seg.ID {
 				return true
 			}
 		}
@@ -194,24 +186,11 @@ func (index *portLinkSnapshotIndex) hasVisibleAutoLink(upstreamID int64, targetI
 	return false
 }
 
-func (index *portLinkSnapshotIndex) visibleAdjacency(actorID int64) map[string][]string {
-	adjacency := make(map[string][]string)
-	for _, link := range index.snapshot.Links {
-		upstream, ok := index.segmentsByID[link.UpstreamSegmentID]
-		if !ok || upstream.UserID != actorID || !index.entryOwnedByActor(link.EntryID, actorID) {
-			continue
-		}
-		adjacency[upstream.Entry.ID] = appendUniqueString(adjacency[upstream.Entry.ID], link.EntryID)
-	}
-	return adjacency
-}
-
-func (index *portLinkSnapshotIndex) hasVisibleCycle(upstreamID int64, targetIndex int, entryID string, actorID int64) bool {
+func (index *portLinkSnapshotIndex) hasCycle(upstreamID int64, targetIndex int, entryID string) bool {
 	sources := make(map[string]struct{})
 	for _, seg := range index.segmentsByForwardTarget[targetKey{forwardID: upstreamID, index: targetIndex}] {
 		sources[seg.Entry.ID] = struct{}{}
 	}
-	adjacency := index.visibleAdjacency(actorID)
 	visited := map[string]bool{entryID: true}
 	queue := []string{entryID}
 	for len(queue) > 0 {
@@ -220,7 +199,7 @@ func (index *portLinkSnapshotIndex) hasVisibleCycle(upstreamID int64, targetInde
 		if _, isSource := sources[current]; isSource {
 			return true
 		}
-		for _, next := range adjacency[current] {
+		for _, next := range index.adjacency[current] {
 			if !visited[next] {
 				visited[next] = true
 				queue = append(queue, next)
@@ -230,21 +209,18 @@ func (index *portLinkSnapshotIndex) hasVisibleCycle(upstreamID int64, targetInde
 	return false
 }
 
-func portLinkConflictMessage(index *portLinkSnapshotIndex, upstreamID int64, targetIndex int, entryID string, actorID int64, roleID int, err error) string {
-	if roleID == 0 {
-		return err.Error()
-	}
+func portLinkConflictMessage(index *portLinkSnapshotIndex, upstreamID int64, targetIndex int, entryID string, err error) string {
 	var conflict *portLinkValidateError
 	if !errors.As(err, &conflict) {
 		return err.Error()
 	}
 	switch conflict.kind {
 	case portLinkConflictAutoLink:
-		if !index.hasVisibleAutoLink(upstreamID, targetIndex, actorID) {
+		if !index.hasAutoLink(upstreamID, targetIndex) {
 			return portLinkHiddenConflictMessage
 		}
 	case portLinkConflictCycle:
-		if !index.hasVisibleCycle(upstreamID, targetIndex, entryID, actorID) {
+		if !index.hasCycle(upstreamID, targetIndex, entryID) {
 			return portLinkHiddenConflictMessage
 		}
 	}
@@ -316,36 +292,12 @@ func (h *Handler) withPortLinkWriteLock(forwardIDs []int64, fn func() error) err
 	return fn()
 }
 
-func portLinkForwardAccess(r *repo.Repository, actorID int64, roleID int, forwardID int64) (*forwardRecord, bool, error) {
+func portLinkForwardAccess(r *repo.Repository, forwardID int64) (*forwardRecord, bool, error) {
 	forward, err := r.GetForwardRecord(forwardID)
 	if err != nil {
 		return nil, false, err
 	}
-	if forward == nil {
-		return nil, false, nil
-	}
-	if roleID != 0 && forward.UserID != actorID {
-		return forward, false, nil
-	}
-	return forward, true, nil
-}
-
-func portLinkMarkerVisibleToActor(r *repo.Repository, actorID int64, roleID int, link *model.ForwardPortLink) (bool, error) {
-	if roleID == 0 {
-		return true, nil
-	}
-	_, upstreamOK, err := portLinkForwardAccess(r, actorID, roleID, link.UpstreamForwardID)
-	if err != nil {
-		return false, err
-	}
-	if !upstreamOK {
-		return false, nil
-	}
-	_, downstreamOK, err := portLinkForwardAccess(r, actorID, roleID, link.DownstreamForwardID)
-	if err != nil {
-		return false, err
-	}
-	return downstreamOK, nil
+	return forward, forward != nil, nil
 }
 
 func samePortLinkTargetIdentity(expected string, spec network.TargetSpec) bool {
@@ -384,7 +336,7 @@ func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) 
 		response.WriteJSON(w, response.ErrDefault("请求参数错误"))
 		return
 	}
-	actorID, roleID, err := userRoleFromRequest(r)
+	actorID, err := userIDFromRequest(r)
 	if err != nil {
 		response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
 		return
@@ -393,7 +345,7 @@ func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) 
 		response.WriteJSON(w, response.ErrDefault("请选择目标端口和已互联的入口端口"))
 		return
 	}
-	if _, ok, accessErr := portLinkForwardAccess(h.repo, actorID, roleID, req.UpstreamForwardID); accessErr != nil {
+	if _, ok, accessErr := portLinkForwardAccess(h.repo, req.UpstreamForwardID); accessErr != nil {
 		writeInternalError(w, "network.port-link.access", accessErr)
 		return
 	} else if !ok {
@@ -405,7 +357,7 @@ func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) 
 		response.WriteJSON(w, response.ErrDefault("下游入口端口不存在"))
 		return
 	}
-	if _, ok, accessErr := portLinkForwardAccess(h.repo, actorID, roleID, downstreamForwardID); accessErr != nil {
+	if _, ok, accessErr := portLinkForwardAccess(h.repo, downstreamForwardID); accessErr != nil {
 		writeInternalError(w, "network.port-link.access", accessErr)
 		return
 	} else if !ok {
@@ -433,14 +385,14 @@ func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) 
 		attemptResult := createResult{}
 		createErr := h.withPortLinkWriteLock([]int64{req.UpstreamForwardID, downstreamForwardID}, func() error {
 			return h.repo.Transaction(func(tx *repo.Repository) error {
-				upstream, ok, err := portLinkForwardAccess(tx, actorID, roleID, req.UpstreamForwardID)
+				upstream, ok, err := portLinkForwardAccess(tx, req.UpstreamForwardID)
 				if err != nil {
 					return err
 				}
 				if !ok {
 					return newPortLinkHTTPError(http.StatusForbidden, "无权操作该转发规则")
 				}
-				downstream, ok, err := portLinkForwardAccess(tx, actorID, roleID, downstreamForwardID)
+				downstream, ok, err := portLinkForwardAccess(tx, downstreamForwardID)
 				if err != nil {
 					return err
 				}
@@ -500,16 +452,9 @@ func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) 
 					return err
 				}
 				if existing != nil {
-					visible, err := portLinkMarkerVisibleToActor(tx, actorID, roleID, existing)
-					if err != nil {
-						return err
-					}
-					if !visible {
-						return newPortLinkRequestError(portLinkHiddenConflictMessage)
-					}
 					return newPortLinkRequestError("该目标已标记端口互联，每个目标只能指向一个下游入口")
 				}
-				snapshot, err := h.buildNetworkSnapshotContextWithRepo(r.Context(), tx, 0, 0, h.currentNetworkPending())
+				snapshot, err := h.buildNetworkSnapshotContextWithRepo(r.Context(), tx, h.currentNetworkPending())
 				if err != nil {
 					return err
 				}
@@ -521,7 +466,7 @@ func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) 
 					}
 				}
 				if err := validatePortLinkRelation(index, upstream.ID, targetIndex, downstream.ID, reqEntryID); err != nil {
-					return newPortLinkRequestError(portLinkConflictMessage(index, upstream.ID, targetIndex, reqEntryID, actorID, roleID, err))
+					return newPortLinkRequestError(portLinkConflictMessage(index, upstream.ID, targetIndex, reqEntryID, err))
 				}
 				link := &model.ForwardPortLink{
 					UpstreamForwardID:   upstream.ID,
@@ -579,8 +524,7 @@ func (h *Handler) networkPortLinkDelete(w http.ResponseWriter, r *http.Request) 
 		response.WriteJSON(w, response.ErrDefault("请求参数错误"))
 		return
 	}
-	actorID, roleID, err := userRoleFromRequest(r)
-	if err != nil {
+	if _, err := userIDFromRequest(r); err != nil {
 		response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
 		return
 	}
@@ -598,14 +542,14 @@ func (h *Handler) networkPortLinkDelete(w http.ResponseWriter, r *http.Request) 
 		response.WriteJSON(w, response.ErrDefault("端口互联标记不存在"))
 	}
 	accessesBoth := func(source *repo.Repository, link *model.ForwardPortLink) (bool, error) {
-		_, upstreamOK, err := portLinkForwardAccess(source, actorID, roleID, link.UpstreamForwardID)
+		_, upstreamOK, err := portLinkForwardAccess(source, link.UpstreamForwardID)
 		if err != nil {
 			return false, err
 		}
 		if !upstreamOK {
 			return false, nil
 		}
-		_, downstreamOK, err := portLinkForwardAccess(source, actorID, roleID, link.DownstreamForwardID)
+		_, downstreamOK, err := portLinkForwardAccess(source, link.DownstreamForwardID)
 		if err != nil {
 			return false, err
 		}
@@ -672,8 +616,7 @@ func (h *Handler) networkPortLinkCandidates(w http.ResponseWriter, r *http.Reque
 		response.WriteJSON(w, response.ErrDefault("请求参数错误"))
 		return
 	}
-	actorID, roleID, err := userRoleFromRequest(r)
-	if err != nil {
+	if _, err := userIDFromRequest(r); err != nil {
 		response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
 		return
 	}
@@ -681,7 +624,7 @@ func (h *Handler) networkPortLinkCandidates(w http.ResponseWriter, r *http.Reque
 		response.WriteJSON(w, response.ErrDefault("转发ID不能为空"))
 		return
 	}
-	upstream, err := h.ensureForwardAccessByActor(actorID, roleID, req.UpstreamForwardID)
+	upstream, err := h.getForwardRecord(req.UpstreamForwardID)
 	if err != nil {
 		h.writePortLinkError(w, http.StatusForbidden, "无权操作该转发规则")
 		return
@@ -705,7 +648,7 @@ func (h *Handler) networkPortLinkCandidates(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	pending := h.currentNetworkPending()
-	snapshot, err := h.buildNetworkSnapshotContext(r.Context(), actorID, roleID, pending)
+	snapshot, err := h.buildNetworkSnapshotContext(r.Context(), pending)
 	if err != nil {
 		if r.Context().Err() != nil {
 			return
@@ -713,16 +656,12 @@ func (h *Handler) networkPortLinkCandidates(w http.ResponseWriter, r *http.Reque
 		writeInternalError(w, "network.port-link.candidates.snapshot", err)
 		return
 	}
-	if _, err := h.ensureForwardAccessByActor(actorID, roleID, req.UpstreamForwardID); err != nil {
+	if _, err := h.getForwardRecord(req.UpstreamForwardID); err != nil {
 		h.writePortLinkError(w, http.StatusForbidden, "无权操作该转发规则")
 		return
 	}
 	index := buildPortLinkSnapshotIndex(snapshot)
-	scopeUserID := actorID
-	if roleID == 0 {
-		scopeUserID = 0
-	}
-	forwards, err := h.repo.ListNetworkForwards(scopeUserID)
+	forwards, err := h.repo.ListNetworkForwards()
 	if err != nil {
 		writeInternalError(w, "network.port-link.candidates.forwards", err)
 		return

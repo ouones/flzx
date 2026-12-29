@@ -144,13 +144,11 @@ func TestOpenCreatesOnlyCoreSQLiteTables(t *testing.T) {
 		"pending_kernel_settlement",
 		"recovery_code",
 		"schema_version",
-		"statistics_flow",
 		"telegram_settings",
 		"totp_factor",
 		"traffic_flow",
 		"tunnel",
 		"user",
-		"user_tunnel",
 		"vite_config",
 	}
 	if !slices.Equal(tables, want) {
@@ -239,7 +237,7 @@ func TestBackupRestorePreservesForwardNetworkData(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := model.Forward{
-		UserID: 1, UserName: "admin_user", Name: "restored-forward", TunnelID: 1,
+		Name: "restored-forward", TunnelID: 1,
 		RemoteAddr: "198.51.100.8:22001", Strategy: "round", InFlow: 120, OutFlow: 80, CreatedTime: 1, UpdatedTime: 1, Status: 1}
 	if err := r.DB().Create(&f).Error; err != nil {
 		t.Fatal(err)
@@ -329,10 +327,9 @@ func TestOpenRejectsV12DatabaseIntactAndFreshSchemaDropsBillingColumns(t *testin
 		cols  []string
 	}{
 		{&model.Tunnel{}, []string{"traffic_ratio", "flow"}},
-		{&model.User{}, []string{"exp_time", "flow", "flow_mib", "flow_reset_time", "flow_reset_at", "num"}},
-		{&model.UserTunnel{}, []string{"num", "flow", "flow_mib", "in_flow", "out_flow", "flow_reset_time", "flow_reset_at", "exp_time"}},
-		{&model.Forward{}, []string{"raw_in_flow", "raw_out_flow", "resume_pending"}},
-		{&model.PendingForwardCleanup{}, []string{"previous_user_tunnel_id", "previous_traffic_ratio", "previous_tunnel_flow"}},
+		{&model.User{}, []string{"role_id", "exp_time", "flow", "flow_mib", "flow_reset_time", "flow_reset_at", "num", "in_flow", "out_flow"}},
+		{&model.Forward{}, []string{"user_id", "user_name", "raw_in_flow", "raw_out_flow", "resume_pending"}},
+		{&model.PendingForwardCleanup{}, []string{"previous_user_id", "previous_user_tunnel_id", "previous_traffic_ratio", "previous_tunnel_flow"}},
 	} {
 		for _, col := range check.cols {
 			if fresh.DB().Migrator().HasColumn(check.table, col) {

@@ -38,7 +38,6 @@ const TunnelPage = lazy(loadTunnel);
 const NodePage = lazy(loadNode);
 const ProfilePage = lazy(() => import("@/pages/profile"));
 const ConfigPage = lazy(loadConfig);
-const UserPage = lazy(() => import("@/pages/user"));
 
 let pagesPreloaded = false;
 
@@ -53,11 +52,15 @@ function preloadPages() {
   if (pagesPreloaded || connection?.saveData) return;
   pagesPreloaded = true;
   const run = () => {
-    const pages = isAdmin()
-      ? [loadDashboard, loadNode, loadTunnel, loadForward, loadConfig]
-      : [loadDashboard, loadForward];
-
-    for (const load of pages) void load().catch(() => {});
+    for (const load of [
+      loadDashboard,
+      loadNode,
+      loadTunnel,
+      loadForward,
+      loadConfig,
+    ]) {
+      void load().catch(() => {});
+    }
   };
 
   window.setTimeout(() => {
@@ -288,14 +291,6 @@ function App() {
           </ProtectedRoute>
         }
         path="/profile"
-      />
-      <Route
-        element={
-          <ProtectedRoute adminOnly useSimpleLayout={true}>
-            <UserPage />
-          </ProtectedRoute>
-        }
-        path="/user"
       />
       <Route
         element={

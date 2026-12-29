@@ -23,11 +23,9 @@ func (h *Handler) newLoginAttempt(r *http.Request, method string) *loginAttempt 
 	}
 	return &loginAttempt{LoginEvent: model.LoginEvent{IP: ip, Method: method, Result: "system", Reason: "internal"}}
 }
-func (a *loginAttempt) identify(id int64, role int, name string) {
+func (a *loginAttempt) identify(id int64, name string) {
 	a.UserID = id
-	if role == 0 {
-		a.adminName = truncateRunes(name, 100)
-	}
+	a.adminName = truncateRunes(name, 100)
 }
 func (a *loginAttempt) result(result, reason string) { a.Result, a.Reason = result, reason }
 

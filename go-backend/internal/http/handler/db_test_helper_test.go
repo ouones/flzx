@@ -278,8 +278,7 @@ func seedTunnelForNftables(t *testing.T, h *Handler, name string, nodeID int64) 
 func seedForwardForNftables(t *testing.T, h *Handler, tunnelID, nodeID int64, remoteAddr string) *forwardRecord {
 	t.Helper()
 	now := time.Now().UnixMilli()
-	forwardID, err := h.repo.CreateForwardTx(
-		1, "admin", "nft-forward", tunnelID, remoteAddr, "fifo", now, 1,
+	forwardID, err := h.repo.CreateForwardTx("nft-forward", tunnelID, remoteAddr, "fifo", now, 1,
 		[]int64{nodeID}, 20000, "", 0, 0, 0,
 	)
 	if err != nil {

@@ -64,7 +64,7 @@ func (h *Handler) networkRefresh(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSON(w, response.ErrDefault("请求失败"))
 		return
 	}
-	userID, roleID, err := userRoleFromRequest(r)
+	userID, err := userIDFromRequest(r)
 	if err != nil {
 		response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
 		return
@@ -79,7 +79,7 @@ func (h *Handler) networkRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	svc := h.ensureLatency()
-	if svc == nil || svc.actorCatalogProvider == nil {
+	if svc == nil || svc.catalogProvider == nil {
 		writeInternalError(w, "network.refresh", errors.New("network snapshot unavailable"))
 		return
 	}
@@ -99,7 +99,7 @@ func (h *Handler) networkRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer releaseRequest()
-	catalog, err := svc.actorCatalogProvider(ctx, userID, roleID)
+	catalog, err := svc.catalogProvider(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
 			return
@@ -166,7 +166,7 @@ func (h *Handler) networkRefresh(w http.ResponseWriter, r *http.Request) {
 	allowStore := func() bool {
 		checkCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		currentCatalog, err := svc.actorCatalogProvider(checkCtx, userID, roleID)
+		currentCatalog, err := svc.catalogProvider(checkCtx)
 		if err != nil || currentCatalog.Revision != req.Revision {
 			return false
 		}
@@ -190,7 +190,7 @@ func (h *Handler) networkRefresh(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	postCatalog, err := svc.actorCatalogProvider(ctx, userID, roleID)
+	postCatalog, err := svc.catalogProvider(ctx)
 	if err != nil {
 		if ctx.Err() != nil {
 			return

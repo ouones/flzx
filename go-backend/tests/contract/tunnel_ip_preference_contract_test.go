@@ -195,14 +195,14 @@ func TestIPPreferenceCoalesceNullSafety(t *testing.T) {
 			ServerIPV4: sql.NullString{String: "192.0.2.1", Valid: true},
 			ServerIPV6: sql.NullString{String: "2001:db8::1", Valid: true},
 		},
-		&model.Forward{ID: 1, UserID: 1, Name: "orphan", TunnelID: 99, RemoteAddr: "192.0.2.2:443"},
+		&model.Forward{ID: 1, Name: "orphan", TunnelID: 99, RemoteAddr: "192.0.2.2:443"},
 		&model.ForwardPort{ForwardID: 1, NodeID: 1, Port: 31000},
 	} {
 		if err := repo.DB().Create(row).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	items, err := repo.ListForwards(0)
+	items, err := repo.ListForwards()
 	if err != nil {
 		t.Fatal(err)
 	}

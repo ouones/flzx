@@ -181,7 +181,7 @@ func nodeOwnsHost(node map[string]interface{}, bindIP, host string) bool {
 
 // applyForwardGeo adds per-address flags only for addresses already present in
 // the authorized forward rows. Unrelated servers are never returned.
-func (h *Handler) applyForwardGeo(items []map[string]interface{}, actorRole int) {
+func (h *Handler) applyForwardGeo(items []map[string]interface{}) {
 	if len(items) == 0 {
 		return
 	}
@@ -195,18 +195,7 @@ func (h *Handler) applyForwardGeo(items []map[string]interface{}, actorRole int)
 	if err != nil {
 		return
 	}
-	var allowed map[int64]bool
-	if actorRole != 0 {
-		allowed = make(map[int64]bool)
-		for _, ports := range portsByForward {
-			for _, port := range ports {
-				if port.NodeID > 0 {
-					allowed[port.NodeID] = true
-				}
-			}
-		}
-	}
-	ctx := h.newScopedGeoContext(allowed)
+	ctx := h.newScopedGeoContext(nil)
 	if len(ctx.nodesByID) == 0 {
 		return
 	}

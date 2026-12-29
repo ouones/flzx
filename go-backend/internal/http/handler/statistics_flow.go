@@ -15,7 +15,6 @@ const statisticsFlowRetention = 48 * time.Hour
 
 type statisticsFlowPoint struct {
 	ID        int64  `json:"id"`
-	UserID    int64  `json:"userId,omitempty"`
 	Flow      int64  `json:"flow"`
 	InFlow    int64  `json:"inFlow"`
 	OutFlow   int64  `json:"outFlow"`
@@ -33,50 +32,6 @@ func statisticsFlowWindow24h(now time.Time) (time.Time, time.Time) {
 	windowStart := currentHour.Add(-23 * time.Hour)
 	windowEnd := currentHour.Add(time.Hour)
 	return windowStart, windowEnd
-}
-
-// buildHourlyStatisticsFlowSeries returns 24 chronological hourly buckets ending
-// at the current hour. When userID is 0, rows from all users are aggregated per hour.
-func buildHourlyStatisticsFlowSeries(rows []model.StatisticsFlow, userID int64, now time.Time) []statisticsFlowPoint {
-	if now.IsZero() {
-		now = time.Now()
-	}
-	loc := now.Location()
-	windowStart, windowEnd := statisticsFlowWindow24h(now)
-	windowStartMs := windowStart.UnixMilli()
-	windowEndMs := windowEnd.UnixMilli()
-	const hourMs = int64(time.Hour / time.Millisecond)
-
-	points := make([]statisticsFlowPoint, 24)
-	for i := 0; i < 24; i++ {
-		slot := windowStart.Add(time.Duration(i) * time.Hour)
-		points[i] = statisticsFlowPoint{
-			UserID:    userID,
-			Time:      slot.In(loc).Format("15:00"),
-			Timestamp: slot.UnixMilli(),
-		}
-	}
-
-	for _, row := range rows {
-		if row.CreatedTime < windowStartMs || row.CreatedTime >= windowEndMs {
-			continue
-		}
-		idx := int((row.CreatedTime - windowStartMs) / hourMs)
-		if idx < 0 || idx >= len(points) {
-			continue
-		}
-		if row.Flow > 0 {
-			points[idx].Flow += row.Flow
-		}
-		if userID > 0 {
-			points[idx].ID = row.ID
-			points[idx].TotalFlow = row.TotalFlow
-		} else {
-			points[idx].TotalFlow += row.TotalFlow
-		}
-	}
-
-	return points
 }
 
 // buildHourlyTrafficFlowSeries returns the real upload/download hourly trend
@@ -212,9 +167,6 @@ func (h *Handler) pruneOldStatisticsFlow(now time.Time) {
 			start := time.Date(local.Year(), local.Month(), local.Day()-1, 0, 0, 0, 0, loc)
 			cutoffMs = min(cutoffMs, start.UnixMilli())
 		}
-	}
-	if err := h.repo.DeleteStatisticsFlowsBefore(cutoffMs); err != nil {
-		log.Printf("prune statistics_flow failed: %v", err)
 	}
 	if err := h.repo.DeleteTrafficFlowsBefore(cutoffMs); err != nil {
 		log.Printf("prune traffic_flow failed: %v", err)

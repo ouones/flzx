@@ -155,8 +155,7 @@ export function useForwardCrud({
     }
 
     const currentTunnel = findFormTunnel(form.tunnelId);
-    const entries =
-      currentTunnel?.inNodeId?.length ?? currentTunnel?.inNodeNum ?? 0;
+    const entries = currentTunnel?.inNodeId?.length ?? 0;
 
     return entries > 1;
   }, [findFormTunnel, form.tunnelId]);
@@ -253,7 +252,6 @@ export function useForwardCrud({
     setInIpTouched(false);
     setForm({
       id: forward.id,
-      userId: forward.userId,
       name: forward.name,
       tunnelId: forward.tunnelId,
       inPort: forward.inPort,

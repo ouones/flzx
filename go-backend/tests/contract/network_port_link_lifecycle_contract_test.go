@@ -12,8 +12,8 @@ func seedSecondAliceUpstream(t *testing.T, f portLinkFixture) int64 {
 	t.Helper()
 	now := time.Now().UnixMilli()
 	if err := f.repo.DB().Exec(`
-		INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
-		VALUES(2, 'alice', 'alice 130 -> 170', ?, '198.51.100.170:20001', 'round', 0, 0, ?, ?, 1, 0)
+		INSERT INTO forward(name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
+		VALUES('alice 130 -> 170', ?, '198.51.100.170:20001', 'round', 0, 0, ?, ?, 1, 0)
 	`, f.upTunnel, now, now).Error; err != nil {
 		t.Fatalf("insert second alice upstream: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestNetworkPortLinkSharedDownstreamMultiToOneAndLifecycleContract(t *testin
 	}
 }
 
-func TestNetworkPortLinkPermissionChangesContract(t *testing.T) {
+func TestNetworkPortLinkSingleAdminVisibilityContract(t *testing.T) {
 	f := setupPortLinkFixture(t)
 	downEntry := entryID(f.aliceDown, f.aliceDnNode, 30001)
 	code, created := f.createLink(t, f.adminToken, map[string]any{
@@ -138,48 +138,14 @@ func TestNetworkPortLinkPermissionChangesContract(t *testing.T) {
 		"downstreamEntryId":   downEntry,
 	})
 	if code != 0 {
-		t.Fatalf("admin cross-owner marker failed: code %d data=%v", code, created)
+		t.Fatalf("admin marker failed: code %d data=%v", code, created)
 	}
 	markerID := contractValueAsInt64(created["id"])
-
-	if got := manualLinks(f.snapshot(t, f.aliceToken)); len(got) != 1 {
-		t.Fatalf("alice should see marker while owning both sides, got %v", got)
-	}
-	if got := manualLinks(f.snapshot(t, f.bobToken)); len(got) != 0 {
-		t.Fatalf("bob must not see marker for hidden endpoints, got %v", got)
-	}
-
-	// Transfer the upstream rule away from Alice: neither single-side owner may
-	// see or delete the relationship, while admin keeps full visibility.
-	if err := f.repo.DB().Exec(`UPDATE forward SET user_id = 3, user_name = 'bob' WHERE id = ?`, f.aliceUp).Error; err != nil {
-		t.Fatalf("transfer upstream ownership: %v", err)
-	}
-	if got := manualLinks(f.snapshot(t, f.aliceToken)); len(got) != 0 {
-		t.Fatalf("alice must lose marker after upstream transfer, got %v", got)
-	}
-	if got := manualLinks(f.snapshot(t, f.bobToken)); len(got) != 0 {
-		t.Fatalf("bob must not see marker without downstream ownership, got %v", got)
-	}
 	if got := manualLinks(f.snapshot(t, f.adminToken)); len(got) != 1 {
-		t.Fatalf("admin must still see marker, got %v", got)
+		t.Fatalf("admin should see marker, got %v", got)
 	}
-	if code := f.deleteLink(t, f.aliceToken, map[string]any{"id": markerID}); code == 0 {
-		t.Fatal("alice must not delete marker after losing upstream ownership")
-	}
-	if code := f.deleteLink(t, f.bobToken, map[string]any{"id": markerID}); code == 0 {
-		t.Fatal("bob must not delete marker without owning both sides")
-	}
-	if code, data := f.candidates(t, f.bobToken, map[string]any{"upstreamForwardId": f.aliceUp}); code != 0 {
-		t.Fatalf("bob candidates for new upstream failed: code %d data=%v", code, data)
-	} else {
-		for _, raw := range data["candidates"].([]interface{}) {
-			if raw.(map[string]interface{})["entryId"] == downEntry {
-				t.Fatalf("bob candidates leaked alice downstream entry: %v", raw)
-			}
-		}
-	}
-	if code, _ := f.candidates(t, f.aliceToken, map[string]any{"upstreamForwardId": f.aliceUp}); code == 0 {
-		t.Fatal("alice must lose candidate access after transfer")
+	if code, _ := f.candidates(t, f.adminToken, map[string]any{"upstreamForwardId": f.aliceUp}); code != 0 {
+		t.Fatalf("admin candidates failed: %d", code)
 	}
 	if code := f.deleteLink(t, f.adminToken, map[string]any{"id": markerID}); code != 0 {
 		t.Fatalf("admin delete marker code %d", code)
@@ -235,7 +201,7 @@ func TestNetworkPortLinkCleanupPersistsAndStartupCleansStaleContract(t *testing.
 	if len(rows) != 1 || rows[0].ID != keepID || rows[0].ID == staleID {
 		t.Fatalf("expected only valid marker %d after restart, got %+v", keepID, rows)
 	}
-	router := legacyNewRouter(reopened, f.secret)
+	router := adminContractRouter(reopened, f.secret)
 	adminToken, err := authtest.Session(reopened, 1, f.secret)
 	if err != nil {
 		t.Fatalf("admin session after restart: %v", err)

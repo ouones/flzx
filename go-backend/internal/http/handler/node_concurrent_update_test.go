@@ -842,8 +842,7 @@ func TestNodeUpdateSameFieldConcurrentConflictAndRollbackProtection(t *testing.T
 			&model.NodeKernel{NodeID: 2, KernelType: kernel.TypeRealm, Version: kernel.RealmVersion, InstalledVersion: kernel.RealmVersion, Status: kernelStatusRunning, Enabled: 1},
 			&model.Tunnel{ID: 11, Name: "line-aba", Type: 1, Status: 1},
 			&model.ChainTunnel{TunnelID: 11, ChainType: "1", NodeID: 2},
-			&model.UserTunnel{ID: 52, UserID: 2, TunnelID: 11, Status: 1},
-			&model.Forward{ID: 32, UserID: 2, UserName: "review", Name: "rule-aba", TunnelID: 11, RemoteAddr: "192.0.2.2:80", Strategy: "round", Status: 1},
+			&model.Forward{ID: 32, Name: "rule-aba", TunnelID: 11, RemoteAddr: "192.0.2.2:80", Strategy: "round", Status: 1},
 			&model.ForwardPort{ForwardID: 32, NodeID: 2, Port: 30002},
 		} {
 			if err := r.DB().Create(row).Error; err != nil {
@@ -1085,8 +1084,7 @@ func TestNodeUpdateDifferentNodesDoNotGloballyBlockEachOther(t *testing.T) {
 		&model.NodeKernel{NodeID: 2, KernelType: kernel.TypeRealm, Version: kernel.RealmVersion, Status: kernelStatusRunning, Enabled: 1},
 		&model.Tunnel{ID: 11, Name: "line-2", Type: 1, Status: 1},
 		&model.ChainTunnel{TunnelID: 11, ChainType: "1", NodeID: 2},
-		&model.UserTunnel{ID: 52, UserID: 2, TunnelID: 11, Status: 1},
-		&model.Forward{ID: 32, UserID: 2, UserName: "review", Name: "rule-2", TunnelID: 11, RemoteAddr: "192.0.2.2:80", Strategy: "round", Status: 1},
+		&model.Forward{ID: 32, Name: "rule-2", TunnelID: 11, RemoteAddr: "192.0.2.2:80", Strategy: "round", Status: 1},
 		&model.ForwardPort{ForwardID: 32, NodeID: 2, Port: 30002},
 	} {
 		if err := r.DB().Create(row).Error; err != nil {

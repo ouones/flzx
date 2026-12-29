@@ -8,9 +8,8 @@ func strPtr(v string) *string { return &v }
 
 func baseInput() Input {
 	return Input{
-		ActorID:   1,
-		ActorRole: 0,
-		Now:       1700000000000,
+
+		Now: 1700000000000,
 		Tunnels: map[int64]Tunnel{
 			10: {ID: 10, Name: "hk", Status: 1},
 			11: {ID: 11, Name: "jp", Status: 1},
@@ -22,9 +21,9 @@ func baseInput() Input {
 			4: {ID: 4, Name: "US-01", Status: 1, ServerIP: "203.0.113.9", ServerIPv4: "203.0.113.9"},
 		},
 		Forwards: []Forward{
-			{ID: 101, UserID: 1, UserName: "admin", Name: "HK A -> JP", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.8:22001", Strategy: "round", Status: 1},
-			{ID: 102, UserID: 1, UserName: "admin", Name: "HK B -> JP", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.8:22001", Strategy: "round", Status: 1},
-			{ID: 103, UserID: 1, UserName: "admin", Name: "JP -> US", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Strategy: "round", Status: 1},
+			{ID: 101, Name: "HK A -> JP", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.8:22001", Strategy: "round", Status: 1},
+			{ID: 102, Name: "HK B -> JP", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.8:22001", Strategy: "round", Status: 1},
+			{ID: 103, Name: "JP -> US", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Strategy: "round", Status: 1},
 		},
 		Ports: map[int64][]EntryPort{
 			101: {{ForwardID: 101, NodeID: 1, Port: 31001}},
@@ -110,8 +109,8 @@ func TestBuildSnapshotRevisionChangesWithConfigButNotGeneratedAt(t *testing.T) {
 func TestBuildSnapshotSeparatesSameRuleDifferentEntryPortsAndOnlyMatchesSecond(t *testing.T) {
 	in := baseInput()
 	in.Forwards = []Forward{
-		{ID: 101, UserID: 1, Name: "upstream", TunnelID: 10, TunnelName: "hk", RemoteAddr: "203.0.113.9:31002", Strategy: "round", Status: 1},
-		{ID: 102, UserID: 1, Name: "downstream", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Strategy: "round", Status: 1},
+		{ID: 101, Name: "upstream", TunnelID: 10, TunnelName: "hk", RemoteAddr: "203.0.113.9:31002", Strategy: "round", Status: 1},
+		{ID: 102, Name: "downstream", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Strategy: "round", Status: 1},
 	}
 	in.Ports = map[int64][]EntryPort{
 		101: {{ForwardID: 101, NodeID: 1, Port: 31000}},
@@ -152,8 +151,8 @@ func TestBuildSnapshotWildcardExpansionIPv6AndMappedAddresses(t *testing.T) {
 		2: {ID: 2, Name: "v6", Status: 1, ServerIP: "2001:db8::2", ServerIPv6: "2001:db8::2"},
 	}
 	in.Forwards = []Forward{
-		{ID: 1, UserID: 1, Name: "up", TunnelID: 10, TunnelName: "hk", RemoteAddr: "[2001:db8::2]:8443", Status: 1},
-		{ID: 2, UserID: 1, Name: "down", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Status: 1},
+		{ID: 1, Name: "up", TunnelID: 10, TunnelName: "hk", RemoteAddr: "[2001:db8::2]:8443", Status: 1},
+		{ID: 2, Name: "down", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Status: 1},
 	}
 	in.Ports = map[int64][]EntryPort{
 		1: {{ForwardID: 1, NodeID: 1, Port: 8444}},
@@ -219,8 +218,8 @@ func TestBuildSnapshotSuppressesManualLinksThatWouldCloseCycle(t *testing.T) {
 		2: {ID: 2, Name: "B", Status: 1, ServerIP: "192.0.2.2", ServerIPv4: "192.0.2.2"},
 	}
 	in.Forwards = []Forward{
-		{ID: 101, UserID: 1, UserName: "admin", Name: "A -> ext", TunnelID: 10, TunnelName: "hk", RemoteAddr: "203.0.113.50:443", Strategy: "round", Status: 1},
-		{ID: 102, UserID: 1, UserName: "admin", Name: "B -> A", TunnelID: 11, TunnelName: "jp", RemoteAddr: "192.0.2.1:31001", Strategy: "round", Status: 1},
+		{ID: 101, Name: "A -> ext", TunnelID: 10, TunnelName: "hk", RemoteAddr: "203.0.113.50:443", Strategy: "round", Status: 1},
+		{ID: 102, Name: "B -> A", TunnelID: 11, TunnelName: "jp", RemoteAddr: "192.0.2.1:31001", Strategy: "round", Status: 1},
 	}
 	in.Ports = map[int64][]EntryPort{
 		101: {{ForwardID: 101, NodeID: 1, Port: 31001, Protocol: "tcp-only"}},
@@ -251,8 +250,8 @@ func TestBuildSnapshotSuppressesManualLinksThatWouldCloseCycle(t *testing.T) {
 	// Two manual edges closing a cycle keep the earlier marker and suppress only the closing edge.
 	manualOnly := baseInput()
 	manualOnly.Forwards = []Forward{
-		{ID: 101, UserID: 1, UserName: "admin", Name: "A", TunnelID: 10, TunnelName: "hk", RemoteAddr: "203.0.113.50:443", Strategy: "round", Status: 1},
-		{ID: 102, UserID: 1, UserName: "admin", Name: "B", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.51:443", Strategy: "round", Status: 1},
+		{ID: 101, Name: "A", TunnelID: 10, TunnelName: "hk", RemoteAddr: "203.0.113.50:443", Strategy: "round", Status: 1},
+		{ID: 102, Name: "B", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.51:443", Strategy: "round", Status: 1},
 	}
 	manualOnly.Ports = map[int64][]EntryPort{
 		101: {{ForwardID: 101, NodeID: 1, Port: 31001, Protocol: "tcp-only"}},
@@ -277,8 +276,8 @@ func TestBuildSnapshotSuppressesManualLinksThatWouldCloseCycle(t *testing.T) {
 func TestBuildSnapshotInvalidTargetsStayVisibleWithoutResolution(t *testing.T) {
 	in := baseInput()
 	in.Forwards = []Forward{
-		{ID: 1, UserID: 1, Name: "legacy domain", TunnelID: 10, TunnelName: "hk", RemoteAddr: "relay.example:22001", Status: 1},
-		{ID: 2, UserID: 1, Name: "down", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Status: 1},
+		{ID: 1, Name: "legacy domain", TunnelID: 10, TunnelName: "hk", RemoteAddr: "relay.example:22001", Status: 1},
+		{ID: 2, Name: "down", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Status: 1},
 	}
 	in.Ports = map[int64][]EntryPort{
 		1: {{ForwardID: 1, NodeID: 1, Port: 31001}},
@@ -294,49 +293,27 @@ func TestBuildSnapshotInvalidTargetsStayVisibleWithoutResolution(t *testing.T) {
 	}
 }
 
-func TestBuildSnapshotOnlyVisibleScopeAndNoLeaks(t *testing.T) {
+func TestBuildSnapshotFullScopeIncludesEveryRuleAndNode(t *testing.T) {
 	in := baseInput()
-	in.ActorID = 2
-	in.ActorRole = 1
-	in.Nodes = map[int64]Node{
-		1: {ID: 1, Name: "HK-01", Status: 1, ServerIP: "192.0.2.1", ServerIPv4: "192.0.2.1"},
-		3: {ID: 3, Name: "JP-01", Status: 1, ServerIP: "198.51.100.8", ServerIPv4: "198.51.100.8"},
-		4: {ID: 4, Name: "US-secret", Status: 1, ServerIP: "203.0.113.9", ServerIPv4: "203.0.113.9"},
-	}
 	in.Forwards = []Forward{
-		{ID: 101, UserID: 1, UserName: "admin", Name: "hidden admin rule", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.8:22001", Status: 1},
-		{ID: 102, UserID: 2, UserName: "alice", Name: "alice rule", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.8:22001", Status: 1},
-		{ID: 103, UserID: 1, UserName: "admin", Name: "hidden downstream", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Status: 1},
+		{ID: 101, Name: "admin rule", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.9:443", Status: 1},
+		{ID: 102, Name: "other rule", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.9:443", Status: 1},
+		{ID: 103, Name: "downstream", TunnelID: 11, TunnelName: "jp", RemoteAddr: "198.51.100.9:8443", Status: 1},
 	}
 	in.Ports = map[int64][]EntryPort{
 		101: {{ForwardID: 101, NodeID: 1, Port: 31001}},
 		102: {{ForwardID: 102, NodeID: 1, Port: 31002}},
-		103: {{ForwardID: 103, NodeID: 3, Port: 22001}},
+		103: {{ForwardID: 103, NodeID: 2, Port: 22001}},
 	}
 	s := BuildSnapshot(in)
-	if s.Scope != ScopeVisible {
-		t.Fatalf("expected visible scope, got %q", s.Scope)
+	if s.Scope != ScopeFull {
+		t.Fatalf("expected full scope, got %q", s.Scope)
 	}
-	for _, seg := range s.Segments {
-		if seg.ForwardID == 101 || seg.ForwardID == 103 || seg.ForwardName == "hidden admin rule" {
-			t.Fatalf("leaked hidden rule: %+v", seg)
-		}
+	if len(s.Segments) != 3 {
+		t.Fatalf("full scope should contain all rules: %d", len(s.Segments))
 	}
-	// Hidden downstream entry must not be linked or mentioned; node 4 must not leak.
-	if len(s.Links) != 0 {
-		t.Fatalf("must not link to hidden downstream rule: %+v", s.Links)
-	}
-	if len(s.Nodes) != 1 || s.Nodes[0].ID != 1 {
-		t.Fatalf("expected only visible entry node, got %+v", s.Nodes)
-	}
-	if seg := filterSegmentsByForward(s.Segments, 102)[0]; seg.Target.NodeID != nil {
-		t.Fatalf("target must not attach hidden managed node id: %+v", seg.Target)
-	}
-
-	in.ScopeKey = "grant-revoked"
-	revoked := BuildSnapshot(in)
-	if revoked.Revision == s.Revision {
-		t.Fatalf("scope/permission change must change revision")
+	if len(s.Nodes) != 4 {
+		t.Fatalf("full scope should expose all nodes: %+v", s.Nodes)
 	}
 }
 
@@ -350,10 +327,10 @@ func TestBuildSnapshotCycleSelfLoopPausedOfflineAndTargetNode(t *testing.T) {
 		5: {ID: 5, Name: "unused", Status: 1, ServerIP: "203.0.113.9", ServerIPv4: "203.0.113.9"},
 	}
 	in.Forwards = []Forward{
-		{ID: 1, UserID: 1, Name: "A->B", TunnelID: 10, TunnelName: "a", RemoteAddr: "192.0.2.2:1000", Status: 1},
-		{ID: 2, UserID: 1, Name: "B->A", TunnelID: 10, TunnelName: "a", RemoteAddr: "192.0.2.1:2000", Strategy: "hash", Status: 1},
-		{ID: 3, UserID: 1, Name: "self", TunnelID: 10, TunnelName: "a", RemoteAddr: "203.0.113.9:3000", Status: 0, PauseReason: "manual", PausePending: 1},
-		{ID: 4, UserID: 1, Name: "landing", TunnelID: 10, TunnelName: "a", RemoteAddr: "198.51.100.8:443", Status: 1},
+		{ID: 1, Name: "A->B", TunnelID: 10, TunnelName: "a", RemoteAddr: "192.0.2.2:1000", Status: 1},
+		{ID: 2, Name: "B->A", TunnelID: 10, TunnelName: "a", RemoteAddr: "192.0.2.1:2000", Strategy: "hash", Status: 1},
+		{ID: 3, Name: "self", TunnelID: 10, TunnelName: "a", RemoteAddr: "203.0.113.9:3000", Status: 0, PauseReason: "manual", PausePending: 1},
+		{ID: 4, Name: "landing", TunnelID: 10, TunnelName: "a", RemoteAddr: "198.51.100.8:443", Status: 1},
 	}
 	in.Ports = map[int64][]EntryPort{
 		1: {{ForwardID: 1, NodeID: 1, Port: 2000}},
@@ -405,13 +382,13 @@ func TestBuildSnapshotCycleSelfLoopPausedOfflineAndTargetNode(t *testing.T) {
 func TestBuildSnapshotProtocolCompatibilityAndUDPOnly(t *testing.T) {
 	in := baseInput()
 	in.Forwards = []Forward{
-		{ID: 1, UserID: 1, Name: "tcp only up", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.8:22002", Status: 1},
+		{ID: 1, Name: "tcp only up", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.8:22002", Status: 1},
 	}
 	in.Ports = map[int64][]EntryPort{
 		1:   {{ForwardID: 1, NodeID: 1, Port: 31001, Protocol: "tcp-only"}},
 		103: {{ForwardID: 103, NodeID: 3, Port: 22002, Protocol: "udp-only"}},
 	}
-	in.Forwards = append(in.Forwards, Forward{ID: 103, UserID: 1, Name: "udp only down", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Status: 1})
+	in.Forwards = append(in.Forwards, Forward{ID: 103, Name: "udp only down", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Status: 1})
 	// Need node 3 entry at 198.51.100.8:22002
 	in.Nodes[3] = Node{ID: 3, Name: "JP", Status: 1, ServerIP: "198.51.100.8", ServerIPv4: "198.51.100.8"}
 	s := BuildSnapshot(in)
@@ -466,12 +443,12 @@ func TestBuildSnapshotRepeatedMergeAndMultiTargetStrategy(t *testing.T) {
 		5: {ID: 5, Name: "E", Status: 1, ServerIP: "192.0.2.5", ServerIPv4: "192.0.2.5"},
 	}
 	in.Forwards = []Forward{
-		{ID: 1, UserID: 1, Name: "A->B", TunnelID: 10, RemoteAddr: "192.0.2.2:2000", Status: 1},
-		{ID: 2, UserID: 1, Name: "C->D", TunnelID: 10, RemoteAddr: "192.0.2.4:2001", Status: 1},
-		{ID: 3, UserID: 1, Name: "B->E", TunnelID: 10, RemoteAddr: "192.0.2.5:3000", Status: 1},
-		{ID: 4, UserID: 1, Name: "D->E", TunnelID: 10, RemoteAddr: "192.0.2.5:3000", Status: 1},
-		{ID: 5, UserID: 1, Name: "E->landing", TunnelID: 10, RemoteAddr: "203.0.113.9:443", Status: 1},
-		{ID: 6, UserID: 1, Name: "multi-hash", TunnelID: 10, RemoteAddr: "192.0.2.2:2000,192.0.2.4:2001,203.0.113.9:443", Strategy: "hash", Status: 1},
+		{ID: 1, Name: "A->B", TunnelID: 10, RemoteAddr: "192.0.2.2:2000", Status: 1},
+		{ID: 2, Name: "C->D", TunnelID: 10, RemoteAddr: "192.0.2.4:2001", Status: 1},
+		{ID: 3, Name: "B->E", TunnelID: 10, RemoteAddr: "192.0.2.5:3000", Status: 1},
+		{ID: 4, Name: "D->E", TunnelID: 10, RemoteAddr: "192.0.2.5:3000", Status: 1},
+		{ID: 5, Name: "E->landing", TunnelID: 10, RemoteAddr: "203.0.113.9:443", Status: 1},
+		{ID: 6, Name: "multi-hash", TunnelID: 10, RemoteAddr: "192.0.2.2:2000,192.0.2.4:2001,203.0.113.9:443", Strategy: "hash", Status: 1},
 	}
 	in.Ports = map[int64][]EntryPort{
 		1: {{ForwardID: 1, NodeID: 1, Port: 1000}},
@@ -510,9 +487,8 @@ func TestBuildSnapshotRepeatedMergeAndMultiTargetStrategy(t *testing.T) {
 
 func TestBuildSnapshotExternalNodesDeduplicateHostPortsWithoutInferringLinks(t *testing.T) {
 	in := Input{
-		ActorID:   1,
-		ActorRole: 0,
-		Now:       1700000000000,
+
+		Now: 1700000000000,
 		Tunnels: map[int64]Tunnel{
 			10: {ID: 10, Name: "hk", Status: 1},
 			11: {ID: 11, Name: "sg", Status: 1},
@@ -522,9 +498,9 @@ func TestBuildSnapshotExternalNodesDeduplicateHostPortsWithoutInferringLinks(t *
 			150: {ID: 150, Name: "SG-150", Status: 1, ServerIP: "198.51.100.17", ServerIPv4: "198.51.100.17", CountryCode: "SG", CountrySource: "auto"},
 		},
 		Forwards: []Forward{
-			{ID: 1, UserID: 1, Name: "120 -> 160", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.12:20001", Status: 1},
-			{ID: 2, UserID: 1, Name: "150 -> 50", TunnelID: 11, TunnelName: "sg", RemoteAddr: "198.51.100.33:40001", Status: 1},
-			{ID: 3, UserID: 1, Name: "120 -> 160 second port", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.12:20002", Status: 1},
+			{ID: 1, Name: "120 -> 160", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.12:20001", Status: 1},
+			{ID: 2, Name: "150 -> 50", TunnelID: 11, TunnelName: "sg", RemoteAddr: "198.51.100.33:40001", Status: 1},
+			{ID: 3, Name: "120 -> 160 second port", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.12:20002", Status: 1},
 		},
 		Ports: map[int64][]EntryPort{
 			1: {{ForwardID: 1, NodeID: 120, Port: 10001}},
@@ -597,9 +573,8 @@ func TestBuildSnapshotExternalNodesDeduplicateHostPortsWithoutInferringLinks(t *
 
 func TestBuildSnapshotExternalNodesMultiPortPrivateAndInvalidTargets(t *testing.T) {
 	in := Input{
-		ActorID:   1,
-		ActorRole: 0,
-		Now:       1700000000000,
+
+		Now: 1700000000000,
 		Tunnels: map[int64]Tunnel{
 			10: {ID: 10, Name: "hk", Status: 1},
 		},
@@ -607,9 +582,9 @@ func TestBuildSnapshotExternalNodesMultiPortPrivateAndInvalidTargets(t *testing.
 			1: {ID: 1, Name: "HK", Status: 1, ServerIP: "203.0.113.10", ServerIPv4: "203.0.113.10", CountryCode: "HK", CountrySource: "auto"},
 		},
 		Forwards: []Forward{
-			{ID: 1, UserID: 1, Name: "external", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.12:22001,198.51.100.12:22002", Status: 1},
-			{ID: 2, UserID: 1, Name: "legacy invalid", TunnelID: 10, TunnelName: "hk", RemoteAddr: "missing.example:22002", Status: 1},
-			{ID: 3, UserID: 1, Name: "private", TunnelID: 10, TunnelName: "hk", RemoteAddr: "10.0.0.8:443", Status: 1},
+			{ID: 1, Name: "external", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.12:22001,198.51.100.12:22002", Status: 1},
+			{ID: 2, Name: "legacy invalid", TunnelID: 10, TunnelName: "hk", RemoteAddr: "missing.example:22002", Status: 1},
+			{ID: 3, Name: "private", TunnelID: 10, TunnelName: "hk", RemoteAddr: "10.0.0.8:443", Status: 1},
 		},
 		Ports: map[int64][]EntryPort{
 			1: {{ForwardID: 1, NodeID: 1, Port: 31001}},
@@ -677,9 +652,8 @@ func TestBuildSnapshotExternalNodesMultiPortPrivateAndInvalidTargets(t *testing.
 
 func TestBuildSnapshotExternalNodesFollowReferencesAndVisibleScope(t *testing.T) {
 	in := Input{
-		ActorID:   1,
-		ActorRole: 0,
-		Now:       1700000000000,
+
+		Now: 1700000000000,
 		Tunnels: map[int64]Tunnel{
 			10: {ID: 10, Name: "hk", Status: 1},
 		},
@@ -687,8 +661,8 @@ func TestBuildSnapshotExternalNodesFollowReferencesAndVisibleScope(t *testing.T)
 			1: {ID: 1, Name: "HK", Status: 1, ServerIP: "203.0.113.10", ServerIPv4: "203.0.113.10"},
 		},
 		Forwards: []Forward{
-			{ID: 1, UserID: 1, Name: "one", TunnelID: 10, RemoteAddr: "198.51.100.12:20001", Status: 1},
-			{ID: 2, UserID: 1, Name: "two", TunnelID: 10, RemoteAddr: "198.51.100.12:20002", Status: 1},
+			{ID: 1, Name: "one", TunnelID: 10, RemoteAddr: "198.51.100.12:20001", Status: 1},
+			{ID: 2, Name: "two", TunnelID: 10, RemoteAddr: "198.51.100.12:20002", Status: 1},
 		},
 		Ports: map[int64][]EntryPort{
 			1: {{ForwardID: 1, NodeID: 1, Port: 10001}},
@@ -726,28 +700,21 @@ func TestBuildSnapshotExternalNodesFollowReferencesAndVisibleScope(t *testing.T)
 	}
 
 	in.Forwards = []Forward{
-		{ID: 1, UserID: 1, Name: "one", TunnelID: 10, RemoteAddr: "198.51.100.12:20001", Status: 1},
-		{ID: 2, UserID: 1, Name: "two", TunnelID: 10, RemoteAddr: "198.51.100.12:20002", Status: 1},
-		{ID: 3, UserID: 99, Name: "hidden", TunnelID: 10, RemoteAddr: "198.51.100.33:443", Status: 1},
+		{ID: 1, Name: "one", TunnelID: 10, RemoteAddr: "198.51.100.12:20001", Status: 1},
+		{ID: 2, Name: "two", TunnelID: 10, RemoteAddr: "198.51.100.12:20002", Status: 1},
+		{ID: 3, Name: "hidden", TunnelID: 10, RemoteAddr: "198.51.100.33:443", Status: 1},
 	}
 	in.Ports = map[int64][]EntryPort{
 		1: {{ForwardID: 1, NodeID: 1, Port: 10001}},
 		2: {{ForwardID: 2, NodeID: 1, Port: 10002}},
 		3: {{ForwardID: 3, NodeID: 1, Port: 10003}},
 	}
-	in.Forwards[0].UserID = 2
-	in.Forwards[1].UserID = 2
-	in.ActorID = 2
-	in.ActorRole = 1
-	visible := BuildSnapshot(in)
-	if len(visible.Nodes) != 1 || visible.Nodes[0].ID != 1 {
-		t.Fatalf("visible scope must keep only own entry node: %+v", visible.Nodes)
+	full := BuildSnapshot(in)
+	if full.Scope != ScopeFull || len(full.Segments) != 3 {
+		t.Fatalf("full scope must include all rules: scope=%q segments=%d", full.Scope, len(full.Segments))
 	}
-	if len(visible.ExternalNodes) != 1 || visible.ExternalNodes[0].Host != "198.51.100.12" {
-		t.Fatalf("visible scope must not leak hidden rule external node: %+v", visible.ExternalNodes)
-	}
-	if len(visible.Segments) != 2 {
-		t.Fatalf("visible scope must only contain own rules: %+v", visible.Segments)
+	if len(full.ExternalNodes) != 2 {
+		t.Fatalf("full scope external nodes: %+v", full.ExternalNodes)
 	}
 }
 
@@ -759,7 +726,7 @@ func TestBuildSnapshotSharedManagedTargetStaysManagedNotExternal(t *testing.T) {
 		4: {ID: 4, Name: "shared-b", Status: 1, ServerIP: "198.51.100.8", ServerIPv4: "198.51.100.8"},
 	}
 	in.Forwards = []Forward{
-		{ID: 101, UserID: 1, Name: "shared target", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.8:9999", Status: 1},
+		{ID: 101, Name: "shared target", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.8:9999", Status: 1},
 	}
 	in.Ports = map[int64][]EntryPort{
 		101: {{ForwardID: 101, NodeID: 1, Port: 31001}},

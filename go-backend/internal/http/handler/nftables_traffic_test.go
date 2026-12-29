@@ -208,8 +208,8 @@ func TestBuildNftFlowUploadBatchCountsRealBytesByNode(t *testing.T) {
 		{ForwardID: 20, NodeID: 1, BytesIn: 20, BytesOut: 10},
 		{ForwardID: 20, NodeID: 2, BytesIn: 5, BytesOut: 6},
 	}, map[int64]repo.FlowUploadForwardMeta{
-		20: {ForwardID: 20, UserID: 2, TunnelID: 1},
-		21: {ForwardID: 21, UserID: 2, TunnelID: 1},
+		20: {ForwardID: 20, TunnelID: 1},
+		21: {ForwardID: 21, TunnelID: 1},
 	})
 
 	if len(batch.flowDeltas) != 3 {
@@ -240,7 +240,7 @@ func TestBuildNftFlowUploadBatchSkipsRawForwardTrafficOverflow(t *testing.T) {
 		{ForwardID: 20, BytesIn: math.MaxInt64, BytesOut: 0},
 		{ForwardID: 20, BytesIn: 1, BytesOut: 0},
 	}, map[int64]repo.FlowUploadForwardMeta{
-		20: {ForwardID: 20, UserID: 2, TunnelID: 1},
+		20: {ForwardID: 20, TunnelID: 1},
 	})
 
 	traffic := batch.forwardTraffic[20]
@@ -257,7 +257,7 @@ func TestBuildNftFlowUploadBatchSkipsMissingMeta(t *testing.T) {
 		{ForwardID: 20, BytesIn: 80, BytesOut: 110},
 		{ForwardID: 99, BytesIn: 1, BytesOut: 2},
 	}, map[int64]repo.FlowUploadForwardMeta{
-		20: {ForwardID: 20, UserID: 2, TunnelID: 1},
+		20: {ForwardID: 20, TunnelID: 1},
 	})
 
 	if len(batch.flowDeltas) != 1 || batch.flowDeltas[0].ForwardID != 20 {
@@ -272,7 +272,7 @@ func TestNftBatchCoversDeltasRequiresRawAndFlowEntries(t *testing.T) {
 	deltas := []nftTrafficDelta{{ForwardID: 20, BytesIn: 1, BytesOut: 0}}
 	batch := flowUploadBatch{
 		forwardTraffic: map[int64]tunnelTrafficDelta{20: {bytesIn: 1}},
-		flowDeltas:     []repo.FlowUploadCounterDelta{{ForwardID: 20, UserID: 2, InFlow: 1}},
+		flowDeltas:     []repo.FlowUploadCounterDelta{{ForwardID: 20, InFlow: 1}},
 	}
 	if missing, ok := firstNftBatchMissingDelta(deltas, batch); ok || missing != 0 {
 		t.Fatalf("expected batch to cover delta, missing=%d ok=%v", missing, ok)
@@ -296,7 +296,7 @@ func TestNftBatchCoversDeltasRequiresAggregateRawTotals(t *testing.T) {
 		{ForwardID: 20, BytesIn: 1, BytesOut: 0},
 	}
 	batch := buildNftFlowUploadBatch(deltas, map[int64]repo.FlowUploadForwardMeta{
-		20: {ForwardID: 20, UserID: 2, TunnelID: 1},
+		20: {ForwardID: 20, TunnelID: 1},
 	})
 
 	if missing, ok := firstNftBatchMissingDelta(deltas, batch); !ok || missing != 20 {
@@ -319,9 +319,6 @@ func setupNftablesCollectionFixture(t *testing.T) nftablesCollectionFixture {
 	t.Cleanup(func() { _ = r.Close() })
 	h := New(r, "test-secret")
 	now := time.Now().UnixMilli()
-	if _, err := r.CreateUser("admin", "hash", 0, 1, now); err != nil {
-		t.Fatalf("create user: %v", err)
-	}
 	if err := r.CreateNode("counter-node", "secret", "198.51.100.10", nil, nil, "1000-65535", nil, nil, nil, nil, nil, now, 1, "", "", 1, nil); err != nil {
 		t.Fatalf("create node: %v", err)
 	}
@@ -331,10 +328,6 @@ func setupNftablesCollectionFixture(t *testing.T) nftablesCollectionFixture {
 	}
 	nodeID := node.ID
 	tunnelID := seedTunnelForNftables(t, h, "realm-traffic-tunnel", nodeID)
-	if err := h.repo.DB().Exec(`
-		INSERT INTO user_tunnel(user_id,tunnel_id,status) VALUES (1,?,1)`, tunnelID).Error; err != nil {
-		t.Fatalf("seed user_tunnel: %v", err)
-	}
 	forward := seedForwardForNftables(t, h, tunnelID, nodeID, "203.0.113.9:8080")
 	return nftablesCollectionFixture{
 		handler:   h,
@@ -375,7 +368,7 @@ func TestForwardCounterAccountingIsolatesMissingMetadata(t *testing.T) {
 	h.accountForwardCounterSamples(f.nodeID, sample(100), hashes, now)
 	h.accountForwardCounterSamples(f.nodeID, sample(150), hashes, now.Add(time.Minute))
 	h.accountForwardCounterSamples(f.nodeID, sample(200), hashes, now.Add(2*time.Minute))
-	for _, query := range []string{"SELECT in_flow FROM forward", "SELECT in_flow FROM user WHERE id=1"} {
+	for _, query := range []string{"SELECT in_flow FROM forward"} {
 		if got := mustHandlerCount(t, h, query); got != 100 {
 			t.Errorf("%s: got %d want 100", query, got)
 		}

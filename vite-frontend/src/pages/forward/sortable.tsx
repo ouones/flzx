@@ -64,7 +64,6 @@ export const buildSortableStyle = (
 
 // 可拖拽的隧道分组
 export const SortableTunnelGroup = ({
-  groupUserId,
   tunnel,
   collapsed,
   onToggleCollapsed,
@@ -72,7 +71,6 @@ export const SortableTunnelGroup = ({
   onDragEnd,
   children,
 }: {
-  groupUserId: number;
   tunnel: ForwardTunnelGroup;
   collapsed: boolean;
   onToggleCollapsed: () => void;
@@ -80,7 +78,7 @@ export const SortableTunnelGroup = ({
   onDragEnd: (event: DragEndEvent) => void;
   children: React.ReactNode;
 }) => {
-  const sortableId = buildTunnelGroupSortableId(groupUserId, tunnel.tunnelKey);
+  const sortableId = buildTunnelGroupSortableId(tunnel.tunnelKey);
   const {
     attributes,
     listeners,

@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"go-backend/internal/network"
-	"go-backend/internal/store/model"
 )
 
 func (h *Handler) pendingLatencyForwardIDs() map[int64]bool {
@@ -22,73 +21,11 @@ func (h *Handler) pendingLatencyForwardIDs() map[int64]bool {
 	return pending
 }
 
-func (h *Handler) latencySnapshotAccess(snapshot network.Snapshot, now time.Time) map[userTunnelSlotKey]bool {
-	eligible := make(map[userTunnelSlotKey]bool)
-	if h == nil || h.repo == nil || len(snapshot.Segments) == 0 {
-		return eligible
-	}
-	userIDs := make([]int64, 0)
-	userIDSet := make(map[int64]struct{})
-	pairs := make([]userTunnelSlotKey, 0)
-	pairSet := make(map[userTunnelSlotKey]struct{})
-	for _, seg := range snapshot.Segments {
-		if seg.UserID <= 0 {
-			continue
-		}
-		if _, ok := userIDSet[seg.UserID]; !ok {
-			userIDSet[seg.UserID] = struct{}{}
-			userIDs = append(userIDs, seg.UserID)
-		}
-		key := userTunnelSlotKey{userID: seg.UserID, tunnelID: seg.TunnelID}
-		if _, ok := pairSet[key]; !ok {
-			pairSet[key] = struct{}{}
-			pairs = append(pairs, key)
-		}
-	}
-	if len(userIDs) == 0 {
-		return eligible
-	}
-	users, err := h.repo.GetUsersByIDs(userIDs)
-	if err != nil {
-		return eligible
-	}
-	grantsList, err := h.repo.ListUserTunnelsByUserIDs(userIDs)
-	if err != nil {
-		return eligible
-	}
-	grants := make(map[userTunnelSlotKey]*model.UserTunnel, len(grantsList))
-	for i := range grantsList {
-		grant := grantsList[i]
-		key := userTunnelSlotKey{userID: grant.UserID, tunnelID: grant.TunnelID}
-		if _, exists := grants[key]; !exists {
-			grants[key] = &grant
-		}
-	}
-	for _, pair := range pairs {
-		owner := users[pair.userID]
-		if owner == nil || owner.Status != 1 {
-			continue
-		}
-		var grant *model.UserTunnel
-		if owner.RoleID != 0 {
-			grant = grants[pair]
-			if grant == nil {
-				continue
-			}
-		}
-		if err := checkForwardRuntimeAccess(owner, grant); err == nil {
-			eligible[pair] = true
-		}
-	}
-	return eligible
-}
-
 func (h *Handler) latencySegmentsFromSnapshot(snapshot network.Snapshot, now time.Time) []latencySegment {
 	nodeStatus := make(map[int64]int, len(snapshot.Nodes))
 	for _, node := range snapshot.Nodes {
 		nodeStatus[node.ID] = node.Status
 	}
-	eligible := h.latencySnapshotAccess(snapshot, now)
 	segments := make([]latencySegment, 0, len(snapshot.Segments))
 	for _, seg := range snapshot.Segments {
 		offline := false
@@ -115,16 +52,15 @@ func (h *Handler) latencySegmentsFromSnapshot(snapshot network.Snapshot, now tim
 			TargetPort:   seg.Target.Port,
 			Protocol:     protocol,
 		}
-		pair := userTunnelSlotKey{userID: seg.UserID, tunnelID: seg.TunnelID}
 		segments = append(segments, latencySegment{
 			ID:           seg.ID,
 			ForwardID:    seg.ForwardID,
-			UserID:       seg.UserID,
+			UserID:       accountAdminID,
 			TunnelID:     seg.TunnelID,
 			TargetNodeID: targetNodeID,
 			EntryPort:    seg.Entry.Port,
 			Key:          key,
-			Paused:       seg.Paused || (seg.UserID > 0 && !eligible[pair]),
+			Paused:       seg.Paused,
 			Offline:      offline,
 			Unsupported:  !seg.TCPSupported,
 			SkipDispatch: seg.SavePending || seg.Target.IP == "" || seg.Target.Port <= 0,
@@ -140,16 +76,10 @@ func (h *Handler) latencyCatalogFromSnapshot(snapshot network.Snapshot, now time
 	}
 }
 
-func (h *Handler) buildLatencyActorCatalog(ctx context.Context, userID int64, roleID int) (latencyCatalog, error) {
-	snapshot, err := h.buildNetworkSnapshotContext(ctx, userID, roleID, h.pendingLatencyForwardIDs())
-	if err != nil {
-		return latencyCatalog{}, err
-	}
-	return h.latencyCatalogFromSnapshot(snapshot, h.ensureLatency().now()), nil
-}
+const accountAdminID int64 = 1
 
 func (h *Handler) buildLatencyAdminCatalog(ctx context.Context) (latencyCatalog, error) {
-	snapshot, err := h.buildNetworkSnapshotContext(ctx, 0, 0, h.pendingLatencyForwardIDs())
+	snapshot, err := h.buildNetworkSnapshotContext(ctx, h.pendingLatencyForwardIDs())
 	if err != nil {
 		return latencyCatalog{}, err
 	}

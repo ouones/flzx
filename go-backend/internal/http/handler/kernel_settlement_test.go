@@ -63,7 +63,7 @@ func TestApplyReceiptRequiresConfirmedCutover(t *testing.T) {
 				return reply
 			})
 			r := a.h.repo
-			mustWriteFixture(t, r.DB().Create(&model.PendingForwardCleanup{NodeID: 1, ForwardID: 31, PreviousUserID: 2, PreviousTunnelID: 10}).Error)
+			mustWriteFixture(t, r.DB().Create(&model.PendingForwardCleanup{NodeID: 1, ForwardID: 31, PreviousTunnelID: 10}).Error)
 			a.h.applyRealmCounters(1, "prev", []agentKernelCounter{auditCounter(31, 100)}, time.Now())
 			warnings, err := a.h.syncRealmNodes([]int64{1}, realmRenderOptions{})
 			bound, readErr := r.PendingMigrationBound(1)
@@ -104,7 +104,7 @@ func TestMissingSnapshotSurvivesStatusAndSettlesOnceOnRetry(t *testing.T) {
 		}
 		return finalKernelResponse(cmd)
 	})
-	seedMigrationTarget(t, a, true)
+	seedMigrationTarget(t, a)
 	r := a.h.repo
 	db := r.DB()
 	a.h.applyRealmCounters(1, "prev", []agentKernelCounter{auditCounter(31, 100)}, time.Now())
@@ -149,8 +149,8 @@ func TestMissingSnapshotSurvivesStatusAndSettlesOnceOnRetry(t *testing.T) {
 func TestSettlementPreservesNewerMigrationAndAgentError(t *testing.T) {
 	a, _, _ := setupForwardReconciliation(t, nil)
 	r := a.h.repo
-	first := model.PendingForwardCleanup{NodeID: 1, ForwardID: 31, PreviousUserID: 2}
-	second := model.PendingForwardCleanup{NodeID: 1, ForwardID: 32, PreviousUserID: 2}
+	first := model.PendingForwardCleanup{NodeID: 1, ForwardID: 31, PreviousTunnelID: 10}
+	second := model.PendingForwardCleanup{NodeID: 1, ForwardID: 32, PreviousTunnelID: 10}
 	mustWriteFixture(t, r.DB().Create(&first).Error)
 	mustWriteFixture(t, r.DB().Create(&second).Error)
 	for _, tc := range []struct {
@@ -173,7 +173,7 @@ func TestAccountingBoundaryKeepsCountersAcrossMigration(t *testing.T) {
 	for _, dest := range []string{"same entry", "offline destination"} {
 		t.Run(dest, func(t *testing.T) {
 			a, router, tok := setupForwardReconciliation(t, finalKernelResponse)
-			seedMigrationTarget(t, a, true)
+			seedMigrationTarget(t, a)
 			db := a.h.repo.DB()
 			if dest == "offline destination" {
 				mustWriteFixture(t, db.Create(&model.Node{ID: 2, Name: "second", Secret: "second-test-node", ServerIP: "192.0.2.2", Port: "30000-30010"}).Error)
@@ -294,7 +294,7 @@ func TestForwardRealFlowCountsImmediatelyAndResets(t *testing.T) {
 		for _, n := range []int64{100, 1100} {
 			a.h.applyRealmCounters(1, "prev", []agentKernelCounter{auditCounter(31, n)}, time.Now())
 		}
-		items, err := a.h.repo.ListForwards(0)
+		items, err := a.h.repo.ListForwards()
 		mustWriteFixture(t, err)
 		var item map[string]interface{}
 		for _, candidate := range items {
@@ -342,10 +342,10 @@ func TestForceDeleteSettlesFinalTrafficExactlyOnce(t *testing.T) {
 		mustWriteFixture(t, a.h.flushForwardCleanups(1))
 	}
 	db := a.h.repo.DB()
-	var u model.User
-	mustWriteFixture(t, db.First(&u, 2).Error)
-	if u.InFlow != 1000 {
-		t.Fatalf("user=%d", u.InFlow)
+	var tun model.Tunnel
+	mustWriteFixture(t, db.First(&tun, 10).Error)
+	if tun.InFlow != 1000 {
+		t.Fatalf("tunnel=%d", tun.InFlow)
 	}
 	for _, table := range []string{"forward", "nft_counter_state", "pending_forward_cleanup", "pending_kernel_settlement"} {
 		var count int64

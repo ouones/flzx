@@ -24,9 +24,9 @@ func seedRollbackPortLinks(t *testing.T, a *cleanupAgent) ([]int64, func()) {
 	r := a.h.repo
 	db := r.DB()
 	for _, row := range []any{
-		&model.Forward{ID: 32, UserID: 2, UserName: "review", Name: "downstream", TunnelID: 10, RemoteAddr: "192.0.2.50:443", Strategy: "round", Status: 1},
+		&model.Forward{ID: 32, Name: "downstream", TunnelID: 10, RemoteAddr: "192.0.2.50:443", Strategy: "round", Status: 1},
 		&model.ForwardPort{ForwardID: 32, NodeID: 1, Port: 30002},
-		&model.Forward{ID: 33, UserID: 2, UserName: "review", Name: "entry", TunnelID: 10, RemoteAddr: "198.51.100.55:444", Strategy: "round", Status: 1},
+		&model.Forward{ID: 33, Name: "entry", TunnelID: 10, RemoteAddr: "198.51.100.55:444", Strategy: "round", Status: 1},
 		&model.ForwardPort{ForwardID: 33, NodeID: 1, Port: 30003},
 	} {
 		if err := db.Create(row).Error; err != nil {
@@ -67,7 +67,7 @@ func seedRollbackPortLinks(t *testing.T, a *cleanupAgent) ([]int64, func()) {
 				t.Fatalf("marker order/id changed: want %v, got %+v", ids, rows)
 			}
 		}
-		snap, err := a.h.buildNetworkSnapshot(1, 0, nil)
+		snap, err := a.h.buildNetworkSnapshot(nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -217,10 +217,6 @@ func TestNetworkPortLinkConcurrentCreatesCannotCloseCycle(t *testing.T) {
 	router, h, r, secret := setupUsersTestRouter(t)
 	h.wsServer = nil
 	now := time.Now().UnixMilli()
-	if err := r.DB().Exec(`
-		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'alice','unused',1,0,0,?,?,1)`, now, now).Error; err != nil {
-		t.Fatal(err)
-	}
 	if err := r.SetUserMustChangePassword(1, false); err != nil {
 		t.Fatal(err)
 	}
@@ -263,8 +259,8 @@ func TestNetworkPortLinkConcurrentCreatesCannotCloseCycle(t *testing.T) {
 	}
 	insertForward := func(name string, tunnelID int64, remote string) int64 {
 		if err := r.DB().Exec(`
-			INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
-			VALUES(2, 'alice', ?, ?, ?, 'round', 0, 0, ?, ?, 1, 0)
+			INSERT INTO forward(name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
+			VALUES(?, ?, ?, 'round', 0, 0, ?, ?, 1, 0)
 		`, name, tunnelID, remote, now, now).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -278,7 +274,7 @@ func TestNetworkPortLinkConcurrentCreatesCannotCloseCycle(t *testing.T) {
 	if err := r.DB().Exec(`INSERT INTO forward_port(forward_id, node_id, port) VALUES(?, ?, ?)`, forwardB, nodeB, 31002).Error; err != nil {
 		t.Fatal(err)
 	}
-	token, err := authtest.Session(r, 2, secret)
+	token, err := authtest.Session(r, 1, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +320,7 @@ func TestNetworkPortLinkConcurrentCreatesCannotCloseCycle(t *testing.T) {
 	if err := r.DB().Raw(`SELECT count(*) FROM forward_port_link`).Scan(&links).Error; err != nil || links != 1 {
 		t.Fatalf("expected one stored marker without a cycle, count=%d err=%v", links, err)
 	}
-	snap, err := h.buildNetworkSnapshot(2, 1, nil)
+	snap, err := h.buildNetworkSnapshot(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -388,29 +384,6 @@ func TestPortLinkDeleteRejectedDuringRollbackWindow(t *testing.T) {
 		t.Fatal("port-link delete must not run while forward deploy can still roll back")
 	}
 	check()
-}
-
-func TestPortLinkCreateRevalidatesOwnership(t *testing.T) {
-	f := newNetworkDomainFixture(t)
-	up := f.addForward(2, "alice_domain", "up", f.tunnelHK, "198.51.100.60:443", f.nodeHK, 35001)
-	down := f.addForward(2, "alice_domain", "down", f.tunnelJP, "198.51.100.61:443", f.nodeJP, 22001)
-	if err := f.h.repo.DB().Exec(`UPDATE forward SET user_id = 1, user_name = 'admin_user' WHERE id = ?`, down).Error; err != nil {
-		t.Fatal(err)
-	}
-	out := postJSON(t, f.router, f.userToken, "/api/v1/network/port-link/create", map[string]any{
-		"upstreamForwardId":      up,
-		"upstreamTargetIndex":    0,
-		"downstreamEntryId":      entryToken(down, f.nodeJP, 22001),
-		"upstreamTarget":         "198.51.100.60:443",
-		"downstreamEntryAddress": "198.51.100.8:22001",
-	})
-	if out.Code == 0 {
-		t.Fatal("create must reject after downstream ownership changed")
-	}
-	var count int64
-	if err := f.h.repo.DB().Raw(`SELECT count(*) FROM forward_port_link`).Scan(&count).Error; err != nil || count != 0 {
-		t.Fatalf("stale ownership request stored a marker: count=%d err=%v", count, err)
-	}
 }
 
 func TestTunnelUpdateRejectsWhenForwardRelationSaveInFlight(t *testing.T) {

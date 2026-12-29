@@ -33,7 +33,7 @@ export default defineConfig({
         items: [
           { text: "服务器设置", link: "/guide/servers" },
           { text: "隧道与转发", link: "/guide/forward" },
-          { text: "用户与配额", link: "/guide/users" },
+          { text: "管理员账号与登录", link: "/guide/users" },
         ],
       },
       {
