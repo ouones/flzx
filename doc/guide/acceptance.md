@@ -1,10 +1,68 @@
 # 验收报告
 
-本页记录 FLZX 1.1.1 2D 全球链路验收（#24 / #31）、1.1.1 综合验收（#18，父规格 #12）以及 1.1.0 转发网络可视化与延迟验收（#9）。当前 2D 地图交付（#24 / #31）已完成 `86a0f23` 的本轮远程补验，结论为**有条件通过**：已执行范围内未发现失败，但仍有明确跳过、未测和限制，且未整套运行 Playwright，不等于全部通过或达到合并标准。以下按提交与本轮实际证据记录，不把历史结果算作当前提交通过。
+本页首先记录 **FLZX 个人自用版（#24 / #31）** 当前候选版本的验收证据与未验证项；其后保留 **1.1.1 2D 全球链路验收（#24 / #31，PR #32，提交 `86a0f23`）**、1.1.1 综合验收（#18 / #12）和 1.1.0 转发网络可视化验收（#9）的历史记录，供对照，不作为本版通过依据。
 
-## 2D 全球链路综合验收（#24 / #31）
+## 个人自用版综合验收（#24 / #31）
 
-### 当前提交 86a0f23（有条件通过，仍有限制）
+### 候选版本与范围
+
+- 候选产品代码提交：`fe73d6b`（分支 `feat/ticket-31`，基于 `integration/scope-reduction-24`，已合并 #25–#30、#35–#41）；本报告及文档、演示说明为后续文档提交，不改变产品代码。
+- 范围：概览独占地图、单地区单静态圆点与整地区筛选、线路方向与状态、手机锚点与就近点选、移除服务器/隧道/转发页地图、唯一管理员与结构 14 新库、纯 IP 转发、真实流量与手动重置、移除计费/倍率/限速/配额/到期控制。
+- 本环境禁止启动本地 Chrome/Chromium/Playwright/Firefox 或 `scripts/demo/check.mjs`；远程 Camofox 无法访问本机预览，未对外暴露面板，因此**浏览器视觉、演示浏览器检查和手机真机均未执行**。下文严格区分自动化单测/契约、模拟视口/合成手势、浏览器（未运行）和真机（未验证）。
+
+### 执行命令与实际结果
+
+| 项目 | 命令 | 结果 |
+| --- | --- | --- |
+| 后端格式与静态检查 | `(cd go-backend && gofmt -l . && go vet ./...)` | 通过：`gofmt -l` 无输出，`go vet` 无错误 |
+| 后端全量测试 | `(cd go-backend && go test ./... -count=1)` | 通过：15 个包全部 `ok`，耗时约 36.4s；详细用例 466 个顶层 PASS（含子用例共 840 PASS），0 FAIL，3 个需环境/负载开关的 SKIP（`TestLatencySchedulerCoverageLoad`、`TestDockerComposeInstallFileParses`、`TestNetworkSnapshotLoad`）；包含 `tests/contract` 契约测试（约 7.0s） |
+| 节点 Agent 基线 | `(cd go-agent && gofmt -l . && go test ./... -count=1)` | 通过：`gofmt` 无输出，各包 `ok`（kernel 包 58.8s）；顶层 120 PASS（含子用例 313 PASS）；本版未修改 `go-agent` |
+| 前端类型检查 | `(cd vite-frontend && pnpm exec tsc --noEmit)` | 通过（0 错） |
+| 前端 ESLint | `(cd vite-frontend && pnpm exec eslint .)` | 通过：0 error，保留 4 条既有 warning（`src/pages/forward/batches.test.ts` 空行格式） |
+| 前端 Node 单测（CI 同范围） | `node --experimental-strip-types --test src/pages/forward/**/*.test.ts src/utils/**/*.test.ts src/components/map/**/*.test.ts scripts/nginx-csp.test.mjs` | 通过：**195/195**（含 `address`、`import-format`、`overview-search`、`traffic-scope`、`globe-model`、`map-*`、`page-map-removal`、`use-map-viewport`、`nginx-csp` 等） |
+| 前端生产构建 | `(cd vite-frontend && pnpm run build)` | 通过（约 10.8s） |
+| 演示构建 | `VITE_DEMO=true VITE_BASE=/flzx/demo/ pnpm exec vite build --outDir dist-demo` | 通过（约 1.2s），验证后删除 `dist-demo` |
+| 演示浏览器检查 | `node scripts/demo/check.mjs dist-demo` | **未运行**（禁止本地浏览器；需远程浏览器或人工验收；脚本已做 `node --check` 语法检查与选择器对照） |
+| 文档构建 | `(cd doc && npm run build)` | 通过（VitePress 约 4.8s） |
+| 隔离 Realm 转发验收 | `REALM=... tests/acceptance/run_panel_billing.sh` | **未运行**（环境缺少经校验的 Realm 2.9.6 二进制；无 netns 实测；脚本仍引用旧多用户/计费场景，见“未验证与已知风险”） |
+| Playwright E2E | `tests/e2e/*.py` | **未运行**（禁止本地浏览器；旧 PR #32 历史用例仍含已移除的多用户/菱形/避让断言，不作为本版通过记录） |
+| 手机真机 | iPhone 等真机 | **未验证**（本环境无真机） |
+
+### 按 #24 验收清单的状态
+
+| 验收项 | 自动化/源码证据（已执行） | 浏览器/真机（未执行） | 状态 |
+| --- | --- | --- | --- |
+| 移动端位置 | `map-marker-pick.test.ts`：新加坡/马来西亚默认与缩放平移后就近点选；`map-marker-layout.test.ts`、`map-marker-style.test.ts`：固定锚点、无菱形/波纹/避让、增删同地区外部节点不移动已有圆点；`use-map-viewport.test.ts`：合成双指、拖动阈值与复位；`globe-model.test.ts`：SG 仅自身与加入 MY 等聚合。均为布局计算与合成手势。 | 未运行；真机未验证。 | **未通过（待真机）**：布局回归通过，缺少 iPhone 真机默认/选中/放大/拖动/复位对照，不得宣告手机地理验收通过。 |
+| 地区聚合 | `map-detail.test.ts`：SG 3 服务器 + 5 外部 IP 合并一个服务器色圆点；三个入口（圆点、列表、选择器）整地区；离线仍为服务器色、最后一台服务器移除后翻为外部色；多端口去重与最后引用删除。`map-marker-layout.test.ts`、`globe-model.test.ts`。 | 未运行（视觉三点选与浮卡未目视）。 | 自动化通过；浏览器未验证。 |
+| 计数 | `map-detail.test.ts`：HK 2+3、SG 1+2、JP 4、US 1 外部 IP 时 4 圆点、3 服务器、4 地区、10 外部节点；`globe-model.test.ts`：`locatableRegionCount` 与 `uniqueExternalHostCount`。 | 未运行。 | 自动化通过；浏览器未验证。 |
+| 概览线路 | `map-route-geometry.test.ts`、`map-route-status.test.ts`、`globe-model.test.ts`、`map-selection.test.ts`：HK→US 混合成功/超时保留一条混合状态线路与两条明细、双向跨太平洋、同地区小环不画、未定位保留、共享探测合并、搜索交集、清选恢复线路开关、复位保留搜索、无额外探测（`map-route-status.test.ts` 源码断言）；`overview-search.test.ts`。明暗配色见 `map-marker-style.test.ts`（`--map-marker-managed: #2563eb / #60a5fa`，`--map-marker-external: #c2410c / #fb923c`，圆点 10px + 柔光 20px），键盘见 `map-keyboard.test.ts`。 | 未运行；明暗、键盘、窄屏无浏览器/真机目视。 | 自动化通过；视觉与原生键盘未验证。 |
+| 其余三页 | `page-map-removal.test.ts`：服务器/隧道/转发页源码不含地图组件、地图筛选与专用快照请求；转发页保留快照、完整路径、起止延迟、端口互联和 IX 标签。 | 未运行；三页实际渲染与操作未目视。 | 源码/单测通过；浏览器未验证。 |
+| 身份与数据 | Go 契约与后端全量：`TestSingleAdminLoginAndSessionContract`（错误凭据/普通账号/历史普通会话/未登录拒绝、管理员登录、退出、改密后旧会话和旧凭据失效）、`TestFreshAdminSetupAndRestartContract`（新库首次凭据、强制改密、重启复用）、`TestMultiUserAndLimitRoutesRemoved`（旧用户/授权/配额/限速等路由 404）；repo `TestOpenRejectsV12DatabaseIntactAndFreshSchemaDropsBillingColumns`（结构 14、旧库原样保留并返回 `ErrIncompatibleSchema`、新库含真实流量列且无旧列）、`TestOpenRestartsCurrentSchemaAndRejectsDifferentVersion`、`TestFreshSchemaRefusesUnversionedNodeWithoutChangingIt`。 | 未运行；新库登录页面流程、不兼容库副本与重启无浏览器/容器实测。 | Go 测试通过；面板实际部署场景未验证。 |
+| 真实流量 | 后端单测/契约通过：`TestTrafficScopesExposedByListsAndStatisticsAPI`、`TestManualResetsPerScopeKeepStatusAndHistory`、`TestRepeatedNodeReportingDoesNotDoubleCountScopes`、`TestForwardResetFlowAdminOnly`、`TestManualPauseStaysPausedAfterFlowResetAndResumeWorks`、真实上报计数与去重测试。 | 隔离 Realm/netns 实际转发与面板增量未运行（缺 realm 二进制）；浏览器未运行。 | 自动化通过；真实转发实测未验证。 |
+| 地址约束 | 后端单测/契约通过：`TestEntryIPOnlyManagedIPv4OrIPv6Contract`、`TestForwardIPv4IPv6MultiTargetContract`、`TestStrictForwardTargetsRejectDomainsAndInvalidEndpoints`、`TestForwardPathsUseIPLiteralWithoutDNSResolution`、`TestMultiEntryIPv4IPv6ActualTargetAndPortLinkPreserved`、隧道 `type:2` 拒绝与端口冲突契约；前端 `address.test.ts`、`import-format.test.ts`、`tunnel-form-validation.test.ts`、`entry-options.test.ts`。验证：双栈、多目标、多入口、自动/手动端口、入口地址复制、拒绝域名/错误括号/缺失或越界端口/混入非法目标，编辑失败保留原规则。 | 隔离 Realm 实际转发、真实节点复制和网络快照未运行；浏览器未运行。 | 自动化通过；实际转发未验证。 |
+| 交付 | 文档构建通过；演示构建通过；`doc/guide/*`、`skills/flzx-api`、`doc/changelog.md`、`README.md`、`vite-frontend/scripts/demo/README.md` 已同步。 | 演示浏览器检查未运行；远程浏览器未运行；手机及个人版新界面截图未更新（`doc/screenshots` 仍为 1.1.1 历史截图，已在 `preview.md` 标注）。 | 部分完成：构建通过，浏览器/截图待补。 |
+
+### 未验证与已知风险
+
+- **手机真机未验证**：没有 iPhone 等真机，无“同一版本仅 SG / 加入 MY / 增删 SG 外部节点”三组数据的真机默认、选中、双指放大、拖动、复位对照；无法确认光点、线路端点、点按位置与真实底图一致。布局单测和合成手势不能替代真机结论，地图验收本版不宣告通过。
+- **远程浏览器未运行**：未做明暗主题、键盘、窄屏、三点选与浮卡、宽/窄屏截图目视；`scripts/demo/check.mjs` 未运行。
+- **隔离 Realm 未运行**：环境缺少经 SHA-256 校验的 Realm 2.9.6 二进制（见 `tests/acceptance/README.md`），且 `tests/acceptance/panel_billing.py` 仍包含已移除的多用户 `user/create`、套餐、倍率、配额和 `rawInFlow` 断言，需在具备 realm/netns 的环境按当前单管理员/纯 IP/真实流量场景更新后复跑；本报告不把历史 `tests/acceptance/results/*.json` 计为本版实测。
+- **旧 E2E 用例陈旧**：`tests/e2e` 中 `test_user_permissions.py`、`test_map_markers_26.py`、`test_pacific_map*.py` 等仍按 PR #32 时代的四页地图、双标记/避让、普通用户与角色断言编写；保留为历史对照，不代表当前行为通过，未在本地运行（浏览器政策限制）。
+- **截图未刷新**：`doc/screenshots/pacific-map-*.png` 仍是 1.1.1 历史截图（菱形/波纹/避让），与当前个人版单点、概览独占界面不一致，需远程浏览器或人工验收后更新；演示站未重新录制浏览器检查结果。
+- **旧数据不迁移**：结构 14 只对新空库建表，旧库保留并拒绝启动（已由 Go 测试验证）；未在 Docker Compose 多容器实际环境验证空卷初始化和重启复用。
+- **Agent 未变化**：`go-agent` 测试通过作为基线，但未在隔离环境验证与当前主控的真实节点上报、转发和计量；真实转发/地址约束的端到端行为仍为未验证。
+
+### 产品经理人工验收步骤建议
+
+1. 启动本候选版本（新空数据目录）与演示站，远程浏览器打开概览，核对单点静态圆点、蓝色服务器/橙色外部节点配色与尺寸、明暗主题、统一地区列表/选择器、混合线路状态与明细、搜索交集、清空与复位保留搜索；核对服务器/隧道/转发三页无地图及其独立管理。
+2. 用手机真机（iPhone）准备同一版本三组数据：仅新加坡；加入马来西亚；在新加坡增删同地区外部节点。分别在默认、选中、双指放大、拖动、复位后对照新加坡是否仍在马来半岛南端，核对光点、线路端点、点按位置与底图，并复查香港、澳门、台湾、日本、韩国的就近选择与列表选择。记录实际地理偏差，未通过不得宣告地图验收通过。
+3. 在具备 Realm 2.9.6 和 netns 权限的环境更新 `tests/acceptance/panel_billing.py` 场景后验证真实转发、双栈/多目标/多入口、真实上传下载与重置；用远程浏览器运行演示检查并重新拍摄个人版截图。
+
+---
+
+## 历史：2D 全球链路综合验收（#24 / #31，PR #32 提交 86a0f23）
+
+### 历史提交 86a0f23（有条件通过，仍有限制；PR #32 记录，不作为个人版通过依据）
 
 当前提交为 `86a0f23d4ad4e068afc4fdce985f627683191e52`。本轮完成了构建与部分静态检查、四态及明暗/手机截图目视核对、远程受控数据场景、真实隔离后端的管理员与普通用户权限/撤权恢复/无新增探测、原生键盘、明暗主题、降级列表、演示包和手机视口补测；**未执行完整端到端套件，仍有明确跳过与未测项，不能写成全部通过或达到合并标准**。
 

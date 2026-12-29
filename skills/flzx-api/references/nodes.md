@@ -37,7 +37,7 @@
 {"id":1,"blockHttp":true,"blockTls":false,"blockSocks":true}
 ```
 
-`/api/v1/node/list` 返回上述三个配置字段。另返回 `inFlow`、`outFlow`，是该服务器入口端口经节点采集的真实上传与下载字节累计（多入口规则按入口服务器分别归集），不乘倍率、不依赖用户结算。`POST /api/v1/node/reset-flow` 请求体 `{"id":1}` 仅管理员可调用，只清零该服务器累计值并从重置点重新累计，不影响其他对象或规则启停，历史趋势保留。在线服务器另可返回 `tcpFilter.supported` 和运行期间的 `tcpFilter.stats`。无上报时该对象可缺省。统计包括 `listeners`、`active`、`blockedHttp`、`blockedTls`、`blockedSocks`、`bufferLimited` 和 `overLimit`，单位为入口数、连接数和各类拒绝次数。过滤器重启后清零，真实流量仍使用原端口计数。
+`/api/v1/node/list` 返回上述三个配置字段。另返回 `inFlow`、`outFlow`，是该服务器入口端口经节点采集的真实上传与下载字节累计（多入口规则按入口服务器分别归集），不套用倍率。`POST /api/v1/node/reset-flow` 请求体 `{"id":1}` 仅管理员可调用，只清零该服务器累计值并从重置点重新累计，不影响其他对象或规则启停，历史趋势保留。在线服务器另可返回 `tcpFilter.supported` 和运行期间的 `tcpFilter.stats`。无上报时该对象可缺省。统计包括 `listeners`、`active`、`blockedHttp`、`blockedTls`、`blockedSocks`、`bufferLimited` 和 `overLimit`，单位为入口数、连接数和各类拒绝次数。过滤器重启后清零，真实流量仍使用原端口计数。
 
 `expiryTime` 接受整数毫秒时间戳或对应的十进制字符串，最大值为 `253402300799999`（UTC 9999-12-31 当天最后一毫秒）。传 `0` 或 `null` 清空日期。省略该字段时，创建节点不设到期时间，更新节点保留原日期。负数、超出范围或格式错误的值会导致本次写入失败。
 
