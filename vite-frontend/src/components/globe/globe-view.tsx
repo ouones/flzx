@@ -27,6 +27,7 @@ import { useMobileBreakpoint } from "@/hooks/useMobileBreakpoint";
 import { useI18n } from "@/i18n";
 import { countryDisplayName, regionName } from "@/lib/regions";
 import { MAX_GLOBE_DETAIL_MEMBERS } from "@/lib/render-limit";
+import { formatHostPort } from "@/pages/forward/path-view";
 import { useThemeContext } from "@/themes/context";
 
 const RAD = Math.PI / 180;
@@ -1124,15 +1125,11 @@ export default function GlobeView({
 
   const memberStatusText = (member: (typeof model.segments)[number]) =>
     globeMemberResultLabel(member);
-  const memberTargetAddress = (member: GlobeLineMember) => {
-    const host = member.targetIP || member.targetHost;
-
-    if (!host) return "";
-    const address =
-      host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
-
-    return member.targetPort > 0 ? `${address}:${member.targetPort}` : address;
-  };
+  const memberTargetAddress = (member: GlobeLineMember) =>
+    formatHostPort(
+      member.targetIP.trim() || member.targetHost,
+      member.targetPort,
+    );
   const memberTargetType = (member: GlobeLineMember) =>
     member.targetManaged ? t("受管服务器") : t("外部节点");
   const serverName = (serverId: number) =>
@@ -1688,53 +1685,57 @@ export default function GlobeView({
                     </span>
                   </div>
                   <ul className="mt-1 space-y-0.5 border-t border-divider/70 pt-1">
-                    {members.map((member) => (
-                      <li
-                        key={member.segmentId}
-                        className="rounded-md bg-content1/70 px-1.5 py-1"
-                        data-segment-id={member.segmentId}
-                        data-testid="globe-line-member"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <button
-                            aria-label={t("选择服务器 {name} 重新聚合", {
-                              name: serverName(member.sourceServerId),
-                            })}
-                            className="min-w-0 truncate text-left text-[0.68rem] text-default-700 hover:underline"
-                            title={`${member.forwardName} · ${serverName(member.sourceServerId)}`}
-                            type="button"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              onSelectionChange({
-                                kind: "server",
-                                serverId: member.sourceServerId,
-                              });
-                            }}
-                          >
-                            {member.forwardName}
-                          </button>
-                          <span className="shrink-0 whitespace-nowrap text-[0.65rem] tabular-nums text-muted-data">
-                            {memberStatusText(member)}
-                          </span>
-                        </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[0.62rem] text-muted-data">
-                          <span
-                            className="rounded bg-default-100 px-1 py-0.5"
-                            data-testid="globe-line-member-type"
-                          >
-                            {memberTargetType(member)}
-                          </span>
-                          {memberTargetAddress(member) && (
-                            <span
-                              className="break-all font-mono"
-                              data-testid="globe-line-member-target"
+                    {members.map((member) => {
+                      const targetAddress = memberTargetAddress(member);
+
+                      return (
+                        <li
+                          key={member.segmentId}
+                          className="rounded-md bg-content1/70 px-1.5 py-1"
+                          data-segment-id={member.segmentId}
+                          data-testid="globe-line-member"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              aria-label={t("选择服务器 {name} 重新聚合", {
+                                name: serverName(member.sourceServerId),
+                              })}
+                              className="min-w-0 truncate text-left text-[0.68rem] text-default-700 hover:underline"
+                              title={`${member.forwardName} · ${serverName(member.sourceServerId)}`}
+                              type="button"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onSelectionChange({
+                                  kind: "server",
+                                  serverId: member.sourceServerId,
+                                });
+                              }}
                             >
-                              {memberTargetAddress(member)}
+                              {member.forwardName}
+                            </button>
+                            <span className="shrink-0 whitespace-nowrap text-[0.65rem] tabular-nums text-muted-data">
+                              {memberStatusText(member)}
                             </span>
-                          )}
-                        </div>
-                      </li>
-                    ))}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[0.62rem] text-muted-data">
+                            <span
+                              className="rounded bg-default-100 px-1 py-0.5"
+                              data-testid="globe-line-member-type"
+                            >
+                              {memberTargetType(member)}
+                            </span>
+                            {targetAddress && (
+                              <span
+                                className="break-all font-mono"
+                                data-testid="globe-line-member-target"
+                              >
+                                {targetAddress}
+                              </span>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </li>
               ))}

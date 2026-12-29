@@ -930,3 +930,84 @@ def test_issue20_mobile_selects_line_and_reads_destination_details(
         expect(member).to_contain_text("57 ms")
     finally:
         context.close()
+
+
+def test_issue20_line_member_target_format_handles_ipv6_and_host_fallback(
+    page: Page, frontend_url: str
+):
+    page.set_viewport_size({"width": 1280, "height": 900})
+    nodes = [
+        node(1, "HK-01", "192.0.2.1", "HK"),
+        node(2, "JP-01", "198.51.100.8", "JP"),
+    ]
+    targets = [
+        (
+            "IPv6 target",
+            {
+                **target(" 2001:db8::1 ", 443, node_id=2),
+                "host": " 2001:db8::1 ",
+            },
+            "[2001:db8::1]:443",
+        ),
+        (
+            "IPv6 no port",
+            target("2001:db8::2", 0, node_id=2),
+            "2001:db8::2",
+        ),
+        (
+            "Host fallback",
+            {
+                **target("   ", 8080, node_id=2),
+                "host": " target.example ",
+            },
+            "target.example:8080",
+        ),
+    ]
+    segments = []
+    forwards = []
+    results = {}
+    for index, (name, target_data, _) in enumerate(targets, start=1):
+        seg_id = f"seg-target-{index}"
+        segments.append(
+            segment(
+                seg_id,
+                index,
+                name,
+                entry(
+                    f"f{index}-n1-p3100{index}",
+                    index,
+                    1,
+                    "HK-01",
+                    "192.0.2.1",
+                    31000 + index,
+                ),
+                target_data,
+                tunnel_id=1,
+                tunnel_name="tunnel-1",
+            )
+        )
+        results[seg_id] = {"status": "ok", "latencyMs": 31}
+        forwards.append(
+            forward_item(
+                index,
+                name,
+                in_ip="192.0.2.1",
+                in_port=31000 + index,
+            )
+        )
+    snap = snapshot(nodes, segments, results)
+    install_common(page, snap, forwards, [tunnel_item(1, "tunnel-1", 1)], nodes)
+
+    page.goto(f"{frontend_url}/forward")
+    globe = page.get_by_test_id("network-globe")
+    expect(globe).to_be_visible(timeout=10000)
+    globe.get_by_role("combobox", name="选择地区或线路").select_option("line:HK>JP")
+    details = globe.get_by_test_id("globe-line-details")
+    members = details.get_by_test_id("globe-line-member")
+    expect(members).to_have_count(3)
+    for name, _, expected in targets:
+        member = members.filter(has_text=name)
+        expect(member).to_have_count(1)
+        expect(member.get_by_test_id("globe-line-member-target")).to_have_text(
+            expected
+        )
