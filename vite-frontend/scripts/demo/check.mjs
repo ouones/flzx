@@ -121,28 +121,19 @@ for (const r of ADMIN_PAGES) {
     const globeState = await evaluate(`(async () => {
       const globe = document.querySelector('[data-testid="network-globe"]');
       const map = globe?.querySelector('[data-testid="network-map"]');
-      const markers = [...(map?.querySelectorAll('[data-globe-region]') || [])]
+      const markers = [...(map?.querySelectorAll('[data-globe-marker-type]') || [])]
         .filter(btn => getComputedStyle(btn).visibility === 'visible')
         .map(btn => ({
-          code: btn.dataset.globeRegion,
+          code: btn.dataset.globeRegion || btn.dataset.globeExternalMarker,
+          type: btn.dataset.globeMarkerType,
           status: btn.dataset.globeMarkerStatus,
           dot: !!btn.querySelector('[data-globe-marker-dot]'),
-        }));
-      const externalMarkers = [...(map?.querySelectorAll('[data-globe-marker-type="external"]') || [])]
-        .filter(btn => getComputedStyle(btn).visibility === 'visible')
-        .map(btn => ({
-          code: btn.dataset.globeExternalMarker,
+          halo: !!btn.querySelector('[data-globe-marker-halo]'),
+          ripple: !!btn.querySelector('[data-globe-marker-ring]'),
           diamond: !!btn.querySelector('[data-globe-external-diamond]'),
         }));
-      const markerCenter = selector => {
-        const box = map?.querySelector(selector)?.getBoundingClientRect();
-        return box ? [box.x + box.width / 2, box.y + box.height / 2] : null;
-      };
-      const dualSeparated = ['HK', 'US'].every(code => {
-        const managed = markerCenter('[data-globe-region="' + code + '"]');
-        const external = markerCenter('[data-globe-marker-type="external"][data-globe-external-marker="' + code + '"]');
-        return managed && external && Math.hypot(managed[0] - external[0], managed[1] - external[1]) >= 8;
-      });
+      const externalMarkers = markers.filter(marker => marker.type === 'external');
+      const dualMarkers = ['HK', 'US'].reduce((count, code) => count + markers.filter(marker => marker.code === code).length, 0);
       const mapCenter = map?.dataset.mapCenter;
       const hasCanvas = !!globe?.querySelector('canvas');
       const text = globe?.innerText || '';
@@ -172,15 +163,13 @@ for (const r of ADMIN_PAGES) {
       const resetVisible = !!resetBox && resetBox.width > 0 && resetBox.height > 0 &&
         !!map && resetBox.top >= map.getBoundingClientRect().top - 1 &&
         resetBox.bottom <= map.getBoundingClientRect().bottom + 1;
-      const externalMarker = map?.querySelector('[data-globe-external-marker="US"]');
+      const usMarker = map?.querySelector('[data-globe-region="US"]');
       let markerFilterOk = true;
-      if (externalMarker) {
-        externalMarker.click();
+      if (usMarker) {
+        usMarker.click();
         await new Promise(resolve => setTimeout(resolve, 150));
         const details = globe.querySelector('[data-testid="globe-region-details"]');
-        markerFilterOk = !!details &&
-          details.querySelectorAll('[data-globe-server]').length === 0 &&
-          details.querySelectorAll('[data-testid="globe-external-node"]').length > 0;
+        markerFilterOk = !!details && (details.innerText || '').includes('美国');
         globe.querySelector('button[aria-label="清除地图筛选"]')?.click();
         await new Promise(resolve => setTimeout(resolve, 100));
       }
@@ -218,26 +207,21 @@ for (const r of ADMIN_PAGES) {
         await new Promise(resolve => setTimeout(resolve, 150));
         routesClosed = globe.querySelectorAll('[data-globe-route]').length;
       }
-      return { text, markers, externalMarkers, dualSeparated, mapCenter, hasCanvas, mapOk: !!map, externalOk, legend, routeLegend, routesBefore, routesShown, routesClosed, routeKeys, pacificOk, landOk, resetVisible, markerFilterOk, badgesSeparated };
+      return { text, markers, externalMarkers, dualMarkers, mapCenter, hasCanvas, mapOk: !!map, externalOk, legend, routeLegend, routesBefore, routesShown, routesClosed, routeKeys, pacificOk, landOk, resetVisible, markerFilterOk, badgesSeparated };
     })()`);
     if (!globeState.text.includes("6 台服务器 · 5 个地区 · 2 个外部节点")) {
       problems.push(`${current}: expected 6 managed servers, 5 regions and 2 external nodes`);
     }
-    if (!globeState.legend.includes("服务器地区") || !globeState.legend.includes("全部在线") ||
-        !globeState.legend.includes("部分离线") || !globeState.legend.includes("全部离线") ||
-        !globeState.legend.includes("外部节点")) {
+    if (!globeState.legend.includes("服务器地区") || !globeState.legend.includes("外部节点")) {
       problems.push(`${current}: map legend missing`);
     }
     if (!globeState.mapOk || globeState.mapCenter !== "160" || globeState.hasCanvas ||
         globeState.markers.length !== 5 ||
-        !globeState.markers.every(marker => marker.dot && marker.status)) {
-      problems.push(`${current}: region status markers missing or not rendered`);
+        !globeState.markers.every(marker => marker.type === "managed" && marker.dot && marker.halo && marker.status && !marker.ripple && !marker.diamond)) {
+      problems.push(`${current}: static region markers missing or not rendered`);
     }
-    if (globeState.externalMarkers.length !== 2 ||
-        !globeState.externalMarkers.every(marker => marker.diamond) ||
-        !["HK", "US"].every(code => globeState.externalMarkers.some(marker => marker.code === code)) ||
-        !globeState.dualSeparated) {
-      problems.push(`${current}: external node markers missing or overlapping managed markers`);
+    if (globeState.externalMarkers.length !== 0 || globeState.dualMarkers !== 2) {
+      problems.push(`${current}: expected one merged marker per region without separate external markers`);
     }
     if (!globeState.externalOk) problems.push(`${current}: external node details missing in region panel`);
     if (globeState.routesBefore !== 0 || globeState.routesShown !== 5 ||
@@ -248,7 +232,7 @@ for (const r of ADMIN_PAGES) {
     }
     if (!globeState.landOk) problems.push(`${current}: projected land geometry land/sea mismatch`);
     if (!globeState.resetVisible) problems.push(`${current}: visible map reset entry missing`);
-    if (!globeState.markerFilterOk) problems.push(`${current}: external marker details filtering mismatch`);
+    if (!globeState.markerFilterOk) problems.push(`${current}: region marker selection mismatch`);
     if (!globeState.badgesSeparated) problems.push(`${current}: dense route badges overlap`);
     for (const label of ["成功", "失败", "无有效结果", "暂停", "混合"]) {
       if (!globeState.routeLegend.includes(label)) {

@@ -238,12 +238,11 @@ def test_map_markers_group_managed_servers_and_explain_statuses(
     legend = globe.get_by_test_id("globe-legend")
     expect(legend).to_contain_text("服务器地区")
     expect(legend).to_contain_text("外部节点")
-    expect(legend).to_contain_text("全部在线")
-    expect(legend).to_contain_text("部分离线")
-    expect(legend).to_contain_text("全部离线")
-    expect(legend.get_by_test_id("globe-legend-online")).to_be_visible()
-    expect(legend.get_by_test_id("globe-legend-partial")).to_be_visible()
-    expect(legend.get_by_test_id("globe-legend-offline")).to_be_visible()
+    expect(legend.get_by_test_id("globe-legend-dot")).to_be_visible()
+    expect(legend.get_by_test_id("globe-legend-external")).to_be_visible()
+    expect(legend.get_by_test_id("globe-legend-online")).to_have_count(0)
+    expect(legend.get_by_test_id("globe-legend-partial")).to_have_count(0)
+    expect(legend.get_by_test_id("globe-legend-offline")).to_have_count(0)
 
     choose = globe.get_by_role("combobox", name="选择地区或线路")
     expect(choose.locator('option[value="region:HK"]')).to_have_count(1)
@@ -305,28 +304,16 @@ def test_map_theme_readability_and_reduced_motion(
     card_bg = globe.evaluate("(el) => getComputedStyle(el).backgroundColor")
     assert contrast_ratio(page, legend_color, card_bg) >= 4.5
 
-    # Reduced motion stops the ripple animation.
-    reduced = page.context.browser.new_context(
-        viewport={"width": 1280, "height": 900}, reduced_motion="reduce"
+    # Marker dots and halos are static: no ripple rings or animations.
+    hk_marker = sky.locator('[data-globe-region="HK"]')
+    expect(hk_marker.locator("[data-globe-marker-dot]")).to_be_visible()
+    expect(hk_marker.locator("[data-globe-marker-halo]")).to_be_visible()
+    expect(hk_marker.locator("[data-globe-marker-ring]")).to_have_count(0)
+    animations = hk_marker.locator("[data-globe-marker-halo]").evaluate(
+        "(el) => ({ name: getComputedStyle(el).animationName, dot: getComputedStyle(el.parentElement.querySelector('[data-globe-marker-dot]')).transitionDuration })"
     )
-    try:
-        reduced_page = reduced.new_page()
-        install_api(
-            reduced_page,
-            common_data(snap, forwards=forwards, tunnels=tunnels, nodes=nodes),
-        )
-        reduced_page.goto(f"{frontend_url}/dashboard")
-        reduced_globe = reduced_page.get_by_test_id("network-globe")
-        expect(reduced_globe).to_be_visible(timeout=10000)
-        halo = reduced_globe.locator(
-            '[data-globe-region="HK"] [data-globe-marker-ring]'
-        ).first
-        expect(halo).to_be_visible()
-        assert halo.evaluate(
-            "(el) => getComputedStyle(el).animationName === 'none'"
-        )
-    finally:
-        reduced.close()
+    assert animations["name"] == "none"
+    assert animations["dot"] == "0s"
 
 
 def test_collapse_defaults_are_isolated_by_account_page_and_device(
