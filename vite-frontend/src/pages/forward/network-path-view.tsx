@@ -759,7 +759,7 @@ export function NetworkPathView({
           data-testid="network-render-limit-notice"
         >
           {tr(
-            "共 {total} 条规则，当前仅渲染前 {count} 条入口。请使用搜索或地图筛选缩小范围。",
+            "共 {total} 条规则，当前仅渲染前 {count} 条入口。请使用搜索或筛选缩小范围。",
             {
               total: model.totalRules,
               count: MAX_RENDERED_SEGMENTS,

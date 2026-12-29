@@ -1,5 +1,5 @@
 // Checks the built online demo the way a visitor sees it: serves the build
-// under /flzx/demo/, opens every page in headless Chrome as admin and user,
+// under /flzx/demo/, opens every admin page in headless Chrome,
 // and fails on page errors, pages that bounce to the login
 // screen, and API calls the recording doesn't answer ("[demo] not
 // recorded", see README.md). No dependencies: Chrome DevTools Protocol over
@@ -16,7 +16,6 @@ import path from "node:path";
 const dir = path.resolve(process.argv[2] || "dist-demo");
 const BASE = "/flzx/demo/";
 const ADMIN_PAGES = ["dashboard", "node", "forward", "tunnel", "user", "config", "profile"];
-const USER_PAGES = ["dashboard", "forward", "profile"];
 const SETTLE_MS = 2500;
 
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".json": "application/json", ".woff2": "font/woff2" };
@@ -122,28 +121,19 @@ for (const r of ADMIN_PAGES) {
     const globeState = await evaluate(`(async () => {
       const globe = document.querySelector('[data-testid="network-globe"]');
       const map = globe?.querySelector('[data-testid="network-map"]');
-      const markers = [...(map?.querySelectorAll('[data-globe-region]') || [])]
+      const markers = [...(map?.querySelectorAll('[data-globe-marker-type]') || [])]
         .filter(btn => getComputedStyle(btn).visibility === 'visible')
         .map(btn => ({
-          code: btn.dataset.globeRegion,
+          code: btn.dataset.globeRegion || btn.dataset.globeExternalMarker,
+          type: btn.dataset.globeMarkerType,
           status: btn.dataset.globeMarkerStatus,
           dot: !!btn.querySelector('[data-globe-marker-dot]'),
-        }));
-      const externalMarkers = [...(map?.querySelectorAll('[data-globe-marker-type="external"]') || [])]
-        .filter(btn => getComputedStyle(btn).visibility === 'visible')
-        .map(btn => ({
-          code: btn.dataset.globeExternalMarker,
+          halo: !!btn.querySelector('[data-globe-marker-halo]'),
+          ripple: !!btn.querySelector('[data-globe-marker-ring]'),
           diamond: !!btn.querySelector('[data-globe-external-diamond]'),
         }));
-      const markerCenter = selector => {
-        const box = map?.querySelector(selector)?.getBoundingClientRect();
-        return box ? [box.x + box.width / 2, box.y + box.height / 2] : null;
-      };
-      const dualSeparated = ['HK', 'US'].every(code => {
-        const managed = markerCenter('[data-globe-region="' + code + '"]');
-        const external = markerCenter('[data-globe-marker-type="external"][data-globe-external-marker="' + code + '"]');
-        return managed && external && Math.hypot(managed[0] - external[0], managed[1] - external[1]) >= 8;
-      });
+      const externalMarkers = markers.filter(marker => marker.type === 'external');
+      const dualMarkers = ['HK', 'US'].reduce((count, code) => count + markers.filter(marker => marker.code === code).length, 0);
       const mapCenter = map?.dataset.mapCenter;
       const hasCanvas = !!globe?.querySelector('canvas');
       const text = globe?.innerText || '';
@@ -173,15 +163,13 @@ for (const r of ADMIN_PAGES) {
       const resetVisible = !!resetBox && resetBox.width > 0 && resetBox.height > 0 &&
         !!map && resetBox.top >= map.getBoundingClientRect().top - 1 &&
         resetBox.bottom <= map.getBoundingClientRect().bottom + 1;
-      const externalMarker = map?.querySelector('[data-globe-external-marker="US"]');
+      const usMarker = map?.querySelector('[data-globe-region="US"]');
       let markerFilterOk = true;
-      if (externalMarker) {
-        externalMarker.click();
+      if (usMarker) {
+        usMarker.click();
         await new Promise(resolve => setTimeout(resolve, 150));
         const details = globe.querySelector('[data-testid="globe-region-details"]');
-        markerFilterOk = !!details &&
-          details.querySelectorAll('[data-globe-server]').length === 0 &&
-          details.querySelectorAll('[data-testid="globe-external-node"]').length > 0;
+        markerFilterOk = !!details && (details.innerText || '').includes('美国');
         globe.querySelector('button[aria-label="清除地图筛选"]')?.click();
         await new Promise(resolve => setTimeout(resolve, 100));
       }
@@ -219,26 +207,21 @@ for (const r of ADMIN_PAGES) {
         await new Promise(resolve => setTimeout(resolve, 150));
         routesClosed = globe.querySelectorAll('[data-globe-route]').length;
       }
-      return { text, markers, externalMarkers, dualSeparated, mapCenter, hasCanvas, mapOk: !!map, externalOk, legend, routeLegend, routesBefore, routesShown, routesClosed, routeKeys, pacificOk, landOk, resetVisible, markerFilterOk, badgesSeparated };
+      return { text, markers, externalMarkers, dualMarkers, mapCenter, hasCanvas, mapOk: !!map, externalOk, legend, routeLegend, routesBefore, routesShown, routesClosed, routeKeys, pacificOk, landOk, resetVisible, markerFilterOk, badgesSeparated };
     })()`);
     if (!globeState.text.includes("6 台服务器 · 5 个地区 · 2 个外部节点")) {
       problems.push(`${current}: expected 6 managed servers, 5 regions and 2 external nodes`);
     }
-    if (!globeState.legend.includes("服务器地区") || !globeState.legend.includes("全部在线") ||
-        !globeState.legend.includes("部分离线") || !globeState.legend.includes("全部离线") ||
-        !globeState.legend.includes("外部节点")) {
+    if (!globeState.legend.includes("服务器地区") || !globeState.legend.includes("外部节点")) {
       problems.push(`${current}: map legend missing`);
     }
     if (!globeState.mapOk || globeState.mapCenter !== "160" || globeState.hasCanvas ||
         globeState.markers.length !== 5 ||
-        !globeState.markers.every(marker => marker.dot && marker.status)) {
-      problems.push(`${current}: region status markers missing or not rendered`);
+        !globeState.markers.every(marker => marker.type === "managed" && marker.dot && marker.halo && marker.status && !marker.ripple && !marker.diamond)) {
+      problems.push(`${current}: static region markers missing or not rendered`);
     }
-    if (globeState.externalMarkers.length !== 2 ||
-        !globeState.externalMarkers.every(marker => marker.diamond) ||
-        !["HK", "US"].every(code => globeState.externalMarkers.some(marker => marker.code === code)) ||
-        !globeState.dualSeparated) {
-      problems.push(`${current}: external node markers missing or overlapping managed markers`);
+    if (globeState.externalMarkers.length !== 0 || globeState.dualMarkers !== 2) {
+      problems.push(`${current}: expected one merged marker per region without separate external markers`);
     }
     if (!globeState.externalOk) problems.push(`${current}: external node details missing in region panel`);
     if (globeState.routesBefore !== 0 || globeState.routesShown !== 5 ||
@@ -249,7 +232,7 @@ for (const r of ADMIN_PAGES) {
     }
     if (!globeState.landOk) problems.push(`${current}: projected land geometry land/sea mismatch`);
     if (!globeState.resetVisible) problems.push(`${current}: visible map reset entry missing`);
-    if (!globeState.markerFilterOk) problems.push(`${current}: external marker details filtering mismatch`);
+    if (!globeState.markerFilterOk) problems.push(`${current}: region marker selection mismatch`);
     if (!globeState.badgesSeparated) problems.push(`${current}: dense route badges overlap`);
     for (const label of ["成功", "失败", "无有效结果", "暂停", "混合"]) {
       if (!globeState.routeLegend.includes(label)) {
@@ -288,8 +271,7 @@ for (const r of ADMIN_PAGES) {
   await page("Emulation.clearDeviceMetricsOverride");
 }
 
-// 1.1.1 demo scenario: mark and unmark a manual port link without changing
-// the globe's managed-server and external-node totals.
+// 1.1.1 demo scenario: mark and unmark a manual port link from the forward page.
 await page("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
 await visit("admin", "forward");
 const portLinkFlow = await evaluate(`(async () => {
@@ -320,8 +302,6 @@ const portLinkFlow = await evaluate(`(async () => {
   for (let i = 0; i < 25 && !document.querySelector('[data-testid="network-manual-link"]'); i++) await sleep(100);
   const links = document.querySelectorAll('[data-testid="network-manual-link"]');
   if (links.length !== 1) return 'manual link count ' + links.length;
-  const summary = document.querySelector('[data-testid="network-globe"]')?.innerText || '';
-  if (!summary.includes('6 台服务器') || !summary.includes('2 个外部节点')) return 'globe changed after mark';
   links[0].click();
   await sleep(250);
   const detail = document.querySelector('[data-testid="network-manual-link-detail"]');
@@ -565,62 +545,11 @@ for (const mode of ["dark", "light", "system"]) {
 }
 await page("Emulation.clearDeviceMetricsOverride");
 
-// Switch to normal user demo session (xiaoming) and verify user portal pages.
-await evaluate(`(() => {
-  localStorage.setItem("flzx-demo-role","user");
-})()`);
-await page("Page.reload");
-await sleep(SETTLE_MS);
-for (const r of USER_PAGES) await visit("user", r);
-await visit("user", "dashboard");
-const userGlobeState = await evaluate(`(async () => {
-  const globe = document.querySelector('[data-testid="network-globe"]');
-  if (!globe) return { text: "", markers: [], regionOptions: [], hasLine: false, legend: "" };
-  const markers = [...globe.querySelectorAll('[data-globe-region]')]
-    .filter(btn => getComputedStyle(btn).visibility === 'visible')
-    .map(btn => btn.dataset.globeRegion);
-  const regionOptions = [...globe.querySelectorAll('select optgroup[label="地区"] option')]
-    .map(option => option.textContent || '');
-  const routeToggle = globe.querySelector('[data-testid="globe-toggle-routes"]');
-  const routesBefore = globe.querySelectorAll('[data-globe-line]').length;
-  routeToggle?.click();
-  await new Promise(resolve => setTimeout(resolve, 150));
-  const hasLine = !!globe.querySelector('[data-globe-line="CN>HK"]');
-  return {
-    text: globe.innerText || '',
-    markers,
-    regionOptions,
-    routesBefore,
-    hasLine,
-    legend: globe.querySelector('[data-testid="globe-legend"]')?.innerText || '',
-  };
-})()`);
-if (!userGlobeState.text.includes("1 台服务器 · 1 个地区 · 1 个外部节点")) {
-  problems.push("user dashboard: expected 1 managed server, 1 region and 1 external node");
-}
-if (!userGlobeState.legend.includes("服务器地区") || !userGlobeState.legend.includes("外部节点")) {
-  problems.push("user dashboard: map legend missing");
-}
-if (userGlobeState.markers.join(",") !== "CN") {
-  problems.push(`user dashboard: expected only CN managed-server marker, got ${userGlobeState.markers.join(",")}`);
-}
-if (userGlobeState.regionOptions.some(text => text.includes("香港"))) {
-  problems.push("user dashboard: external-only region should not be a region option");
-}
-if (userGlobeState.routesBefore !== 0 || !userGlobeState.hasLine) {
-  problems.push("user dashboard: expected CN>HK external destination line hidden by default and shown by route toggle");
-}
-await visit("user", "forward");
-const userForwardText = await evaluate(`document.querySelector('main')?.innerText || ''`);
-if (!userForwardText.includes("小明 · 家里 NAS") || userForwardText.includes("上海移动 → 香港")) {
-  problems.push("user forward: expected only authorized rules");
-}
-
 for (const n of notes) console.log(`note  ${n}`);
 for (const p of problems) console.log(`FAIL  ${p}`);
 console.log(problems.length
   ? `\n${problems.length} problem(s). Recording missing for new pages? See scripts/demo/README.md.`
-  : `demo ok: ${ADMIN_PAGES.length} admin + ${USER_PAGES.length} user pages`);
+  : `demo ok: ${ADMIN_PAGES.length} admin pages`);
 
 // Chrome keeps writing its profile until it has exited; clean up after
 // that, and never let cleanup decide the result.

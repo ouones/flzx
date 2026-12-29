@@ -19,13 +19,13 @@ import { createPortal } from "react-dom";
 import { externalHostSummaries } from "./map-detail.ts";
 import { placeMapCard } from "./map-card-placement.ts";
 import {
+  MAP_MARKER_TYPE_COLOR,
   MANAGED_REGION_STATUS_LABEL,
-  MANAGED_REGION_STATUS_TONE,
   managedRegionStatus,
   managedServerStatusLabel,
 } from "./map-status.ts";
-import { mapMarkerSelection, markerLeaderLines } from "./map-marker-layout.ts";
-import { MAP_HEIGHT, MAP_WIDTH, pointToPercent } from "./projection.ts";
+import { mapMarkerSelection } from "./map-marker-layout.ts";
+import { pointToPercent } from "./projection.ts";
 
 import { CountryFlag } from "@/components/country";
 import { useI18n } from "@/i18n";
@@ -44,21 +44,21 @@ export interface MapMarkersLayerProps {
 
 function markerIsPressed(
   selection: GlobeSelection | null,
-  marker: Pick<MapMarker, "type" | "regionCode">,
+  marker: Pick<MapMarker, "regionCode">,
 ): boolean {
-  if (selection?.kind !== "region") return false;
-  if (selection.regionCode !== marker.regionCode) return false;
-
-  return selection.marker ? selection.marker === marker.type : true;
+  return (
+    selection?.kind === "region" && selection.regionCode === marker.regionCode
+  );
 }
 
 const CARD_CLASS =
   "pointer-events-auto fixed z-50 overflow-y-auto overscroll-contain rounded-lg border border-divider bg-content1 p-2 text-xs text-foreground shadow-lg select-text";
 
 /**
- * Marker overlay entry point: one ripple dot per managed-server region and one
- * amber diamond per external-node region. Hit targets and preview cards share
- * actual positions exposed by map-marker-layout.ts.
+ * Marker overlay entry point: one static dot with a small halo per locatable
+ * region. Fill color distinguishes managed-server regions from external-only
+ * regions. Hit targets and preview cards share the fixed anchor from
+ * map-marker-layout.ts.
  */
 export default function MapMarkersLayer({
   model,
@@ -72,7 +72,6 @@ export default function MapMarkersLayer({
   onSelectionChange,
 }: MapMarkersLayerProps) {
   const { t } = useI18n();
-  const leaders = useMemo(() => markerLeaderLines(layout), [layout]);
   const managedRegions = useMemo(
     () => new Map(model.regions.map((region) => [region.regionCode, region])),
     [model.regions],
@@ -419,151 +418,37 @@ export default function MapMarkersLayer({
       className="pointer-events-none absolute inset-0 z-30"
       data-map-layer="markers"
     >
-      {leaders.length > 0 && (
-        <svg
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-10 h-full w-full overflow-visible"
-          data-map-marker-leaders="true"
-          preserveAspectRatio="none"
-          viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`}
-        >
-          {leaders.map((leader) => {
-            const dimmed =
-              relatedMarkerKeys !== null && !relatedMarkerKeys.has(leader.key);
-
-            return (
-              <g
-                key={leader.key}
-                data-globe-marker-leader={leader.key}
-                data-globe-marker-leader-region={leader.regionCode}
-                data-globe-marker-leader-type={leader.type}
-                opacity={dimmed ? 0.3 : 0.85}
-              >
-                <line
-                  data-globe-marker-leader-line="true"
-                  stroke="var(--muted-data)"
-                  strokeDasharray="3 2.5"
-                  strokeLinecap="round"
-                  strokeWidth={1.1}
-                  vectorEffect="non-scaling-stroke"
-                  x1={leader.point.x}
-                  x2={leader.anchor.x}
-                  y1={leader.point.y}
-                  y2={leader.anchor.y}
-                />
-                <circle
-                  cx={leader.anchor.x}
-                  cy={leader.anchor.y}
-                  data-globe-marker-leader-anchor="true"
-                  fill="var(--muted-data)"
-                  r={2.4}
-                  stroke="var(--content1)"
-                  strokeWidth={0.8}
-                />
-              </g>
-            );
-          })}
-        </svg>
-      )}
-
       {layout.markers.map((marker) => {
         const regionCode = marker.regionCode;
         const isManaged = marker.type === "managed";
-        const region = isManaged
-          ? managedRegions.get(regionCode)
+        const managed = isManaged ? managedRegions.get(regionCode) : undefined;
+        const external = isManaged
+          ? undefined
           : externalRegions.get(regionCode);
 
-        if (!region) return null;
+        if (!managed && !external) return null;
         const previewed = previewKey === marker.key;
         const pressed = markerIsPressed(selection, marker);
         const dimmed =
           relatedMarkerKeys !== null && !relatedMarkerKeys.has(marker.key);
+        const color = MAP_MARKER_TYPE_COLOR[marker.type];
         const position = pointToPercent(marker.point);
         const wrapperStyle: CSSProperties = {
           ...position,
           width: 0,
           height: 0,
         };
-
-        if (isManaged) {
-          const managed = region as GlobeRegionNode;
-          const status = managedRegionStatus(managed);
-
-          return (
-            <div
-              key={marker.key}
-              className={`pointer-events-none absolute h-0 w-0 ${
-                previewed ? "z-50" : "z-30"
-              }`}
-              data-map-marker-key={marker.key}
-              data-map-marker-point={`${marker.point.x.toFixed(2)},${marker.point.y.toFixed(2)}`}
-              style={wrapperStyle}
-              onBlur={keepPreviewFocus}
-              onFocus={() => openPreviewFromHover(marker.key)}
-              onMouseEnter={() => openPreviewFromHover(marker.key)}
-              onMouseLeave={() => {
-                if (!touchRecently()) scheduleClose(marker.key);
-              }}
-              onPointerDown={handleMarkerPointerDown}
-            >
-              <button
-                aria-label={t("选择地区 {name}，{count} 台服务器，{status}", {
-                  name: managed.name,
-                  count: managed.servers.length,
-                  status: MANAGED_REGION_STATUS_LABEL[status],
-                })}
-                aria-pressed={pressed}
-                className="group pointer-events-auto absolute left-0 top-0 flex h-11 w-11 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-content1 md:h-8 md:w-8"
-                data-globe-button="region"
-                data-globe-marker="managed"
-                data-globe-marker-dimmed={dimmed ? "true" : "false"}
-                data-globe-marker-status={status}
-                data-globe-marker-type="managed"
-                data-globe-region={regionCode}
-                style={{
-                  opacity: dimmed ? 0.35 : 1,
-                  transform: `translate(-50%, -50%) scale(${1 / zoom})`,
-                }}
-                type="button"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onSelectionChange(mapMarkerSelection("managed", regionCode));
-                }}
-              >
-                <span
-                  aria-hidden="true"
-                  className="map-ripple-ring pointer-events-none absolute inset-0 rounded-full"
-                  data-globe-marker-ring="true"
-                  style={{
-                    backgroundColor: MANAGED_REGION_STATUS_TONE[status],
-                  }}
-                />
-                <span
-                  aria-hidden="true"
-                  className="map-ripple-ring pointer-events-none absolute inset-0 rounded-full"
-                  data-globe-marker-ring="true"
-                  style={{
-                    animationDelay: "1.2s",
-                    backgroundColor: MANAGED_REGION_STATUS_TONE[status],
-                  }}
-                />
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none relative block h-3 w-3 rounded-full ring-2 ring-content1 transition-shadow"
-                  data-globe-marker-dot="true"
-                  style={{
-                    backgroundColor: MANAGED_REGION_STATUS_TONE[status],
-                    boxShadow: pressed
-                      ? "0 0 0 3px var(--content1), 0 0 0 5px var(--primary)"
-                      : undefined,
-                  }}
-                />
-              </button>
-            </div>
-          );
-        }
-
-        const external = region as GlobeExternalRegionNode;
+        const status = managed ? managedRegionStatus(managed) : undefined;
+        const label = managed
+          ? t("选择地区 {name}，{count} 台服务器，{status}", {
+              name: managed.name,
+              count: managed.servers.length,
+              status: MANAGED_REGION_STATUS_LABEL[managedRegionStatus(managed)],
+            })
+          : t("选择外部节点地区 {name}，{count} 个主机", {
+              name: external?.name ?? regionCode,
+              count: external?.hostCount ?? 0,
+            });
 
         return (
           <div
@@ -583,18 +468,18 @@ export default function MapMarkersLayer({
             onPointerDown={handleMarkerPointerDown}
           >
             <button
-              aria-label={t("选择外部节点地区 {name}，{count} 个主机", {
-                name: external.name,
-                count: external.hostCount,
-              })}
+              aria-label={label}
               aria-pressed={pressed}
-              className="pointer-events-auto absolute left-0 top-0 flex h-11 w-11 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-content1 md:h-8 md:w-8"
-              data-globe-external-host-count={external.hostCount}
-              data-globe-external-marker={regionCode}
-              data-globe-external-region={regionCode}
-              data-globe-marker="external"
+              className={`group pointer-events-auto absolute left-0 top-0 flex h-11 w-11 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-content1 md:h-8 md:w-8`}
+              data-globe-button={isManaged ? "region" : undefined}
+              data-globe-external-host-count={external?.hostCount}
+              data-globe-external-marker={isManaged ? undefined : regionCode}
+              data-globe-external-region={isManaged ? undefined : regionCode}
+              data-globe-marker={marker.type}
               data-globe-marker-dimmed={dimmed ? "true" : "false"}
-              data-globe-marker-type="external"
+              data-globe-marker-status={status}
+              data-globe-marker-type={marker.type}
+              data-globe-region={isManaged ? regionCode : undefined}
               style={{
                 opacity: dimmed ? 0.35 : 1,
                 transform: `translate(-50%, -50%) scale(${1 / zoom})`,
@@ -602,14 +487,21 @@ export default function MapMarkersLayer({
               type="button"
               onClick={(event) => {
                 event.stopPropagation();
-                onSelectionChange(mapMarkerSelection("external", regionCode));
+                onSelectionChange(mapMarkerSelection(marker.type, regionCode));
               }}
             >
               <span
                 aria-hidden="true"
-                className="pointer-events-none block h-3 w-3 rotate-45 bg-warning ring-2 ring-content1 transition-shadow"
-                data-globe-external-diamond="true"
+                className="map-marker-halo pointer-events-none absolute left-1/2 top-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full"
+                data-globe-marker-halo="true"
+                style={{ backgroundColor: color }}
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none relative block h-2.5 w-2.5 rounded-full ring-2 ring-content1"
+                data-globe-marker-dot="true"
                 style={{
+                  backgroundColor: color,
                   boxShadow: pressed
                     ? "0 0 0 3px var(--content1), 0 0 0 5px var(--primary)"
                     : undefined,

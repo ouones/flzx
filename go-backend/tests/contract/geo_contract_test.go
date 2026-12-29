@@ -64,7 +64,7 @@ func geoNodeByName(t *testing.T, router http.Handler, token, name string) map[st
 func TestGeoNodeContract(t *testing.T) {
 	t.Setenv("FLZX_GEO_DB_PATH", geoContractFixture(t))
 	secret := "contract-jwt-secret"
-	router, r := setupContractRouter(t, secret)
+	router, r := setupLegacyContractRouter(t, secret)
 	adminToken, err := authtest.Session(r, 1, secret)
 	if err != nil {
 		t.Fatal(err)
@@ -194,7 +194,7 @@ func TestGeoDegradedDatabaseKeepsManagementAvailable(t *testing.T) {
 func TestGeoForwardListFlagsContract(t *testing.T) {
 	t.Setenv("FLZX_GEO_DB_PATH", geoContractFixture(t))
 	secret := "contract-jwt-secret"
-	router, r := setupContractRouter(t, secret)
+	router, r := setupLegacyContractRouter(t, secret)
 	adminToken, err := authtest.Session(r, 1, secret)
 	if err != nil {
 		t.Fatal(err)

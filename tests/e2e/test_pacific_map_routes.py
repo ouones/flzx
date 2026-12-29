@@ -585,14 +585,11 @@ def test_route_endpoints_follow_actual_managed_and_external_markers(
           };
           return {
             markers: {
-              'managed:HK': point('managed:HK'),
-              'managed:MO': point('managed:MO'),
-              'managed:US': point('managed:US'),
-              'external:US': point('external:US'),
-              'managed:JP': point('managed:JP'),
-              'external:JP': point('external:JP'),
-              'managed:SG': point('managed:SG'),
-              'external:SG': point('external:SG'),
+              HK: point('HK'),
+              MO: point('MO'),
+              US: point('US'),
+              JP: point('JP'),
+              SG: point('SG'),
             },
             routes: {
               'HK>US': endpoints('HK>US'),
@@ -610,33 +607,27 @@ def test_route_endpoints_follow_actual_managed_and_external_markers(
 
     for key, value in markers.items():
         assert value, f"missing marker {key}"
-    assert markers["managed:HK"] != markers["managed:MO"]
-    assert markers["managed:US"] != markers["external:US"]
-    assert markers["managed:JP"] != markers["external:JP"]
-    assert markers["managed:SG"] != markers["external:SG"]
+    assert markers["HK"] != markers["MO"]
 
     def assert_point(actual, expected, label):
         assert abs(actual["x"] - expected["x"]) <= 0.2, label
         assert abs(actual["y"] - expected["y"]) <= 0.2, label
 
-    assert_point(routes["HK>US"]["start"], markers["managed:HK"], "HK>US start")
-    assert_point(routes["HK>US"]["end"], markers["managed:US"], "mixed target anchor")
-    assert_point(routes["US>HK"]["start"], markers["managed:US"], "US>HK start")
-    assert_point(routes["US>HK"]["end"], markers["managed:HK"], "US>HK end")
-    assert_point(routes["HK>JP"]["end"], markers["external:JP"], "external target anchor")
-    assert_point(routes["HK>SG"]["end"], markers["managed:SG"], "SG mixed target anchor")
-    assert_point(routes["MO>US"]["start"], markers["managed:MO"], "dense marker start")
-    assert_point(routes["MO>US"]["end"], markers["external:US"], "pure external US anchor")
-    assert_point(routes["HK>MO"]["end"], markers["managed:MO"], "dense managed target")
+    assert_point(routes["HK>US"]["start"], markers["HK"], "HK>US start")
+    assert_point(routes["HK>US"]["end"], markers["US"], "mixed target anchor")
+    assert_point(routes["US>HK"]["start"], markers["US"], "US>HK start")
+    assert_point(routes["US>HK"]["end"], markers["HK"], "US>HK end")
+    assert_point(routes["HK>JP"]["end"], markers["JP"], "external target anchor")
+    assert_point(routes["HK>SG"]["end"], markers["SG"], "SG mixed target anchor")
+    assert_point(routes["MO>US"]["start"], markers["MO"], "dense marker start")
+    assert_point(routes["MO>US"]["end"], markers["US"], "pure external US anchor")
+    assert_point(routes["HK>MO"]["end"], markers["MO"], "dense managed target")
 
-    # Selecting the external marker narrows the merged line to its visible
-    # member and moves the route endpoint onto the external diamond.
-    sky.locator(
-        '[data-globe-marker-type="external"][data-globe-external-marker="US"]'
-    ).click()
+    # Selecting the merged US marker keeps one static region endpoint.
+    sky.locator('[data-globe-region="US"]').click()
     switched = sky.evaluate(
         """(el) => {
-          const wrapper = el.querySelector('[data-map-marker-key="external:US"]');
+          const wrapper = el.querySelector('[data-map-marker-key="US"]');
           const [mx, my] = wrapper
             .getAttribute('data-map-marker-point')
             .split(',')
@@ -646,5 +637,5 @@ def test_route_endpoints_follow_actual_managed_and_external_markers(
           return { marker: { x: mx, y: my }, end: { x: end.x, y: end.y } };
         }"""
     )
-    assert_point(switched["end"], switched["marker"], "filtered external anchor")
+    assert_point(switched["end"], switched["marker"], "selected region anchor")
     assert errors == []
