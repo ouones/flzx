@@ -42,6 +42,14 @@ func (h *Handler) forwardTargetLabelSet(w http.ResponseWriter, r *http.Request) 
 	spec := specs[0]
 	host := network.NormalizeTargetHost(spec.Host)
 
+	if _, allowed, accessErr := portLinkForwardAccess(h.repo, actorID, roleID, req.ForwardID); accessErr != nil {
+		writeInternalError(w, "forward.target-label.access", accessErr)
+		return
+	} else if !allowed {
+		response.WriteJSON(w, response.Err(http.StatusForbidden, "无权操作该转发规则"))
+		return
+	}
+
 	err = h.withPortLinkWriteLock([]int64{req.ForwardID}, func() error {
 		return h.repo.Transaction(func(tx *repo.Repository) error {
 			forward, ok, err := portLinkForwardAccess(tx, actorID, roleID, req.ForwardID)

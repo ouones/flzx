@@ -43,6 +43,20 @@ func TestForwardTargetLabelSetRejectsWhileRuleSaving(t *testing.T) {
 	}
 }
 
+func TestForwardTargetLabelSetChecksOwnershipBeforeReportingBusy(t *testing.T) {
+	f := newNetworkDomainFixture(t)
+	id := f.addForward(1, "admin", "admin target", f.tunnelAdmin, "192.0.2.20:443", f.nodeAdmin, 31002)
+	f.h.forwardUpdates.Store(id, struct{}{})
+	t.Cleanup(func() { f.h.forwardUpdates.Delete(id) })
+
+	res := postJSON(t, f.router, f.userToken, "/api/v1/forward/target-label/set", map[string]any{
+		"forwardId": id, "target": "192.0.2.20:443", "ixEntry": true,
+	})
+	if res.Code != 403 {
+		t.Fatalf("expected ownership rejection while the rule saves, got %+v", res)
+	}
+}
+
 func TestForwardUpdateDeployFailureRestoresTargetLabels(t *testing.T) {
 	var failApply atomic.Bool
 	a, router, token := setupForwardReconciliation(t, func(cmd cleanupAgentCommand) ws.CommandResult {
