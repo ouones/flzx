@@ -491,7 +491,7 @@ function normalizeExternalHost(value?: string): string {
   return host;
 }
 
-/** Display label key for an external host: hostname first, then IP, then id. */
+/** Display label key for an external host: IP first, then host, then id. */
 export function externalNodeHost(
   node: Pick<GlobeExternalNode, "host" | "ip" | "id">,
 ): string {
@@ -504,7 +504,7 @@ export function externalNodeHost(
 
 /**
  * Count/dedupe identity for an external node: the IP address when known,
- * otherwise the hostname or node id. Multiple ports on the same IP count once.
+ * otherwise the host or node id. Multiple ports on the same IP count once.
  */
 export function externalNodeAddress(
   node: Pick<GlobeExternalNode, "host" | "ip" | "id">,

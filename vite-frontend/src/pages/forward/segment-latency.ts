@@ -15,8 +15,6 @@ export interface SegmentLatencyItem {
   entryAddress: string;
   targetLabel: string;
   targetAddress: string;
-  isDomain: boolean;
-  isDNSMulti: boolean;
   isBranching: boolean;
 }
 
@@ -109,8 +107,6 @@ export function buildSegmentLatencyItem(
     entryAddress: formatHostPort(segment.entry.ip, segment.entry.port),
     targetLabel: segmentTargetLabel(segment),
     targetAddress: segmentTargetAddress(segment),
-    isDomain: segment.target?.kind === "domain",
-    isDNSMulti: (segment.resolvedCount ?? 1) > 1,
     isBranching: Math.max(segment.target?.count ?? 1, 1) > 1,
   };
 }

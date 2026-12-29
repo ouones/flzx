@@ -35,8 +35,10 @@ func realmIPHash(strategy string) bool { return strings.TrimSpace(strategy) == "
 
 func realmListenAddrs(node *nodeRecord, port int, bindIP string) (tcpListen, udpListen string) {
 	if bindIP = strings.TrimSpace(bindIP); bindIP != "" {
-		addr := forwardListenAddr(bindIP, port)
-		return addr, addr
+		if normalized, err := normalizeListenIP(bindIP); err == nil && normalized != "" {
+			addr := forwardListenAddr(normalized, port)
+			return addr, addr
+		}
 	}
 	tcpHost := "[::]"
 	udpHost := ""
@@ -55,7 +57,7 @@ func realmListenAddrs(node *nodeRecord, port int, bindIP string) (tcpListen, udp
 func boolPtr(v bool) *bool { return &v }
 
 // realmNodeEndpoints lists the realm forwards to run on a node in a single
-// batched pass (tunnels, owners, ports, and per-render DNS cache).
+// batched pass (tunnels, owners and ports).
 func (h *Handler) realmNodeEndpoints(nodeID int64, opts realmRenderOptions) ([]kernel.RealmEndpoint, []map[string]interface{}, error) {
 	node, err := h.getNodeRecord(nodeID)
 	if err != nil {

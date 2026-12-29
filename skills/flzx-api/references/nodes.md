@@ -23,7 +23,7 @@
 {"name":"入口服务器","serverIp":"203.0.113.10","port":"30000-39999"}
 ```
 
-`serverIp` 必须为字符串，仅接受合法 IPv4、IPv6（含 `[IPv6]:端口`）或主机名（可选 `:1-65535` 数字端口），不得为布尔/数值或包含 `https://`、空白字符、路径、查询参数及非法端口。它是服务器地址，不是节点连接面板的地址。节点密钥由后端生成，不自行伪造。
+`serverIp` 必须为字符串，仅接受合法 IPv4、IPv6（含 `[IPv6]:端口`）或主机名（可选 `:1-65535` 数字端口），不得为布尔/数值或包含 `https://`、空白字符、路径、查询参数及非法端口。它是服务器地址，不是节点连接面板的地址。节点密钥由后端生成，不自行伪造。规则入口 IP 只使用服务器的 IPv4 或 IPv6 地址（`serverIp` 为 IP 字面量，或明确的 `serverIpV4`/`serverIpV6`/`extraIPs`）；`serverIp` 为域名时不会用作规则入口。
 
 可维护 `serverIpV4`、`serverIpV6`、`extraIPs`、`tcpListenAddr`、`udpListenAddr`、`interfaceName`、`remark`、`expiryTime`、`renewalCycle`。续期周期可为 `month`、`quarter`、`year` 或 `<n>m` / `<n>y`。
 

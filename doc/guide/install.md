@@ -140,4 +140,4 @@ docker compose -f docker-compose-v4.yml exec backend cat /app/data/initial-admin
 
 ## 6. 持久化
 
-后端把 SQLite 数据库保存在 `/app/data`。上面的命令通过 `FLZX_SQLITE_VOLUME` 指定独立数据卷。重启时保留原有 `.env`，不要重复生成。若启动时提示数据库版本不兼容，请检查数据卷名称，按[数据备份与恢复](./upgrade.md)处理。
+后端把 SQLite 数据库保存在 `/app/data`。上面的命令通过 `FLZX_SQLITE_VOLUME` 指定独立数据卷。重启时保留原有 `.env`，不要重复生成。本版不兼容、不迁移旧版数据库，启动时会保留原数据并拒绝启动。请指定新的空数据目录（例如新的 `FLZX_SQLITE_VOLUME`）重新部署，并重新配置服务器、隧道和转发。旧数据卷请自行备份留存。

@@ -114,8 +114,14 @@ func buildTunnelInIP(inNodes []tunnelRuntimeNode, nodes map[int64]*nodeRecord, i
 		if node == nil {
 			continue
 		}
-		v4 := strings.TrimSpace(node.ServerIPv4)
-		v6 := strings.TrimSpace(node.ServerIPv6)
+		v4, v4Err := normalizeListenIP(node.ServerIPv4)
+		v6, v6Err := normalizeListenIP(node.ServerIPv6)
+		if v4Err != nil {
+			v4 = ""
+		}
+		if v6Err != nil {
+			v6 = ""
+		}
 		var addrs []string
 		if preferV6 {
 			if v6 != "" {
@@ -133,7 +139,7 @@ func buildTunnelInIP(inNodes []tunnelRuntimeNode, nodes map[int64]*nodeRecord, i
 			}
 		}
 		if len(addrs) == 0 {
-			if v := strings.TrimSpace(node.ServerIP); v != "" {
+			if v, err := normalizeListenIP(node.ServerIP); err == nil && v != "" {
 				addrs = append(addrs, v)
 			}
 		}

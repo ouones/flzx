@@ -190,6 +190,9 @@ function MapSidePanel({
   const selectedLineSummaryText = selectedLineSummary
     ? formatGlobeLineSummary(selectedLineSummary)
     : "";
+  const selectedLineStatus = selectedLine
+    ? mapRouteStatus(globeLineVisibleMembers(selectedLine.members, selection))
+    : null;
   const parentSelection = selectionParent(selection);
   const lineBackLabel = parentSelection
     ? t("返回{name}", { name: selectionLabel(model, parentSelection) })
@@ -764,6 +767,14 @@ function MapSidePanel({
             data-globe-line-summary-rules={selectedLineSummary.memberCount}
             data-testid="globe-line-latency-summary"
           >
+            {selectedLineStatus && (
+              <span
+                className="rounded bg-content1 px-1.5 py-0.5 font-medium text-foreground"
+                data-globe-line-status-text={selectedLineStatus}
+              >
+                {t(MAP_ROUTE_STATUS_LABEL[selectedLineStatus])}
+              </span>
+            )}
             <span className="rounded bg-content1 px-1.5 py-0.5 font-medium tabular-nums text-foreground">
               {selectedLineSummaryText}
             </span>

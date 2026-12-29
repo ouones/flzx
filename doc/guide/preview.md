@@ -36,11 +36,11 @@
 
 ### 转发规则
 
-分组视图按用户和隧道排列规则。以「上海移动 → 香港」为例，入口是 `192.0.2.21:31001`，目标是 `203.0.113.11:443`。右侧开关可以暂停或启用这条[转发规则](./forward.md)。
+分组视图按隧道排列规则。以「上海移动 → 香港」为例，入口是 `192.0.2.21:31001`，目标是 `203.0.113.11:443`。右侧开关可以暂停或启用这条[转发规则](./forward.md)。
 
 | 浅色 | 深色 |
 | :---: | :---: |
-| ![按用户和隧道分组的转发规则，浅色](../screenshots/desktop-rules-light.png) | ![按用户和隧道分组的转发规则，深色](../screenshots/desktop-rules-dark.png) |
+| ![按隧道分组的转发规则，浅色](../screenshots/desktop-rules-light.png) | ![按隧道分组的转发规则，深色](../screenshots/desktop-rules-dark.png) |
 
 ## 移动端
 
@@ -75,11 +75,3 @@
 | 浅色 | 深色 |
 | :---: | :---: |
 | ![手机端真实流量、历史趋势和诊断入口，浅色](../screenshots/mobile-rule-details-light.png) | ![手机端真实流量、历史趋势和诊断入口，深色](../screenshots/mobile-rule-details-dark.png) |
-
-### 普通用户概览
-
-普通用户登录后，可以查看自己的真实累计流量、可用线路和转发规则。
-
-| 浅色 | 深色 |
-| :---: | :---: |
-| ![手机端套餐余量和有效期，浅色](../screenshots/mobile-account-light.png) | ![手机端套餐余量和有效期，深色](../screenshots/mobile-account-dark.png) |

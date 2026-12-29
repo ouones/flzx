@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -45,7 +44,6 @@ type Handler struct {
 	geoDB     *geo.DB
 
 	forwardReplays     forwardReplayCache
-	forwardLookup      func(string) ([]net.IP, error)
 	forwardUpdates     sync.Map // forward ID -> struct{} while runtime changes can still roll back
 	forwardSaveVersion atomic.Uint64
 	forwardPortMu      sync.Mutex

@@ -50,10 +50,10 @@ func (h *Handler) buildNetworkSnapshot(pending map[int64]bool) (network.Snapshot
 }
 
 func (h *Handler) buildNetworkSnapshotContext(ctx context.Context, pending map[int64]bool) (network.Snapshot, error) {
-	return h.buildNetworkSnapshotContextWithRepo(ctx, h.repo, pending, nil)
+	return h.buildNetworkSnapshotContextWithRepo(ctx, h.repo, pending)
 }
 
-func (h *Handler) buildNetworkSnapshotContextWithRepo(ctx context.Context, r *repo.Repository, pending map[int64]bool, prefetched map[networkResolveKey]networkResolveResult) (network.Snapshot, error) {
+func (h *Handler) buildNetworkSnapshotContextWithRepo(ctx context.Context, r *repo.Repository, pending map[int64]bool) (network.Snapshot, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -199,10 +199,6 @@ func (h *Handler) buildNetworkSnapshotContextWithRepo(ctx context.Context, r *re
 			Port:      row.TargetPort,
 		})
 	}
-	domainResolver, err := h.newNetworkResolverWithRepo(r, forwards, prefetched)
-	if err != nil {
-		return network.Snapshot{}, err
-	}
 	snap, err := network.BuildSnapshotContext(ctx, network.Input{
 		Context:      ctx,
 		ScopeKey:     scopeKey,
@@ -212,9 +208,7 @@ func (h *Handler) buildNetworkSnapshotContextWithRepo(ctx context.Context, r *re
 		Tunnels:      tunnelMap,
 		PortLinks:    portLinks,
 		TargetLabels: targetLabels,
-		ResolveFor: func(ctx context.Context, forwardID int64, host string, port int) ([]string, error) {
-			return domainResolver.resolve(ctx, forwardID, host, port)
-		},
+
 		ResolveLocation: func(host string, ownerNodeID int64) network.GeoLocation {
 			var location geo.Location
 			if ownerNodeID != 0 {
@@ -231,9 +225,6 @@ func (h *Handler) buildNetworkSnapshotContextWithRepo(ctx context.Context, r *re
 	})
 	if err != nil {
 		return network.Snapshot{}, err
-	}
-	if domainResolver.stale {
-		return network.Snapshot{}, errNetworkResolveStale
 	}
 	return snap, nil
 }

@@ -68,10 +68,10 @@ test("region details list both managed servers and external nodes together", () 
       }),
       segment("hk-us-external", 2, 1, {
         countryCode: "US",
-        host: "us.example",
+        host: "198.51.100.20",
         ip: "198.51.100.20",
         port: 443,
-        externalNodeId: "ext:us.example@198.51.100.20",
+        externalNodeId: "ext:198.51.100.20",
       }),
     ],
   });
@@ -84,7 +84,7 @@ test("region details list both managed servers and external nodes together", () 
     ["US-01"],
   );
   assert.equal(both.externalNodes.length, 1);
-  assert.equal(both.externalNodes[0].host, "us.example");
+  assert.equal(both.externalNodes[0].host, "198.51.100.20");
   assert.equal(both.externalNodes[0].ip, "198.51.100.20");
 
   const externalOnly = regionDetailNodes(model, "JP");
@@ -99,24 +99,24 @@ test("external nodes dedupe by IP while keeping ports on one node per IP", () =>
     segments: [
       segment("relay-1", 1, 1, {
         countryCode: "JP",
-        host: "relay.example",
+        host: "198.51.100.10",
         ip: "198.51.100.10",
         port: 20001,
-        externalNodeId: "ext:relay.example@198.51.100.10",
+        externalNodeId: "ext:198.51.100.10",
       }),
       segment("relay-2", 2, 1, {
         countryCode: "JP",
-        host: "relay.example",
+        host: "198.51.100.10",
         ip: "198.51.100.10",
         port: 20003,
-        externalNodeId: "ext:relay.example@198.51.100.10",
+        externalNodeId: "ext:198.51.100.10",
       }),
       segment("relay-3", 3, 1, {
         countryCode: "JP",
-        host: "relay.example",
+        host: "198.51.100.11",
         ip: "198.51.100.11",
         port: 20002,
-        externalNodeId: "ext:relay.example@198.51.100.11",
+        externalNodeId: "ext:198.51.100.11",
       }),
     ],
   });
@@ -124,8 +124,8 @@ test("external nodes dedupe by IP while keeping ports on one node per IP", () =>
   assert.equal(model.externalNodes.length, 2);
   assert.equal(model.externalRegions[0].hostCount, 2);
   assert.deepEqual(model.externalNodes.map((node) => node.id).sort(), [
-    "ext:relay.example@198.51.100.10",
-    "ext:relay.example@198.51.100.11",
+    "ext:198.51.100.10",
+    "ext:198.51.100.11",
   ]);
   assert.deepEqual(
     model.externalNodes.map((node) => node.regionCode),
@@ -268,17 +268,17 @@ test("external node refs with multiple ports count once and disappear after the 
   const twoPorts = makeModel([
     segment("a", 1, 1, {
       countryCode: "SG",
-      host: "sg.example",
+      host: "198.51.100.20",
       ip: "198.51.100.20",
       port: 80,
-      externalNodeId: "ext:sg.example@198.51.100.20",
+      externalNodeId: "ext:198.51.100.20",
     }),
     segment("b", 2, 1, {
       countryCode: "SG",
-      host: "sg.example",
+      host: "198.51.100.20",
       ip: "198.51.100.20",
       port: 443,
-      externalNodeId: "ext:sg.example@198.51.100.20",
+      externalNodeId: "ext:198.51.100.20",
     }),
   ]);
 
@@ -306,82 +306,80 @@ test("external node refs with multiple ports count once and disappear after the 
   );
 });
 
-test("external host summaries keep domain name and every resolved IP", () => {
+test("external host summaries dedupe by external IP while keeping each port", () => {
   const model = buildGlobeModel({
     servers,
     segments: [
       segment("relay-1", 1, 1, {
         countryCode: "JP",
-        host: "relay.example",
+        host: "198.51.100.10",
         ip: "198.51.100.10",
         port: 20001,
-        externalNodeId: "ext:relay.example@198.51.100.10",
+        externalNodeId: "ext:198.51.100.10",
       }),
       segment("relay-2", 2, 1, {
         countryCode: "JP",
-        host: "relay.example",
-        ip: "198.51.100.11",
-        port: 20002,
-        externalNodeId: "ext:relay.example@198.51.100.11",
+        host: "198.51.100.10",
+        ip: "198.51.100.10",
+        port: 20003,
+        externalNodeId: "ext:198.51.100.10",
       }),
     ],
   });
   const summaries = externalHostSummaries(model.externalNodes);
 
   assert.equal(summaries.length, 1);
-  assert.equal(summaries[0].host, "relay.example");
-  assert.deepEqual(summaries[0].ips, ["198.51.100.10", "198.51.100.11"]);
+  assert.equal(summaries[0].host, "198.51.100.10");
+  assert.deepEqual(summaries[0].ips, ["198.51.100.10"]);
   assert.deepEqual(summaries[0].endpoints, [
-    { ip: "198.51.100.10", ports: [20001] },
-    { ip: "198.51.100.11", ports: [20002] },
+    { ip: "198.51.100.10", ports: [20001, 20003] },
   ]);
 
   const groups = externalHostGroups(model.externalNodes);
 
   assert.equal(groups.length, 1);
-  assert.equal(groups[0].nodes.length, 2);
+  assert.equal(groups[0].nodes.length, 1);
   assert.deepEqual(
     groups[0].endpoints.map((endpoint) => [endpoint.ip, endpoint.ports]),
-    [
-      ["198.51.100.10", [20001]],
-      ["198.51.100.11", [20002]],
-    ],
+    [["198.51.100.10", [20001, 20003]]],
   );
 });
 
-test("same host with two IPs keeps two deduped external node entries with ports", () => {
+test("different external IPs keep separate deduped external node entries with ports", () => {
   const model = buildGlobeModel({
     servers,
     segments: [
       segment("relay-1", 1, 1, {
         countryCode: "JP",
-        host: "relay.example",
+        host: "198.51.100.10",
         ip: "198.51.100.10",
         port: 20001,
-        externalNodeId: "ext:relay.example@198.51.100.10",
+        externalNodeId: "ext:198.51.100.10",
       }),
       segment("relay-2", 2, 1, {
         countryCode: "JP",
-        host: "relay.example",
+        host: "198.51.100.10",
         ip: "198.51.100.10",
         port: 20003,
-        externalNodeId: "ext:relay.example@198.51.100.10",
+        externalNodeId: "ext:198.51.100.10",
       }),
       segment("relay-3", 3, 1, {
         countryCode: "JP",
-        host: "relay.example",
+        host: "198.51.100.11",
         ip: "198.51.100.11",
         port: 20002,
-        externalNodeId: "ext:relay.example@198.51.100.11",
+        externalNodeId: "ext:198.51.100.11",
       }),
     ],
   });
   const groups = externalHostGroups(model.externalNodes);
 
   assert.equal(model.externalRegions[0].hostCount, 2);
-  assert.equal(groups.length, 1);
+  assert.equal(groups.length, 2);
   assert.deepEqual(groups[0].endpoints, [
     { ip: "198.51.100.10", ports: [20001, 20003] },
+  ]);
+  assert.deepEqual(groups[1].endpoints, [
     { ip: "198.51.100.11", ports: [20002] },
   ]);
 });
@@ -433,17 +431,17 @@ test("region and unlocated detail counts dedupe external nodes by IP and keep po
     segments: [
       segment("relay-1", 1, 1, {
         countryCode: "JP",
-        host: "relay.example",
+        host: "198.51.100.10",
         ip: "198.51.100.10",
         port: 20001,
-        externalNodeId: "ext:relay.example@198.51.100.10",
+        externalNodeId: "ext:198.51.100.10",
       }),
       segment("relay-2", 2, 1, {
         countryCode: "JP",
-        host: "relay.example",
+        host: "198.51.100.10",
         ip: "198.51.100.11",
         port: 20002,
-        externalNodeId: "ext:relay.example@198.51.100.11",
+        externalNodeId: "ext:198.51.100.11",
       }),
       segment("private-1", 3, 1, {
         countrySource: "private",
@@ -500,10 +498,10 @@ test("P2-3 removing the last external reference invalidates the external selecti
     segments: [
       segment("relay-1", 1, 1, {
         countryCode: "JP",
-        host: "relay.example",
+        host: "198.51.100.10",
         ip: "198.51.100.10",
         port: 20001,
-        externalNodeId: "ext:relay.example@198.51.100.10",
+        externalNodeId: "ext:198.51.100.10",
       }),
     ],
   });

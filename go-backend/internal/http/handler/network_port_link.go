@@ -320,13 +320,6 @@ func samePortLinkEntryAddress(expected string, entry network.Entry) bool {
 	return normalizeForwardTargetHost(specs[0].Host) == normalizeForwardTargetHost(host) && specs[0].Port == entry.Port
 }
 
-func (h *Handler) prefetchPortLinkResolutions(ctx context.Context) (map[networkResolveKey]networkResolveResult, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	return map[networkResolveKey]networkResolveResult{}, nil
-}
-
 func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		response.WriteJSON(w, response.ErrDefault("请求失败"))
@@ -388,19 +381,7 @@ func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) 
 		upstreamPort int
 	}
 	var result createResult
-	attempts := 3
-	for attempt := 0; attempt < attempts; attempt++ {
-		if r.Context().Err() != nil {
-			return
-		}
-		prefetched, prefetchErr := h.prefetchPortLinkResolutions(r.Context())
-		if prefetchErr != nil {
-			if r.Context().Err() != nil {
-				return
-			}
-			writeInternalError(w, "network.port-link.prefetch", prefetchErr)
-			return
-		}
+	{
 		attemptResult := createResult{}
 		createErr := h.withPortLinkWriteLock([]int64{req.UpstreamForwardID, downstreamForwardID}, func() error {
 			return h.repo.Transaction(func(tx *repo.Repository) error {
@@ -473,7 +454,7 @@ func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) 
 				if existing != nil {
 					return newPortLinkRequestError("该目标已标记端口互联，每个目标只能指向一个下游入口")
 				}
-				snapshot, err := h.buildNetworkSnapshotContextWithRepo(r.Context(), tx, h.currentNetworkPending(), prefetched)
+				snapshot, err := h.buildNetworkSnapshotContextWithRepo(r.Context(), tx, h.currentNetworkPending())
 				if err != nil {
 					return err
 				}
@@ -507,9 +488,6 @@ func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) 
 				return nil
 			})
 		})
-		if errors.Is(createErr, errNetworkResolveStale) {
-			continue
-		}
 		if createErr != nil {
 			if errors.Is(createErr, context.Canceled) || errors.Is(createErr, context.DeadlineExceeded) {
 				if r.Context().Err() != nil {
@@ -530,7 +508,6 @@ func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) 
 		}))
 		return
 	}
-	response.WriteJSON(w, response.ErrDefault(errForwardSaveBusy.Error()))
 }
 
 func (h *Handler) networkPortLinkDelete(w http.ResponseWriter, r *http.Request) {

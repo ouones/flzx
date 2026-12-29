@@ -54,33 +54,8 @@ import {
   pickDiagnosisLabel,
 } from "@/utils/diagnosis";
 import { saveOrder } from "@/utils/order-storage";
-
-const parseNodeIPs = (node?: Node): string[] => {
-  if (!node) {
-    return [];
-  }
-
-  const ips: string[] = [];
-  const add = (value?: string) => {
-    const trimmed = (value || "").trim();
-
-    if (trimmed) {
-      ips.push(trimmed);
-    }
-  };
-
-  add(node.serverIpV4);
-  add(node.serverIpV6);
-  add(node.serverIp);
-
-  (node.extraIPs || "")
-    .split(",")
-    .map((v) => v.trim())
-    .filter((v) => v)
-    .forEach((v) => ips.push(v));
-
-  return Array.from(new Set(ips));
-};
+import { buildTunnelEntryIPOptions } from "@/pages/forward/entry-options";
+import { normalizeListenIPLiteral } from "@/pages/forward/target-format";
 
 const EMPTY_FORWARD_FORM: ForwardForm = {
   name: "",
@@ -154,31 +129,10 @@ export function useForwardCrud({
   const [inIpTouched, setInIpTouched] = useState(false);
   const [errors, setErrors] = useState<{ [key: string]: string }>({});
 
-  const tunnelInIpOptionMap = useMemo(() => {
-    const map = new Map<number, string[]>();
-    const nodeMap = new Map<number, Node>(nodes.map((n) => [n.id, n]));
-
-    for (const tunnel of allTunnels) {
-      const collected: string[] = [];
-      const entryNodes = tunnel.inNodeId || [];
-
-      for (const entry of entryNodes) {
-        collected.push(...parseNodeIPs(nodeMap.get(entry.nodeId)));
-      }
-
-      if (collected.length === 0) {
-        (tunnel.inIp || "")
-          .split(",")
-          .map((v) => v.trim())
-          .filter((v) => v)
-          .forEach((v) => collected.push(v));
-      }
-
-      map.set(tunnel.id, Array.from(new Set(collected)));
-    }
-
-    return map;
-  }, [allTunnels, tunnels, nodes]);
+  const tunnelInIpOptionMap = useMemo(
+    () => buildTunnelEntryIPOptions(allTunnels, tunnels, nodes),
+    [allTunnels, tunnels, nodes],
+  );
 
   const findFormTunnel = useCallback(
     (id: number) =>
@@ -233,6 +187,18 @@ export function useForwardCrud({
 
     if (!form.tunnelId) {
       newErrors.tunnelId = "请选择关联隧道";
+    }
+
+    const inIpValue = (form.inIp || "").trim();
+
+    if (inIpValue) {
+      const parsed = normalizeListenIPLiteral(inIpValue);
+
+      if (!parsed.ok) {
+        newErrors.inIp = parsed.error;
+      } else if (!currentTunnelIpOptions.includes(parsed.ip)) {
+        newErrors.inIp = "监听 IP 不是该隧道入口服务器的地址";
+      }
     }
 
     if (port !== undefined && currentTunnelPortRanges?.length === 0) {

@@ -155,9 +155,13 @@ func (h *Handler) forwardCreate(w http.ResponseWriter, r *http.Request) {
 		writeForwardError(w, "forward.create.entries", err)
 		return
 	}
-	inIp := strings.TrimSpace(asString(req["inIp"]))
-	if err := validateListenIP(inIp); err != nil {
+	inIp, err := normalizeListenIP(asString(req["inIp"]))
+	if err != nil {
 		response.WriteJSON(w, response.ErrDefault(err.Error()))
+		return
+	}
+	if err := h.validateEntryListenIP(tunnelID, inIp, nil); err != nil {
+		writeForwardError(w, "forward.create.address", err)
 		return
 	}
 	if inIp != "" && len(entryNodes) > 1 {
@@ -644,4 +648,32 @@ func checkForwardPortAvailability(r *repo.Repository, node *nodeRecord, port int
 		return newForwardActionDeniedErrorf("服务器 %s 端口 %d 已被其他转发占用", node.Name, port)
 	}
 	return nil
+}
+
+// validateEntryListenIP accepts only addresses the tunnel's entry servers own.
+// An existing rule's current listen IP stays accepted when editing.
+func (h *Handler) validateEntryListenIP(tunnelID int64, inIp string, current []forwardPortRecord) error {
+	normalized, err := normalizeListenIP(inIp)
+	if err != nil {
+		return err
+	}
+	inIp = normalized
+	if inIp == "" {
+		return nil
+	}
+	for _, fp := range current {
+		if cur, err := normalizeListenIP(fp.InIP); err == nil && cur == inIp {
+			return nil
+		}
+	}
+	opts, err := h.repo.TunnelListenOptions([]int64{tunnelID})
+	if err != nil {
+		return err
+	}
+	for _, ip := range opts[tunnelID].IPs {
+		if normalized, err := normalizeListenIP(ip); err == nil && normalized == inIp {
+			return nil
+		}
+	}
+	return newForwardActionDeniedErrorf("监听 IP %s 不是该隧道入口服务器的地址", inIp)
 }

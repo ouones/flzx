@@ -57,7 +57,6 @@ function segment(
     },
     target,
     linkState: overrides.linkState ?? "terminal",
-    resolvedCount: overrides.resolvedCount ?? 1,
     protocols: overrides.protocols ?? ["tcp", "udp"],
     tcpSupported: overrides.tcpSupported ?? true,
   };
@@ -242,7 +241,7 @@ test("multi-target strategy branches count as one rule and preserve candidate br
   assert.equal(group.members[0].isBranching, true);
 });
 
-test("DNS multi-address keeps original domain and each resolved IP without becoming a configured branch", () => {
+test("IP targets keep one branch per configured target with actual address and location", () => {
   const entry = {
     id: "f8-n1-p31001",
     forwardId: 8,
@@ -263,17 +262,16 @@ test("DNS multi-address keeps original domain and each resolved IP without becom
     segment({
       id: `f8-n1-p31001-t0-ip:${ip}:22001`,
       forwardId: 8,
-      forwardName: "domain relay",
+      forwardName: "multi target relay",
       entry,
-      resolvedCount: 2,
       target: {
         index: 0,
         count: 1,
-        host: "relay.example",
-        raw: "relay.example:22001",
+        host: ip,
+        raw: `${ip}:22001`,
         ip,
         port: 22001,
-        kind: "domain",
+        kind: "ip",
         nodeId: null,
         countryCode,
         countrySource: "auto",
@@ -286,11 +284,10 @@ test("DNS multi-address keeps original domain and each resolved IP without becom
 
   assert.equal(model.totalRules, 1);
   assert.equal(member.isBranching, false);
-  assert.equal(member.isDNSMulti, true);
   assert.equal(member.branches.length, 2);
   assert.deepEqual(
     member.branches.map((branch) => branch.targetLabel),
-    ["relay.example:22001", "relay.example:22001"],
+    ["198.51.100.8:22001", "203.0.113.9:22001"],
   );
   assert.deepEqual(
     member.branches.map((branch) => branch.targetAddress),

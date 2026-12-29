@@ -432,11 +432,6 @@ export function NetworkPathView({
               </span>
             </>
           )}
-          {member.isDNSMulti && (
-            <Chip color="secondary" size="sm" variant="flat">
-              {tr("DNS 多地址")}
-            </Chip>
-          )}
           {udpOnly && (
             <Chip color="warning" size="sm" variant="flat">
               {tr("仅 UDP")}
@@ -493,38 +488,13 @@ export function NetworkPathView({
                       />
                       <span
                         className="min-w-0 max-w-full break-all"
-                        data-testid={
-                          branch.segment.target.kind === "domain" &&
-                          branch.segment.target.ip
-                            ? "network-branch-target-label"
-                            : "network-branch-target"
-                        }
+                        data-testid="network-branch-target"
                       >
                         {branch.targetLabel || branch.targetAddress || "-"}
                       </span>
-                      {!(
-                        branch.segment.target.kind === "domain" &&
-                        branch.segment.target.ip
-                      ) && (
-                        <>
-                          {targetTypeLabel(branch.targetManaged)}
-                          {targetIxEntryLabel(branch.ixEntry)}
-                        </>
-                      )}
+                      {targetTypeLabel(branch.targetManaged)}
+                      {targetIxEntryLabel(branch.ixEntry)}
                     </div>
-                    {branch.segment.target.kind === "domain" &&
-                      branch.segment.target.ip && (
-                        <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 font-mono text-[0.7rem] text-muted-data">
-                          <span
-                            className="min-w-0 max-w-full break-all"
-                            data-testid="network-branch-target"
-                          >
-                            → {branch.targetAddress}
-                          </span>
-                          {targetTypeLabel(branch.targetManaged)}
-                          {targetIxEntryLabel(branch.ixEntry)}
-                        </div>
-                      )}
                     {branch.downstreamNodeName && (
                       <div className="truncate text-[0.7rem] text-muted-data">
                         {tr("接续 {name}", {
@@ -537,7 +507,7 @@ export function NetworkPathView({
                     {branch.pending && (
                       <Chip color="warning" size="sm" variant="flat">
                         {branch.segment.linkState === "unresolved"
-                          ? tr("解析失效")
+                          ? tr("地址无效")
                           : tr("待确认")}
                       </Chip>
                     )}

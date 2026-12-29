@@ -95,11 +95,10 @@ test("path display expires a stale ok result even before polling", () => {
       raw: "198.51.100.8:443",
       ip: "198.51.100.8",
       port: 443,
-      kind: "ip",
+      kind: "ip" as const,
       nodeId: null,
     },
     linkState: "terminal",
-    resolvedCount: 1,
     protocols: ["tcp", "udp"],
     tcpSupported: true,
   };
