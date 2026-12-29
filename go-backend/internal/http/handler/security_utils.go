@@ -236,14 +236,31 @@ func prepareForwardForRuntimeWithOwner(forward *forwardRecord, owner *model.User
 	return &copy, nil
 }
 
+// normalizeListenIP accepts only a plain IPv4 or IPv6 literal (optionally
+// bracketed) and returns its canonical form. Domains, ports, zones and
+// unspecified addresses are rejected so rule entries can only bind to an
+// actual address of an entry server.
+func normalizeListenIP(addr string) (string, error) {
+	trimmed := strings.TrimSpace(addr)
+	if trimmed == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+		trimmed = trimmed[1 : len(trimmed)-1]
+	}
+	parsed, err := netip.ParseAddr(trimmed)
+	if err != nil || parsed.Zone() != "" {
+		return "", fmt.Errorf("监听 IP %q 必须是 IPv4 或 IPv6 地址，不能包含端口或域名", addr)
+	}
+	if parsed.IsUnspecified() {
+		return "", fmt.Errorf("监听 IP %q 不能使用未指定地址", addr)
+	}
+	return parsed.Unmap().String(), nil
+}
+
 func validateListenIP(addr string) error {
-	if addr == "" {
-		return nil
-	}
-	if _, err := netip.ParseAddr(strings.Trim(addr, "[]")); err != nil {
-		return fmt.Errorf("监听 IP %q 必须是 IP 地址，不能包含端口", addr)
-	}
-	return nil
+	_, err := normalizeListenIP(addr)
+	return err
 }
 
 // Old database rows may still contain host:port. Never let that embedded port

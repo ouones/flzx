@@ -252,6 +252,80 @@ export function parseForwardTarget(
   };
 }
 
+/** Normalize a bare IPv4 or IPv6 literal (brackets allowed); null when invalid,
+ * unspecified (0.0.0.0/::), a domain, or contains a port/zone. */
+export function normalizeListenIPLiteral(
+  raw: string,
+): { ok: true; ip: string } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+
+  if (!trimmed) {
+    return { ok: false, error: "监听 IP 不能为空" };
+  }
+  if (/[\s\u0000-\u001f\u007f]/.test(trimmed)) {
+    return { ok: false, error: "监听 IP 格式错误" };
+  }
+  if (/[\[\]]/.test(trimmed)) {
+    if (!(trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+      return { ok: false, error: "方括号格式错误" };
+    }
+    const inner = trimmed.slice(1, -1);
+
+    if (inner.includes(":") && !inner.includes(".")) {
+      const canonical = normalizeIPv6(inner);
+
+      if (!canonical || !canonical.includes(":")) {
+        return { ok: false, error: "方括号中必须为有效的 IPv6 地址" };
+      }
+      if (canonical === "::") {
+        return { ok: false, error: "监听 IP 不能使用未指定地址" };
+      }
+
+      return { ok: true, ip: canonical };
+    }
+
+    return { ok: false, error: "方括号中必须为有效的 IPv6 地址" };
+  }
+  if (trimmed.includes(":%")) {
+    return { ok: false, error: "监听 IP 不支持区域标识" };
+  }
+  if (trimmed.includes(":")) {
+    if (
+      trimmed.includes(".") &&
+      trimmed.lastIndexOf(":") > 0 &&
+      /^[\d.:a-f]+$/i.test(trimmed)
+    ) {
+      return { ok: false, error: "监听 IP 不能包含端口" };
+    }
+    const canonical = normalizeIPv6(trimmed);
+
+    if (!canonical || !canonical.includes(":")) {
+      return { ok: false, error: "不是有效的 IPv4 或 IPv6 地址" };
+    }
+    if (canonical === "::") {
+      return { ok: false, error: "监听 IP 不能使用未指定地址" };
+    }
+
+    return { ok: true, ip: canonical };
+  }
+  const ipv4 = parseIPv4(trimmed);
+
+  if (!ipv4) {
+    return { ok: false, error: "不是有效的 IPv4 或 IPv6 地址，不支持域名" };
+  }
+  if (ipv4 === "0.0.0.0") {
+    return { ok: false, error: "监听 IP 不能使用未指定地址" };
+  }
+
+  return { ok: true, ip: ipv4 };
+}
+
+export function normalizeListenIP(raw: string): string | null {
+  const result = normalizeListenIPLiteral(raw);
+
+  return result.ok ? result.ip : null;
+}
+
 /** Return an error message when the target is invalid, or null when valid. */
 export function forwardTargetError(raw: string): string | null {
   const parsed = parseForwardTarget(raw);

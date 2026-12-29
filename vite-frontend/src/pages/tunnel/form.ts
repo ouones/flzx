@@ -1,5 +1,7 @@
 import type { Node, TunnelForm } from "./types";
 
+import { normalizeListenIPLiteral } from "../forward/target-format.ts";
+
 export const createTunnelFormDefaults = (): TunnelForm => {
   return {
     name: "",
@@ -37,6 +39,20 @@ export const validateTunnelForm = (
 
     if (offlineInNodes.length > 0) {
       errors.inNodeId = "所有入口服务器必须在线";
+    }
+  }
+
+  const inIpLines = (form.inIp || "")
+    .split(/[\r\n,]+/)
+    .map((line) => line.trim())
+    .filter((line) => line);
+
+  for (const line of inIpLines) {
+    const parsed = normalizeListenIPLiteral(line);
+
+    if (!parsed.ok) {
+      errors.inIp = "入口IP只接受IPv4或IPv6地址，不支持域名或非法地址";
+      break;
     }
   }
 

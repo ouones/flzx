@@ -132,6 +132,12 @@ const formatAddressWithPort = (ip: string, port: number): string => {
   return `${ip}:${port}`;
 };
 
+const hasExplicitPort = (address: string): boolean => {
+  if (/^\[[^\]]+\]:\d+$/.test(address)) return true;
+
+  return /^\d{1,3}(?:\.\d{1,3}){3}:\d+$/.test(address);
+};
+
 export const formatInAddress = (ipString: string, port: number): string => {
   if (!ipString) {
     return "";
@@ -143,7 +149,7 @@ export const formatInAddress = (ipString: string, port: number): string => {
     return "";
   }
 
-  const hasPort = /:\d+$/.test(items[0]);
+  const hasPort = hasExplicitPort(items[0]);
 
   if (hasPort) {
     if (items.length === 1) {
@@ -213,9 +219,7 @@ export const resolveForwardAddressAction = (
       };
     }
 
-    const hasPort = /:\d+$/.test(items[0]);
-
-    addresses = hasPort
+    addresses = items.every(hasExplicitPort)
       ? items
       : items.map((ip) => formatAddressWithPort(ip, port));
   } else {

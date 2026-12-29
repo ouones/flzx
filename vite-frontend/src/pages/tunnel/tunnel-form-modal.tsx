@@ -150,13 +150,13 @@ export function TunnelFormModal({
                   >
                     <div className="space-y-4 pb-2">
                       <Textarea
-                        description="入口IP由系统自动从入口服务器采集，无需手动填写。支持多个IP，每行一个地址，留空则使用入口服务器IP"
+                        description="入口IP由系统自动从所选入口服务器的 IPv4/IPv6 地址采集，无需手动填写。每行一个地址，仅接受 IPv4 或 IPv6，不支持域名；留空则使用入口服务器地址"
                         errorMessage={errors.inIp}
                         isInvalid={!!errors.inIp}
                         label="入口IP"
                         maxRows={5}
                         minRows={3}
-                        placeholder="一行一个IP地址或域名，例如:&#10;192.168.1.100&#10;example.com"
+                        placeholder="一行一个IPv4或IPv6地址，例如:&#10;192.0.2.10&#10;2001:db8::10"
                         value={form.inIp}
                         variant="bordered"
                         onChange={(e) =>

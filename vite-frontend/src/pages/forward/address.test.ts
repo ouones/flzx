@@ -98,3 +98,35 @@ test("target validation and normalization reject domains and invalid ports", () 
   ]);
   assert.equal(targetIdentityKey("[2001:DB8::1]:443"), "[2001:db8::1]:443");
 });
+
+test("entry IP display and copy keep actual IPv4, bracketed IPv6 and per-entry ports", () => {
+  assert.equal(formatInAddress("203.0.113.10", 31001), "203.0.113.10:31001");
+  assert.equal(
+    formatInAddress("[2001:db8::10]:32001", 32001),
+    "[2001:db8::10]:32001",
+  );
+  assert.equal(
+    formatInAddress("203.0.113.10:80,[2001:db8::20]:443", 80),
+    "203.0.113.10:80 (+1个)",
+  );
+  assert.equal(
+    formatInAddress("[2001:db8::10],203.0.113.10", 30001),
+    "[2001:db8::10]:30001 (+1个)",
+  );
+  const action = resolveForwardAddressAction(
+    "203.0.113.10:80,[2001:db8::20]:443",
+    80,
+    "入口端口",
+  );
+
+  assert.equal(action.type, "modal");
+  if (action.type !== "modal") return;
+  assert.deepEqual(
+    action.items.map((item) => item.address),
+    ["203.0.113.10:80", "[2001:db8::20]:443"],
+  );
+  assert.deepEqual(
+    action.items.map((item) => item.host),
+    ["203.0.113.10", "2001:db8::20"],
+  );
+});

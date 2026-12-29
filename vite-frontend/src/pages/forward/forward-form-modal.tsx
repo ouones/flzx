@@ -140,8 +140,8 @@ export function ForwardFormModal({
                 <Select
                   description={
                     isCurrentTunnelMultiEntrance
-                      ? "多入口隧道不支持自定义监听IP，使用各服务器默认IP"
-                      : "从入口服务器IP中选择，留空使用默认"
+                      ? "多入口隧道使用各入口服务器默认IP，逐一展示实际地址和端口"
+                      : "入口 IP 自动取自所选隧道的入口服务器，仅支持 IPv4 或 IPv6，留空使用默认"
                   }
                   isDisabled={
                     !form.tunnelId ||
@@ -151,7 +151,7 @@ export function ForwardFormModal({
                   label="监听IP"
                   placeholder={
                     isCurrentTunnelMultiEntrance
-                      ? "多入口隧道使用服务器默认IP"
+                      ? "多入口隧道使用各入口服务器默认IP"
                       : form.tunnelId
                         ? currentTunnelIpOptions.length > 0
                           ? "选择入口监听IP"
