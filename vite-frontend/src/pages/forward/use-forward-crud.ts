@@ -96,6 +96,7 @@ export interface UseForwardCrudOptions {
   allTunnels: Tunnel[];
   nodes: Node[];
   refreshForwardList: (lod?: boolean) => Promise<void>;
+  invalidateForwardListRequests: () => void;
   removeSelectedId: (id: number) => void;
 }
 
@@ -108,6 +109,7 @@ export function useForwardCrud({
   allTunnels,
   nodes,
   refreshForwardList,
+  invalidateForwardListRequests,
   removeSelectedId,
 }: UseForwardCrudOptions) {
   const [modalOpen, setModalOpen] = useState(false);
@@ -394,6 +396,7 @@ export function useForwardCrud({
       toast.success(message);
       setDeleteModalOpen(false);
       setForwardToDelete(null);
+      invalidateForwardListRequests();
       setForwards((prev) => prev.filter((forward) => forward.id !== id));
       setForwardOrder((prev) => {
         const next = prev.filter((entry) => entry !== id);
@@ -527,6 +530,7 @@ export function useForwardCrud({
     const targetState = !forward.serviceRunning;
 
     try {
+      invalidateForwardListRequests();
       setForwards((prev) =>
         prev.map((f) =>
           f.id === forward.id ? { ...f, serviceRunning: targetState } : f,
@@ -544,12 +548,14 @@ export function useForwardCrud({
       if (res.code === 0) {
         invalidatePageCache("admin-overview");
         toast.success(targetState ? "服务已启动" : "服务已暂停");
+        invalidateForwardListRequests();
         setForwards((prev) =>
           prev.map((f) =>
             f.id === forward.id ? { ...f, status: targetState ? 1 : 0 } : f,
           ),
         );
       } else {
+        invalidateForwardListRequests();
         setForwards((prev) =>
           prev.map((f) =>
             f.id === forward.id ? { ...f, serviceRunning: !targetState } : f,
@@ -558,6 +564,7 @@ export function useForwardCrud({
         toast.error(res.msg || "操作失败");
       }
     } catch {
+      invalidateForwardListRequests();
       setForwards((prev) =>
         prev.map((f) =>
           f.id === forward.id ? { ...f, serviceRunning: !targetState } : f,

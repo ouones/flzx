@@ -1,7 +1,15 @@
 import type { GlobeModel, GlobeSelection } from "./model.ts";
 import type { ReactNode } from "react";
 
-import { Component, lazy, Suspense, useMemo, useRef, useState } from "react";
+import {
+  Component,
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import {
   MAP_ROUTE_STATUS_COLOR,
@@ -203,6 +211,7 @@ export function NetworkGlobe({
   const [collapsed, setCollapsed] = useGlobeCollapsed(pageKey);
   const [showAllRoutes, setShowAllRoutes] = useState(false);
   const preSelectionShowAllRoutes = useRef(false);
+  const previousSelectionRef = useRef(selection);
   const label = useMemo(
     () => selectionLabel(model, selection),
     [model, selection],
@@ -214,27 +223,28 @@ export function NetworkGlobe({
   const handleSelectionChange = (next: GlobeSelection | null) => {
     if (!selection && next) {
       preSelectionShowAllRoutes.current = showAllRoutes;
+    } else if (selection && !next) {
+      // Clearing a selection restores the all-routes switch from before it.
+      setShowAllRoutes(preSelectionShowAllRoutes.current);
     }
     onSelectionChange(next);
   };
-  const clearFilter = () => onSelectionChange(null);
-  const clearToDefault = () => {
-    onSelectionChange(null);
-    setShowAllRoutes(preSelectionShowAllRoutes.current);
-  };
+
+  useEffect(() => {
+    if (previousSelectionRef.current && !selection) {
+      setShowAllRoutes(preSelectionShowAllRoutes.current);
+    }
+    previousSelectionRef.current = selection;
+  }, [selection]);
+  const clearFilter = () => handleSelectionChange(null);
+  const clearToDefault = () => handleSelectionChange(null);
   const resetMap = () => {
     onSelectionChange(null);
     preSelectionShowAllRoutes.current = false;
     setShowAllRoutes(false);
   };
   const toggleAllRoutes = () => {
-    setShowAllRoutes((value) => {
-      const next = !value;
-
-      if (selection) preSelectionShowAllRoutes.current = next;
-
-      return next;
-    });
+    setShowAllRoutes((value) => !value);
   };
   const toggleUnlocated = () =>
     handleSelectionChange(

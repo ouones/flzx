@@ -301,8 +301,15 @@ export default function TunnelPage() {
     );
   }, []);
 
+  const tunnelListRequestSeq = useRef(0);
+  const tunnelOrderEpochRef = useRef(0);
+  const tunnelOrderRequestSeq = useRef(0);
+  const tunnelNodesRequestSeq = useRef(0);
   const refreshTunnelList = useCallback(
     async (withLoading = true) => {
+      const requestId = ++tunnelListRequestSeq.current;
+      const orderEpoch = tunnelOrderEpochRef.current;
+
       if (withLoading) {
         setLoading(true);
       }
@@ -310,6 +317,12 @@ export default function TunnelPage() {
       try {
         const tunnelsRes = await getTunnelList();
 
+        if (
+          requestId !== tunnelListRequestSeq.current ||
+          orderEpoch !== tunnelOrderEpochRef.current
+        ) {
+          return;
+        }
         if (tunnelsRes.code === 0) {
           applyTunnelList(mapTunnelApiItems(tunnelsRes.data || []));
           markPageCached(PAGE);
@@ -317,7 +330,12 @@ export default function TunnelPage() {
           toast.error(tunnelsRes.msg || "获取隧道列表失败");
         }
       } catch {
-        toast.error("获取隧道列表失败");
+        if (
+          requestId === tunnelListRequestSeq.current &&
+          orderEpoch === tunnelOrderEpochRef.current
+        ) {
+          toast.error("获取隧道列表失败");
+        }
       } finally {
         if (withLoading) {
           setLoading(false);
@@ -328,9 +346,12 @@ export default function TunnelPage() {
   );
 
   const refreshNodes = useCallback(async () => {
+    const requestId = ++tunnelNodesRequestSeq.current;
+
     try {
       const nodesRes = await getNodeList();
 
+      if (requestId !== tunnelNodesRequestSeq.current) return;
       if (nodesRes.code === 0) {
         setNodes(nodesRes.data || []);
       }
@@ -523,6 +544,7 @@ export default function TunnelPage() {
           toast.success("删除成功");
         }
         setDeleteModalOpen(false);
+        tunnelListRequestSeq.current += 1;
         setTunnels((prev) =>
           prev.filter((tunnel) => tunnel.id !== tunnelToDelete.id),
         );
@@ -803,7 +825,10 @@ export default function TunnelPage() {
     if (oldIndex === -1 || newIndex === -1 || oldIndex === newIndex) return;
 
     const newOrder = arrayMove(tunnelOrder, oldIndex, newIndex);
+    const orderRequestId = ++tunnelOrderRequestSeq.current;
 
+    tunnelListRequestSeq.current += 1;
+    tunnelOrderEpochRef.current += 1;
     setTunnelOrder(newOrder);
 
     saveOrder(TUNNEL_ORDER_KEY, newOrder);
@@ -813,7 +838,11 @@ export default function TunnelPage() {
       const tunnelsToUpdate = newOrder.map((id, index) => ({ id, inx: index }));
       const response = await updateTunnelOrder({ tunnels: tunnelsToUpdate });
 
+      if (orderRequestId !== tunnelOrderRequestSeq.current) return;
+      tunnelListRequestSeq.current += 1;
+      tunnelOrderEpochRef.current += 1;
       if (response.code === 0) {
+        setTunnelOrder(newOrder);
         setTunnels((prev) =>
           prev.map((tunnel) => {
             const updated = tunnelsToUpdate.find((t) => t.id === tunnel.id);
@@ -825,6 +854,9 @@ export default function TunnelPage() {
         toast.error("保存排序失败：" + (response.msg || "未知错误"));
       }
     } catch {
+      if (orderRequestId !== tunnelOrderRequestSeq.current) return;
+      tunnelListRequestSeq.current += 1;
+      tunnelOrderEpochRef.current += 1;
       toast.error("保存排序失败，请重试");
     }
   };

@@ -249,13 +249,15 @@ export function globeMemberResultReason(
 ): string {
   const status = globeMemberEffectiveStatus(member);
 
+  // Effective state wins over a server message cached from an earlier probe.
+  if (status === "paused") return "规则已暂停";
+  if (status === "offline") return "入口或目标离线";
+  if (status === "expired") return "检测结果已过期";
+  if (status === "untested") return "暂无有效结果";
+  if (status === "unsupported") return GLOBE_STATUS_LABELS.unsupported;
   if (member.message?.trim()) return member.message.trim();
   if (status === "ok") return "探测成功";
   if (status === "timeout") return "探测超时";
-  if (status === "untested") return "暂无有效结果";
-  if (status === "expired") return "检测结果已过期";
-  if (status === "paused") return "规则已暂停";
-  if (status === "offline") return "入口或目标离线";
 
   return GLOBE_STATUS_LABELS[status] ?? "暂无有效结果";
 }

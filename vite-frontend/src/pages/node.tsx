@@ -293,28 +293,26 @@ export default function NodePage({
   });
 
   // 加载节点列表
-  const nodesLoadingRef = useRef(false);
-  // A reload asked for during a silent poll (after an edit) runs after it.
-  const nodesReloadRef = useRef(false);
+  const nodeListRequestSeq = useRef(0);
+  const nodeOrderRequestSeq = useRef(0);
+  const activeNodeLoadsRef = useRef(0);
+  const invalidateNodeListRequests = useCallback(() => {
+    nodeListRequestSeq.current += 1;
+  }, []);
   const loadNodes = useCallback(async (options?: LoadNodesOptions) => {
     const silent = options?.silent ?? false;
-
-    if (nodesLoadingRef.current) {
-      if (!silent || options?.afterEdit) nodesReloadRef.current = true;
-
-      return;
-    }
-    nodesLoadingRef.current = true;
+    const requestId = ++nodeListRequestSeq.current;
 
     if (!silent) {
+      activeNodeLoadsRef.current += 1;
       setLoading(true);
     }
 
     try {
       const res = await getNodeList();
 
-      // A response started before the edit would briefly restore stale data.
-      if (nodesReloadRef.current) return;
+      // Ignore responses superseded by an edit, deletion, order save or reload.
+      if (requestId !== nodeListRequestSeq.current) return;
       if (res.code === 0) {
         const nodesData: Node[] = (res.data || []).map((node: any) => ({
           ...node,
@@ -358,17 +356,18 @@ export default function NodePage({
         }
       }
     } catch {
-      if (!silent) {
+      if (!silent && requestId === nodeListRequestSeq.current) {
         toast.error("网络错误，请重试");
       }
     } finally {
-      nodesLoadingRef.current = false;
       if (!silent) {
-        setLoading(false);
-      }
-      if (nodesReloadRef.current) {
-        nodesReloadRef.current = false;
-        void loadNodes({ silent: true });
+        activeNodeLoadsRef.current = Math.max(
+          0,
+          activeNodeLoadsRef.current - 1,
+        );
+        if (activeNodeLoadsRef.current === 0) {
+          setLoading(false);
+        }
       }
     }
   }, []);
@@ -635,6 +634,7 @@ export default function NodePage({
           toast.success("删除成功");
         }
         showDeleteWarnings(res.data?.warnings);
+        invalidateNodeListRequests();
         setNodeList((prev) => prev.filter((n) => n.id !== nodeToDelete.id));
         setDeleteModalOpen(false);
         setNodeToDelete(null);
@@ -803,6 +803,9 @@ export default function NodePage({
       return nextId;
     });
 
+    const orderRequestId = ++nodeOrderRequestSeq.current;
+
+    invalidateNodeListRequests();
     setNodeOrder(newOrder);
 
     saveOrder("node-order", newOrder);
@@ -812,7 +815,10 @@ export default function NodePage({
       const nodesToUpdate = newOrder.map((id, index) => ({ id, inx: index }));
       const response = await updateNodeOrder({ nodes: nodesToUpdate });
 
+      if (orderRequestId !== nodeOrderRequestSeq.current) return;
+      invalidateNodeListRequests();
       if (response.code === 0) {
+        setNodeOrder(newOrder);
         setNodeList((prev) =>
           prev.map((node) => {
             const updated = nodesToUpdate.find((n) => n.id === node.id);
@@ -824,6 +830,8 @@ export default function NodePage({
         toast.error("保存排序失败：" + (response.msg || "未知错误"));
       }
     } catch {
+      if (orderRequestId !== nodeOrderRequestSeq.current) return;
+      invalidateNodeListRequests();
       toast.error("保存排序失败，请重试");
     }
   };

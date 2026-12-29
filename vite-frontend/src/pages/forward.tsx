@@ -1,7 +1,7 @@
 import type { UserPackageApiData } from "@/api";
 import type { Forward, Node, Tunnel } from "@/pages/forward/types";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
 import { useLocation, useNavigate } from "react-router-dom";
 import { GitBranch, List, Table2 } from "lucide-react";
@@ -224,8 +224,14 @@ export default function ForwardPage() {
     [setForwardOrder, setForwards],
   );
 
+  const forwardListRequestSeq = useRef(0);
+  const invalidateForwardListRequests = useCallback(() => {
+    forwardListRequestSeq.current += 1;
+  }, []);
   const refreshForwardList = useCallback(
     async (lod = true, syncNetwork = true) => {
+      const requestId = ++forwardListRequestSeq.current;
+
       if (lod) {
         setLoading(true);
       }
@@ -233,16 +239,20 @@ export default function ForwardPage() {
       try {
         const forwardsRes = await getForwardList();
 
-        if (forwardsRes.code === 0) {
-          applyForwardList(mapForwardApiItems(forwardsRes.data || []));
-          if (syncNetwork) {
-            void reloadNetworkSnapshot();
+        if (requestId === forwardListRequestSeq.current) {
+          if (forwardsRes.code === 0) {
+            applyForwardList(mapForwardApiItems(forwardsRes.data || []));
+          } else {
+            toast.error(forwardsRes.msg || "获取规则列表失败");
           }
-        } else {
-          toast.error(forwardsRes.msg || "获取规则列表失败");
+        }
+        if (forwardsRes.code === 0 && syncNetwork) {
+          void reloadNetworkSnapshot();
         }
       } catch {
-        toast.error("获取规则列表失败");
+        if (requestId === forwardListRequestSeq.current) {
+          toast.error("获取规则列表失败");
+        }
       } finally {
         if (lod) {
           setLoading(false);
@@ -403,6 +413,7 @@ export default function ForwardPage() {
     allTunnels,
     nodes,
     refreshForwardList,
+    invalidateForwardListRequests,
     removeSelectedId,
   });
 

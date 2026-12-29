@@ -12,6 +12,7 @@ import {
   buildGlobeModel,
   formatGlobeLineSummary,
   globeLineSummary,
+  globeMemberResultReason,
   globeLineVisibleMembers,
   isGlobeSelectionValid,
   selectionMatchesForward,
@@ -1238,4 +1239,52 @@ test("#30 line selection with parent is invalid when no member intersects the pa
     assert.equal(isGlobeSelectionValid(after, lineSelection), false);
     assert.deepEqual([...selectionMatchesForward(after, lineSelection)], []);
   }
+});
+
+test("member result reason follows the effective state over a stale server message", () => {
+  assert.equal(
+    globeMemberResultReason({
+      paused: true,
+      offline: false,
+      status: "timeout",
+      message: "连接超时",
+    }),
+    "规则已暂停",
+  );
+  assert.equal(
+    globeMemberResultReason({
+      paused: false,
+      offline: true,
+      status: "ok",
+      message: "上次探测成功",
+    }),
+    "入口或目标离线",
+  );
+  assert.equal(
+    globeMemberResultReason({
+      paused: false,
+      offline: false,
+      status: "expired",
+      message: "连接超时",
+    }),
+    "检测结果已过期",
+  );
+  assert.equal(
+    globeMemberResultReason({
+      paused: false,
+      offline: false,
+      status: "untested",
+      message: "连接超时",
+    }),
+    "暂无有效结果",
+  );
+  assert.equal(
+    globeMemberResultReason({
+      paused: false,
+      offline: false,
+      status: "timeout",
+      message: "连接超时",
+    }),
+    "连接超时",
+  );
 });
