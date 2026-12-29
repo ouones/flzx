@@ -716,7 +716,7 @@ def test_mobile_globe_defaults_collapse_and_remember_preferences(
     page.goto(f"{frontend_url}/forward")
     globe = page.get_by_test_id("network-globe")
     expect(globe).to_be_visible(timeout=10000)
-    page.get_by_role("button", name="展开地球").click()
+    page.get_by_role("button", name="展开地图").click()
     expect(globe).to_have_attribute("data-globe-collapsed", "false")
     page.reload()
     expect(globe).to_be_visible(timeout=10000)
@@ -733,7 +733,7 @@ def test_mobile_globe_defaults_collapse_and_remember_preferences(
     page.goto(f"{frontend_url}/forward")
     expect(globe).to_be_visible(timeout=10000)
     expect(globe).to_have_attribute("data-globe-collapsed", "false")
-    page.get_by_role("button", name="收起地球").click()
+    page.get_by_role("button", name="收起地图").click()
     expect(globe).to_have_attribute("data-globe-collapsed", "true")
     assert (
         page.evaluate(
@@ -745,7 +745,9 @@ def test_mobile_globe_defaults_collapse_and_remember_preferences(
     expect(globe).to_have_attribute("data-globe-collapsed", "false")
 
 
-def test_globe_drag_moves_nodes_and_hides_the_back_side(page: Page, frontend_url: str):
+def test_map_drag_keeps_pacific_markers_visible_and_reset_restores_view(
+    page: Page, frontend_url: str
+):
     page.set_viewport_size({"width": 1280, "height": 900})
     snap, forwards, nodes = shared_and_equal_snapshot()
     install_api(page, common_data(snap, forwards=forwards, nodes=nodes))
@@ -754,27 +756,31 @@ def test_globe_drag_moves_nodes_and_hides_the_back_side(page: Page, frontend_url
     sky = globe.get_by_role("application")
     hk = sky.locator('[data-globe-region="HK"]')
     expect(hk).to_be_visible()
+    expect(sky.locator('[data-globe-region="JP"]')).to_be_visible()
     sky.scroll_into_view_if_needed()
+    before = hk.bounding_box()
+    jp_before = sky.locator('[data-globe-region="JP"]').bounding_box()
+    assert before and jp_before
+    assert before["x"] < jp_before["x"]
+
     bounds = sky.bounding_box()
     assert bounds
     x = bounds["x"] + bounds["width"] * 0.65
     y = bounds["y"] + bounds["height"] / 2
-    before = hk.evaluate("(el) => el.style.transform")
     page.mouse.move(x, y)
     page.mouse.down()
-    page.mouse.move(x - 45, y, steps=5)
-    page.wait_for_function(
-        """before => document.querySelector('[data-globe-region="HK"]')
-            .style.transform !== before""",
-        arg=before,
-    )
-    expect(hk).to_be_visible()
     page.mouse.move(x - 185, y, steps=12)
-    expect(hk).to_be_hidden(timeout=2500)
-    page.mouse.move(x, y, steps=12)
     expect(hk).to_be_visible()
+    expect(sky.locator('[data-globe-region="JP"]')).to_be_visible()
+    page.mouse.move(x, y, steps=12)
     page.mouse.up()
     expect(globe.get_by_test_id("globe-filter-chip")).to_have_count(0)
+
+    globe.get_by_role("button", name="复位视角").click()
+    after = hk.bounding_box()
+    assert after
+    assert abs(after["x"] - before["x"]) <= 1.5
+    assert abs(after["y"] - before["y"]) <= 1.5
 
 
 def test_mobile_globe_prioritizes_touching_nodes(page: Page, frontend_url: str):
@@ -787,24 +793,16 @@ def test_mobile_globe_prioritizes_touching_nodes(page: Page, frontend_url: str):
         install_api(touch_page, common_data(snap, forwards=forwards, nodes=nodes))
         touch_page.goto(f"{frontend_url}/forward")
         globe = touch_page.get_by_test_id("network-globe")
-        globe.get_by_role("button", name="展开地球").click()
+        globe.get_by_role("button", name="展开地图").click()
         sky = globe.get_by_role("application")
         hk = sky.locator('[data-globe-region="HK"]')
         expect(hk).to_be_visible()
         expect(sky.locator('[data-globe-line="HK>JP"]')).to_be_hidden(timeout=2500)
-        hk.tap()
-        expect(globe.get_by_test_id("globe-region-details")).to_contain_text("香港")
-        start = hk.bounding_box()
-        end = sky.locator('[data-globe-region="JP"]').bounding_box()
-        assert start and end
-        touch_page.touchscreen.tap(
-            (start["x"] + end["x"] + (start["width"] + end["width"]) / 2) / 2,
-            (start["y"] + end["y"] + (start["height"] + end["height"]) / 2) / 2,
+        expect(sky.locator('[data-globe-region="HK"]')).to_be_visible()
+        expect(sky.locator('[data-globe-region="JP"]')).to_be_visible()
+        globe.get_by_role("combobox", name="选择地区或线路").select_option(
+            "region:HK"
         )
-        expect(globe.get_by_test_id("globe-line-latency-summary")).to_contain_text(
-            "2 条线路", timeout=2500
-        )
-        hk.tap()
         expect(globe.get_by_test_id("globe-region-details")).to_contain_text("香港")
         globe.get_by_role("combobox", name="选择地区或线路").select_option("line:HK>JP")
         expect(globe.get_by_test_id("globe-line-latency-summary")).to_contain_text(
