@@ -1082,6 +1082,78 @@ def test_issue20_mobile_selects_line_and_reads_destination_details(
         expect(member).to_contain_text("198.51.100.33")
         expect(member).to_contain_text("40001")
         expect(member).to_contain_text("57 ms")
+
+        view = page.get_by_test_id("network-path-view")
+        expect(view).to_be_visible()
+        branch = view.get_by_test_id("network-branch").filter(
+            has_text="198.51.100.33:40001"
+        )
+        expect(branch).to_have_count(1)
+        target = branch.get_by_test_id("network-branch-target")
+        label = branch.get_by_test_id("network-branch-target-type")
+        expect(target).to_have_text("198.51.100.33:40001")
+        expect(label).to_have_text("外部节点")
+        latency = branch.get_by_test_id("segment-latency")
+        refresh = branch.get_by_test_id("segment-latency-refresh")
+        expect(latency).to_contain_text("57 ms")
+        expect(refresh).to_be_visible()
+
+        for width in (390, 375):
+            page.set_viewport_size({"width": width, "height": 844})
+            page.wait_for_timeout(100)
+            metrics = branch.evaluate(
+                """(el) => {
+                  const target = el.querySelector('[data-testid="network-branch-target"]');
+                  const label = el.querySelector('[data-testid="network-branch-target-type"]');
+                  const latency = el.querySelector('[data-testid="segment-latency"]');
+                  const refresh = el.querySelector('[data-testid="segment-latency-refresh"]');
+                  const branchBox = el.getBoundingClientRect();
+                  const targetBox = target.getBoundingClientRect();
+                  const labelBox = label.getBoundingClientRect();
+                  const latencyBox = latency.getBoundingClientRect();
+                  const refreshBox = refresh.getBoundingClientRect();
+                  return {
+                    branchOverflow: el.scrollWidth - el.clientWidth,
+                    targetOverflow: target.scrollWidth - target.clientWidth,
+                    targetText: target.innerText.trim(),
+                    targetBox: { x: targetBox.x, y: targetBox.y, width: targetBox.width, height: targetBox.height },
+                    labelBox: { x: labelBox.x, y: labelBox.y, width: labelBox.width, height: labelBox.height },
+                    latencyBox: { x: latencyBox.x, y: latencyBox.y, width: latencyBox.width, height: latencyBox.height },
+                    refreshBox: { x: refreshBox.x, y: refreshBox.y, width: refreshBox.width, height: refreshBox.height },
+                    branchBox: { x: branchBox.x, y: branchBox.y, width: branchBox.width, height: branchBox.height },
+                  };
+                }"""
+            )
+            assert metrics["branchOverflow"] <= 1
+            assert metrics["targetOverflow"] <= 1, (width, metrics)
+            assert metrics["targetText"] == "198.51.100.33:40001"
+            target_box = metrics["targetBox"]
+            label_box = metrics["labelBox"]
+            branch_box = metrics["branchBox"]
+            latency_box = metrics["latencyBox"]
+            refresh_box = metrics["refreshBox"]
+            assert label_box["x"] >= target_box["x"] + target_box["width"] - 1
+            assert label_box["x"] <= target_box["x"] + target_box["width"] + 16
+            assert (
+                abs(
+                    (label_box["y"] + label_box["height"] / 2)
+                    - (target_box["y"] + target_box["height"] / 2)
+                )
+                <= 5
+            )
+            assert target_box["x"] + target_box["width"] <= branch_box["x"] + branch_box["width"] + 1
+            assert label_box["x"] + label_box["width"] <= branch_box["x"] + branch_box["width"] + 1
+            assert latency_box["x"] >= branch_box["x"] - 1
+            assert latency_box["x"] + latency_box["width"] <= branch_box["x"] + branch_box["width"] + 1
+            assert refresh_box["x"] + refresh_box["width"] <= branch_box["x"] + branch_box["width"] + 1
+            wrapped = latency_box["y"] >= target_box["y"] + target_box["height"] - 1
+            to_right = latency_box["x"] >= label_box["x"] + label_box["width"] - 1
+            assert wrapped or to_right, (width, metrics)
+            if width == 375:
+                assert wrapped, (width, metrics)
+            assert page.evaluate(
+                "document.documentElement.scrollWidth <= window.innerWidth + 1"
+            )
     finally:
         context.close()
 
@@ -1202,26 +1274,54 @@ def test_issue22_full_path_target_type_labels_follow_snapshot_and_fit_mobile(
             external_target("198.51.100.13", 20002, "US", "美国"),
             "外部节点",
         ),
+        (
+            "2001:db8:1234:5678:9abc:def0:1234:5678",
+            443,
+            {
+                **external_target(
+                    "2001:db8:1234:5678:9abc:def0:1234:5678",
+                    443,
+                    "US",
+                    "美国",
+                ),
+                "host": "2001:db8:1234:5678:9abc:def0:1234:5678",
+                "raw": "[2001:db8:1234:5678:9abc:def0:1234:5678]:443",
+            },
+            "外部节点",
+        ),
+        (
+            "198.51.100.77",
+            8443,
+            {
+                **target("198.51.100.77", 8443, node_id=None),
+                "host": "very-long-subdomain-for-mobile-reading.example.com",
+                "raw": "very-long-subdomain-for-mobile-reading.example.com:8443",
+                "kind": "domain",
+                "managed": False,
+                "countryCode": "US",
+                "countrySource": "auto",
+                "countryName": "美国",
+                "externalNodeId": "ext:198.51.100.77",
+            },
+            "外部节点",
+        ),
     ]
     segments = []
     results = {}
-    for index, (ip, port, target_data, _) in enumerate(targets):
-        seg_id = f"f1-n1-p31001-t{index}-ip:{ip}:{port}"
+    for index, (_, _, target_data, _) in enumerate(targets):
+        seg_id = (
+            f"f1-n1-p31001-t{index}-ip:{target_data['ip']}:{target_data['port']}"
+        )
         segments.append(
             segment(
                 seg_id,
                 1,
-                "four-target rule",
+                "target type rule",
                 entry_data,
                 {
                     **target_data,
                     "index": index,
                     "count": len(targets),
-                    "host": ip,
-                    "raw": f"{ip}:{port}",
-                    "ip": ip,
-                    "port": port,
-                    "kind": "ip",
                 },
                 tunnel_id=1,
                 tunnel_name="tunnel-1",
@@ -1251,11 +1351,13 @@ def test_issue22_full_path_target_type_labels_follow_snapshot_and_fit_mobile(
     ]
     forward = forward_item(
         1,
-        "four-target rule",
+        "target type rule",
         tunnel_id=1,
         in_ip="192.0.2.1",
         in_port=31001,
-        remote_addr=",".join(f"{ip}:{port}" for ip, port, _, _ in targets),
+        remote_addr=",".join(
+            target_data["raw"] for _, _, target_data, _ in targets
+        ),
     )
     install_common(page, snap, [forward], [tunnel_item(1, "tunnel-1", 1)], nodes)
 
@@ -1263,7 +1365,7 @@ def test_issue22_full_path_target_type_labels_follow_snapshot_and_fit_mobile(
     view = page.get_by_test_id("network-path-view")
     expect(view).to_be_visible(timeout=10000)
     branches = view.get_by_test_id("network-branch")
-    expect(branches).to_have_count(4)
+    expect(branches).to_have_count(len(targets))
     for index, (_, _, _, label) in enumerate(targets):
         branch = branches.nth(index)
         label_el = branch.get_by_test_id("network-branch-target-type")
@@ -1286,28 +1388,88 @@ def test_issue22_full_path_target_type_labels_follow_snapshot_and_fit_mobile(
         0
     )
 
-    page.set_viewport_size({"width": 390, "height": 844})
-    page.wait_for_timeout(100)
-    expect(branches).to_have_count(4)
-    for index, (_, _, _, label) in enumerate(targets):
-        branch = branches.nth(index)
-        label_el = branch.get_by_test_id("network-branch-target-type")
-        expect(label_el).to_be_visible()
-        expect(label_el).to_have_text(label)
-    metrics = page.evaluate(
-        """() => {
-          const view = document.querySelector('[data-testid="network-path-view"]');
-          return {
-            doc: document.documentElement.scrollWidth - window.innerWidth,
-            view: view.scrollWidth - view.clientWidth,
-            branches: [...document.querySelectorAll('[data-testid="network-branch"]')]
-              .map((el) => el.scrollWidth - el.clientWidth),
-          };
-        }"""
-    )
-    assert metrics["doc"] <= 1
-    assert metrics["view"] <= 1
-    assert all(value <= 1 for value in metrics["branches"])
+    for width in (390, 375):
+        page.set_viewport_size({"width": width, "height": 844})
+        page.wait_for_timeout(100)
+        expect(branches).to_have_count(len(targets))
+        for index, (_, _, target_data, label) in enumerate(targets):
+            branch = branches.nth(index)
+            label_el = branch.get_by_test_id("network-branch-target-type")
+            expect(label_el).to_be_visible()
+            expect(label_el).to_have_text(label)
+            metrics = branch.evaluate(
+                """(el) => {
+                  const target = el.querySelector('[data-testid="network-branch-target"]');
+                  const label = el.querySelector('[data-testid="network-branch-target-type"]');
+                  const labelText = el.querySelector('[data-testid="network-branch-target-label"]');
+                  const branchBox = el.getBoundingClientRect();
+                  const targetBox = target.getBoundingClientRect();
+                  const labelBox = label.getBoundingClientRect();
+                  return {
+                    branchOverflow: el.scrollWidth - el.clientWidth,
+                    targetOverflow: target.scrollWidth - target.clientWidth,
+                    targetText: target.innerText.trim(),
+                    targetBox: { x: targetBox.x, y: targetBox.y, width: targetBox.width, height: targetBox.height },
+                    labelBox: { x: labelBox.x, y: labelBox.y, width: labelBox.width, height: labelBox.height },
+                    branchBox: { x: branchBox.x, y: branchBox.y, width: branchBox.width, height: branchBox.height },
+                    labelTextOverflow: labelText ? labelText.scrollWidth - labelText.clientWidth : 0,
+                    labelTextValue: labelText ? labelText.innerText.trim() : "",
+                  };
+                }"""
+            )
+            assert metrics["branchOverflow"] <= 1, (width, index, metrics)
+            assert metrics["targetOverflow"] <= 1, (width, index, metrics)
+            assert metrics["labelTextOverflow"] <= 1, (width, index, metrics)
+            target_box = metrics["targetBox"]
+            label_box = metrics["labelBox"]
+            branch_box = metrics["branchBox"]
+            if target_data["kind"] == "domain" and target_data.get("ip"):
+                assert metrics["labelTextValue"] == target_data["raw"]
+                assert metrics["targetText"].endswith(
+                    f"{target_data['ip']}:{target_data['port']}"
+                )
+            else:
+                assert metrics["targetText"] == target_data["raw"]
+            assert target_box["x"] >= branch_box["x"] - 1
+            assert (
+                target_box["x"] + target_box["width"]
+                <= branch_box["x"] + branch_box["width"] + 1
+            )
+            assert label_box["x"] >= branch_box["x"] - 1
+            assert (
+                label_box["x"] + label_box["width"]
+                <= branch_box["x"] + branch_box["width"] + 1
+            )
+            if target_data["kind"] == "domain" or ":" not in target_data["ip"]:
+                assert label_box["x"] >= target_box["x"] + target_box["width"] - 1
+                assert label_box["x"] <= target_box["x"] + target_box["width"] + 16
+                assert (
+                    abs(
+                        (label_box["y"] + label_box["height"] / 2)
+                        - (target_box["y"] + target_box["height"] / 2)
+                    )
+                    <= 5
+                )
+            else:
+                assert label_box["y"] >= target_box["y"] - 1
+                assert (
+                    label_box["y"] + label_box["height"]
+                    <= branch_box["y"] + branch_box["height"] + 1
+                )
+        metrics = page.evaluate(
+            """() => {
+              const view = document.querySelector('[data-testid="network-path-view"]');
+              return {
+                doc: document.documentElement.scrollWidth - window.innerWidth,
+                view: view.scrollWidth - view.clientWidth,
+                branches: [...document.querySelectorAll('[data-testid="network-branch"]')]
+                  .map((el) => el.scrollWidth - el.clientWidth),
+              };
+            }"""
+        )
+        assert metrics["doc"] <= 1
+        assert metrics["view"] <= 1
+        assert all(value <= 1 for value in metrics["branches"])
 
 
 def test_issue22_globe_external_dots_legend_aggregation_and_mixed_region(

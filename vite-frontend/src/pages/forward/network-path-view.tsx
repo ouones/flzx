@@ -464,26 +464,26 @@ export function NetworkPathView({
                 data-segment-id={branch.segment.id}
                 data-testid="network-branch"
               >
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1">
                   <button
-                    className="min-w-0 flex-1 text-left"
+                    className="min-w-0 flex-auto text-left"
                     type="button"
                     onClick={(event) => {
                       event.stopPropagation();
                       onOpenSheet(member.forwardId);
                     }}
                   >
-                    <div className="flex min-w-0 items-center gap-1 font-mono text-[0.75rem] text-foreground">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 font-mono text-[0.75rem] text-foreground">
                       <GeoFlag
                         code={branch.segment.target.countryCode}
                         source={branch.segment.target.countrySource}
                       />
                       <span
-                        className="min-w-0 truncate"
+                        className="min-w-0 max-w-full break-all"
                         data-testid={
                           branch.segment.target.kind === "domain" &&
                           branch.segment.target.ip
-                            ? undefined
+                            ? "network-branch-target-label"
                             : "network-branch-target"
                         }
                       >
@@ -496,9 +496,9 @@ export function NetworkPathView({
                     </div>
                     {branch.segment.target.kind === "domain" &&
                       branch.segment.target.ip && (
-                        <div className="flex min-w-0 items-center gap-1 font-mono text-[0.7rem] text-muted-data">
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 font-mono text-[0.7rem] text-muted-data">
                           <span
-                            className="min-w-0 truncate"
+                            className="min-w-0 max-w-full break-all"
                             data-testid="network-branch-target"
                           >
                             → {branch.targetAddress}
@@ -514,7 +514,7 @@ export function NetworkPathView({
                       </div>
                     )}
                   </button>
-                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                  <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1">
                     {branch.pending && (
                       <Chip color="warning" size="sm" variant="flat">
                         {branch.segment.linkState === "unresolved"
