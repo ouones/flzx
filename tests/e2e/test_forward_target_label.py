@@ -371,6 +371,98 @@ def test_mobile_mark_target_label_is_readable_without_overflow(page: Page, front
     )
 
 
+def _install_stale_snapshot_api(page: Page):
+    snapshot = _snapshot({(1, "198.51.100.12", 20001)})
+    forward = _forward()
+    state = {
+        "remoteAddr": "203.0.113.9:443,edge.example:8443,198.51.100.12:20001"
+    }
+    data = {
+        "session/current": ADMIN_SESSION,
+        "tunnel/user/tunnel": [
+            {
+                "id": 1,
+                "name": "tunnel",
+                "portRangeMin": 30000,
+                "portRangeMax": 39999,
+                "portRanges": [{"min": 30000, "max": 39999}],
+                "type": 1,
+            }
+        ],
+        "tunnel/list": [
+            {
+                "id": 1,
+                "name": "tunnel",
+                "type": 1,
+                "status": 1,
+                "inNodeId": [
+                    {"chainType": 1, "inx": 1, "nodeId": 1, "strategy": "round"}
+                ],
+            }
+        ],
+        "node/list": [],
+    }
+
+    def handle(route):
+        request = route.request
+        path = urlparse(request.url).path.split("/api/v1/")[-1]
+        if path == "network/snapshot":
+            route.fulfill(json={"code": 0, "msg": "", "data": snapshot})
+            return
+        if path == "forward/list":
+            route.fulfill(
+                json={
+                    "code": 0,
+                    "msg": "",
+                    "data": [{**forward, "remoteAddr": state["remoteAddr"]}],
+                }
+            )
+            return
+        route.fulfill(json={"code": 0, "msg": "", "data": data.get(path, [])})
+
+    page.route("**/api/v1/**", handle)
+    return state
+
+
+def test_action_sheet_matches_stale_snapshot_labels_by_target_identity(
+    page: Page, frontend_url: str
+):
+    page.set_viewport_size({"width": 1280, "height": 900})
+    state = _install_stale_snapshot_api(page)
+    page.goto(f"{frontend_url}/forward")
+    expect(page.get_by_test_id("network-path-view")).to_be_visible(timeout=10000)
+
+    # The snapshot still has A (marked) first while the refreshed rule order lists B, C, A.
+    dialog = _open_rule_sheet(page)
+    expect(
+        _target_row(dialog, "198.51.100.12:20001").get_by_test_id(
+            "forward-target-ix-toggle"
+        )
+    ).to_have_text("取消 IX 入口")
+    for target in ("203.0.113.9:443", "edge.example:8443"):
+        expect(
+            _target_row(dialog, target).get_by_test_id("forward-target-ix-toggle")
+        ).to_have_text("标记 IX 入口")
+    page.keyboard.press("Escape")
+    expect(dialog).to_be_hidden()
+
+    # A replaced target arriving with the old snapshot must not inherit the old target's label.
+    state["remoteAddr"] = (
+        "203.0.113.9:443,198.51.100.12:20002,edge.example:8443"
+    )
+    page.reload()
+    expect(page.get_by_test_id("network-path-view")).to_be_visible(timeout=10000)
+    dialog = _open_rule_sheet(page)
+    for target in (
+        "203.0.113.9:443",
+        "198.51.100.12:20002",
+        "edge.example:8443",
+    ):
+        expect(
+            _target_row(dialog, target).get_by_test_id("forward-target-ix-toggle")
+        ).to_have_text("标记 IX 入口")
+
+
 def test_normal_user_can_toggle_label_on_own_visible_rule(page: Page, frontend_url: str):
     page.set_viewport_size({"width": 1280, "height": 900})
     _, requests = _install_api(page, role=1)

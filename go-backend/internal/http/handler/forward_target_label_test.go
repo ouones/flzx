@@ -8,6 +8,41 @@ import (
 	"go-backend/internal/ws"
 )
 
+func TestForwardTargetLabelSetRejectsWhileRuleSaving(t *testing.T) {
+	a, router, token := setupForwardReconciliation(t, nil)
+	label := &model.ForwardTargetLabel{
+		ForwardID: 31, TargetHost: "192.0.2.1", TargetPort: 80,
+		CreatedBy: 1, CreatedTime: 100,
+	}
+	if err := a.h.repo.CreateForwardTargetLabel(label); err != nil {
+		t.Fatalf("create label: %v", err)
+	}
+	a.h.forwardUpdates.Store(int64(31), struct{}{})
+	defer a.h.forwardUpdates.Delete(int64(31))
+
+	body := map[string]any{
+		"forwardId": 31, "target": "192.0.2.1:80", "ixEntry": false,
+	}
+	res := postJSON(t, router, token, "/api/v1/forward/target-label/set", body)
+	if res.Code == 0 || res.Msg != errForwardSaveBusy.Error() {
+		t.Fatalf("expected save-busy rejection, got %+v", res)
+	}
+	rows, err := a.h.repo.ListNetworkForwardTargetLabels([]int64{31})
+	if err != nil || len(rows) != 1 || rows[0].ID != label.ID {
+		t.Fatalf("busy window must not change target labels: rows=%+v err=%v", rows, err)
+	}
+
+	a.h.forwardUpdates.Delete(int64(31))
+	res = postJSON(t, router, token, "/api/v1/forward/target-label/set", body)
+	if res.Code != 0 {
+		t.Fatalf("unmark after busy window failed: %+v", res)
+	}
+	rows, err = a.h.repo.ListNetworkForwardTargetLabels([]int64{31})
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("unmark after busy window should clear label: rows=%+v err=%v", rows, err)
+	}
+}
+
 func TestForwardUpdateDeployFailureRestoresTargetLabels(t *testing.T) {
 	var failApply atomic.Bool
 	a, router, token := setupForwardReconciliation(t, func(cmd cleanupAgentCommand) ws.CommandResult {

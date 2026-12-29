@@ -58,7 +58,10 @@ import {
   ForwardTableView,
   getAddressCount,
 } from "@/pages/forward/forward-views";
-import { splitForwardTargets } from "@/pages/forward/address";
+import {
+  splitForwardTargets,
+  targetIdentityKey,
+} from "@/pages/forward/address";
 import { mapForwardApiItems } from "@/pages/forward/grouping";
 import { withNetworkLatency } from "@/pages/forward/network-latency-context";
 import { NetworkPathView } from "@/pages/forward/network-path-view";
@@ -496,24 +499,24 @@ export default function ForwardPage() {
   );
   const sheetTargetIxStates = useMemo(() => {
     if (!sheetForward) return [];
-    const markedByIndex = new Map<number, boolean>();
+    const markedByIdentity = new Map<string, boolean>();
 
     for (const seg of networkSnapshot?.segments ?? []) {
       if (seg.forwardId !== sheetForward.id) continue;
-      const index = seg.target.index;
+      const key = targetIdentityKey(seg.target.raw);
+
+      if (!key) continue;
       const marked = seg.target.ixEntry === true;
 
-      if (!markedByIndex.has(index) || marked) {
-        markedByIndex.set(index, marked);
+      if (!markedByIdentity.has(key) || marked) {
+        markedByIdentity.set(key, marked);
       }
     }
 
-    return splitForwardTargets(sheetForward.remoteAddr).map(
-      (target, index) => ({
-        target,
-        ixEntry: markedByIndex.get(index) === true,
-      }),
-    );
+    return splitForwardTargets(sheetForward.remoteAddr).map((target) => ({
+      target,
+      ixEntry: markedByIdentity.get(targetIdentityKey(target)) === true,
+    }));
   }, [networkSnapshot, sheetForward]);
   const handleToggleTargetIxEntry = async (
     forward: Forward,

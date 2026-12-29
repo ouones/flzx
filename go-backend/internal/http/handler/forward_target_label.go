@@ -42,44 +42,46 @@ func (h *Handler) forwardTargetLabelSet(w http.ResponseWriter, r *http.Request) 
 	spec := specs[0]
 	host := network.NormalizeTargetHost(spec.Host)
 
-	err = h.repo.Transaction(func(tx *repo.Repository) error {
-		forward, ok, err := portLinkForwardAccess(tx, actorID, roleID, req.ForwardID)
-		if err != nil {
-			return err
-		}
-		if !ok || forward == nil {
-			return newPortLinkHTTPError(http.StatusForbidden, "无权操作该转发规则")
-		}
-		configured := false
-		for _, item := range network.ParseTargetSpecs(forward.RemoteAddr) {
-			if item.Port > 0 && network.NormalizeTargetHost(item.Host) == host && item.Port == spec.Port {
-				configured = true
-				break
+	err = h.withPortLinkWriteLock([]int64{req.ForwardID}, func() error {
+		return h.repo.Transaction(func(tx *repo.Repository) error {
+			forward, ok, err := portLinkForwardAccess(tx, actorID, roleID, req.ForwardID)
+			if err != nil {
+				return err
 			}
-		}
-		if !configured {
-			return newPortLinkRequestError("当前目标不存在或已变更")
-		}
-		existing, err := tx.FindForwardTargetLabel(req.ForwardID, host, spec.Port)
-		if err != nil {
-			return err
-		}
-		if *req.IXEntry {
-			if existing != nil {
+			if !ok || forward == nil {
+				return newPortLinkHTTPError(http.StatusForbidden, "无权操作该转发规则")
+			}
+			configured := false
+			for _, item := range network.ParseTargetSpecs(forward.RemoteAddr) {
+				if item.Port > 0 && network.NormalizeTargetHost(item.Host) == host && item.Port == spec.Port {
+					configured = true
+					break
+				}
+			}
+			if !configured {
+				return newPortLinkRequestError("当前目标不存在或已变更")
+			}
+			existing, err := tx.FindForwardTargetLabel(req.ForwardID, host, spec.Port)
+			if err != nil {
+				return err
+			}
+			if *req.IXEntry {
+				if existing != nil {
+					return nil
+				}
+				return tx.CreateForwardTargetLabel(&model.ForwardTargetLabel{
+					ForwardID:   req.ForwardID,
+					TargetHost:  host,
+					TargetPort:  spec.Port,
+					CreatedBy:   actorID,
+					CreatedTime: time.Now().UnixMilli(),
+				})
+			}
+			if existing == nil {
 				return nil
 			}
-			return tx.CreateForwardTargetLabel(&model.ForwardTargetLabel{
-				ForwardID:   req.ForwardID,
-				TargetHost:  host,
-				TargetPort:  spec.Port,
-				CreatedBy:   actorID,
-				CreatedTime: time.Now().UnixMilli(),
-			})
-		}
-		if existing == nil {
-			return nil
-		}
-		return tx.DeleteForwardTargetLabel(existing.ID)
+			return tx.DeleteForwardTargetLabel(existing.ID)
+		})
 	})
 	if err != nil {
 		writePortLinkHTTPError(w, "forward.target-label.set", err)
