@@ -85,6 +85,8 @@ func (r *Repository) ListNodes() ([]map[string]interface{}, error) {
 			"hostArch":                n.HostArch,
 			"hostCpuName":             n.HostCPUName,
 			"hostVirtualization":      n.HostVirtualization,
+			"inFlow":                  n.InFlow,
+			"outFlow":                 n.OutFlow,
 		})
 	}
 	return items, nil

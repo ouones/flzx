@@ -108,14 +108,21 @@ func initialAdminCredentialsFilePath(dbPath string) string {
 	return filepath.Join(filepath.Dir(trimmed), "initial-admin-credentials.txt")
 }
 
+// FlowUploadCounterDelta carries real upload/download bytes plus the legacy
+// user settlement amounts. InFlow/OutFlow are always the bytes measured at the
+// entry port and never include a billing ratio or direction multiplier.
 type FlowUploadCounterDelta struct {
 	ForwardID    int64
+	NodeID       int64
+	TunnelID     int64
 	UserID       int64
 	UserTunnelID int64
 	InFlow       int64
 	OutFlow      int64
-	RawInFlow    int64
-	RawOutFlow   int64
+	// BilledInFlow/BilledOutFlow only feed legacy user/user_tunnel quota
+	// counters. Traffic statistics never read them.
+	BilledInFlow  int64
+	BilledOutFlow int64
 }
 
 func (r *Repository) DB() *gorm.DB {

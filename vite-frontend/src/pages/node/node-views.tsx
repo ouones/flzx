@@ -10,6 +10,7 @@ import { type NodeRowActions } from "@/pages/node/node-row";
 import { type Node } from "@/pages/node/types";
 import { Checkbox } from "@/shadcn-bridge/heroui/checkbox";
 import { Chip } from "@/shadcn-bridge/heroui/chip";
+import { TrafficAmounts } from "@/components/traffic-history";
 
 export type NodeViewMode = "cards" | "table" | "list";
 export type NodeStatusFilter = "all" | "online" | "offline" | "attention";
@@ -234,6 +235,15 @@ const NodeCardBody = memo(function NodeCardBody({
         </div>
       )}
 
+      <div className="flex items-center justify-between gap-2 text-xs text-muted-data">
+        <span>{t("累计流量")}</span>
+        <TrafficAmounts
+          className="text-default-700"
+          inFlow={node.inFlow}
+          outFlow={node.outFlow}
+        />
+      </div>
+
       <div className="mt-auto flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex min-h-6 flex-wrap items-center gap-1.5">
           {tunnelCount > 0 && (
@@ -334,6 +344,7 @@ export function NodeTable({
               {t("CPU / 内存 / 磁盘")}
             </th>
             <th className="px-3 py-2.5 font-medium">{t("实时速率")}</th>
+            <th className="px-3 py-2.5 font-medium">{t("累计流量")}</th>
             <th className="px-3 py-2.5 font-medium">{t("业务")}</th>
           </tr>
         </thead>
@@ -443,6 +454,9 @@ export function NodeTable({
                   {info && (up !== undefined || down !== undefined)
                     ? `↑${up !== undefined ? formatSpeed(up) : "—"} ↓${down !== undefined ? formatSpeed(down) : "—"}`
                     : "—"}
+                </td>
+                <td className="whitespace-nowrap px-3 py-2.5 text-default-600">
+                  <TrafficAmounts inFlow={node.inFlow} outFlow={node.outFlow} />
                 </td>
                 <td
                   className="whitespace-nowrap px-3 py-2.5"

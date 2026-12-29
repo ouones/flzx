@@ -15,6 +15,8 @@ export interface NodeApiItem {
   renewalCycle?: string;
   expiryReminderDismissed?: number;
   syncError?: string;
+  inFlow?: number;
+  outFlow?: number;
   [key: string]: unknown;
 }
 
@@ -30,6 +32,8 @@ export interface TunnelApiItem {
   inNodeId?: TunnelChainNodePayload[];
   entryNodeId: number;
   inx?: number;
+  inFlow?: number;
+  outFlow?: number;
   [key: string]: unknown;
 }
 
@@ -121,10 +125,12 @@ export interface UserTunnelUpdatePayload {
 }
 
 export interface StatisticsFlowApiItem {
-  id: number;
-  userId: number;
+  id?: number;
+  userId?: number;
   flow: number;
-  totalFlow: number;
+  inFlow?: number;
+  outFlow?: number;
+  totalFlow?: number;
   time: string;
   timestamp?: number;
   [key: string]: unknown;

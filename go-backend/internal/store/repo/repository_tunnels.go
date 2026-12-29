@@ -174,6 +174,8 @@ func (r *Repository) ListTunnels() ([]map[string]interface{}, error) {
 			"status": t.Status, "createdTime": t.CreatedTime,
 			"inIp":         nullableString(t.InIP),
 			"ipPreference": t.IPPreference,
+			"inFlow":       t.InFlow,
+			"outFlow":      t.OutFlow,
 			"inNodeId":     make([]map[string]interface{}, 0),
 		}
 		orderedIDs = append(orderedIDs, t.ID)

@@ -75,6 +75,7 @@ func (r *Repository) ListForwards(userID int64) ([]map[string]interface{}, error
 			"inIp":               nullableForwardIngress(inIP), "inPort": nullableInt64(inPort),
 			"remoteAddr": row.RemoteAddr, "strategy": row.Strategy,
 			"inFlow": row.InFlow, "outFlow": row.OutFlow,
+			// Real upload/download are the same raw bytes; kept for older callers.
 			"rawInFlow": row.RawInFlow, "rawOutFlow": row.RawOutFlow,
 			"createdTime": row.CreatedTime, "updatedTime": row.UpdatedTime, "status": row.Status, "inx": int64(row.Inx),
 			"proxyProtocol":        row.ProxyProtocol,

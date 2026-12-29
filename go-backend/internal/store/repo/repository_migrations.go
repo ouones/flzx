@@ -61,6 +61,27 @@ func initializeSchema(db *gorm.DB) error {
 					}
 				}
 			}
+			// Additive real-traffic scope counters and hourly history. Existing
+			// rows start at zero without touching forward accounting.
+			for _, field := range []string{"InFlow", "OutFlow"} {
+				if !m.HasColumn(&model.Tunnel{}, field) {
+					if err := m.AddColumn(&model.Tunnel{}, field); err != nil {
+						return err
+					}
+				}
+			}
+			for _, field := range []string{"InFlow", "OutFlow"} {
+				if !m.HasColumn(&model.Node{}, field) {
+					if err := m.AddColumn(&model.Node{}, field); err != nil {
+						return err
+					}
+				}
+			}
+			if !m.HasTable(&model.TrafficFlow{}) {
+				if err := m.CreateTable(&model.TrafficFlow{}); err != nil {
+					return err
+				}
+			}
 			return nil
 		}
 
@@ -86,6 +107,7 @@ func initializeSchema(db *gorm.DB) error {
 			&model.NodeUninstall{},
 			&model.NftCounterState{},
 			&model.StatisticsFlow{},
+			&model.TrafficFlow{},
 			&model.Tunnel{},
 			&model.ChainTunnel{},
 			&model.UserTunnel{},

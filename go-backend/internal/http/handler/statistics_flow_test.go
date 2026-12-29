@@ -52,14 +52,20 @@ func TestFlowStatisticsAdminAndUserPackage24hSeries(t *testing.T) {
 
 	// Record traffic for both admin (user 1) and alice across two hours within 24h.
 	twoHoursAgo := now.Add(-2 * time.Hour)
+	if err := r.DB().Exec(`INSERT INTO node(id, name, secret, server_ip, port, tcp_listen_addr, udp_listen_addr, created_time, updated_time, status) VALUES(1, 'n1', 's1', '198.51.100.1', '1000-2000', '[::]', '[::]', 1000, 1000, 1)`).Error; err != nil {
+		t.Fatalf("seed node: %v", err)
+	}
+	if err := r.DB().Exec(`INSERT INTO forward(id, user_id, user_name, name, tunnel_id, remote_addr, strategy, created_time, updated_time, status, inx) VALUES(10, 1, 'admin', 'f', ?, '192.0.2.1:80', 'round', 1000, 1000, 1, 0)`, tunnelID).Error; err != nil {
+		t.Fatalf("seed forward: %v", err)
+	}
 	if _, err := r.ApplyTrafficAccounting([]repo.FlowUploadCounterDelta{
-		{UserID: 1, InFlow: 1000, OutFlow: 2000},
-		{UserID: alice.ID, InFlow: 500, OutFlow: 500},
+		{ForwardID: 10, NodeID: 1, TunnelID: tunnelID, UserID: 1, InFlow: 1000, OutFlow: 2000, BilledInFlow: 1000, BilledOutFlow: 2000},
+		{UserID: alice.ID, InFlow: 500, OutFlow: 500, BilledInFlow: 500, BilledOutFlow: 500},
 	}, nil, twoHoursAgo); err != nil {
 		t.Fatalf("apply twoHoursAgo deltas: %v", err)
 	}
 	if _, err := r.ApplyTrafficAccounting([]repo.FlowUploadCounterDelta{
-		{UserID: alice.ID, InFlow: 1200, OutFlow: 800},
+		{UserID: alice.ID, InFlow: 1200, OutFlow: 800, BilledInFlow: 1200, BilledOutFlow: 800},
 	}, nil, now); err != nil {
 		t.Fatalf("apply current hour deltas: %v", err)
 	}
@@ -84,16 +90,16 @@ func TestFlowStatisticsAdminAndUserPackage24hSeries(t *testing.T) {
 		pt := raw.(map[string]interface{})
 		adminTotal24h += pt["flow"].(float64)
 	}
-	if int64(adminTotal24h) != 6000 {
-		t.Fatalf("expected aggregated 24h total 6000, got %v", adminTotal24h)
+	if int64(adminTotal24h) != 3000 {
+		t.Fatalf("expected aggregated real 24h total 3000, got %v", adminTotal24h)
 	}
 	lastAdminPoint := adminPoints[23].(map[string]interface{})
-	if int64(lastAdminPoint["flow"].(float64)) != 2000 {
-		t.Fatalf("expected current hour bucket flow=2000, got %+v", lastAdminPoint)
+	if int64(lastAdminPoint["flow"].(float64)) != 0 {
+		t.Fatalf("expected current hour real flow=0, got %+v", lastAdminPoint)
 	}
 	twoHoursAgoPoint := adminPoints[21].(map[string]interface{})
-	if int64(twoHoursAgoPoint["flow"].(float64)) != 4000 {
-		t.Fatalf("expected -2h bucket flow=4000, got %+v", twoHoursAgoPoint)
+	if int64(twoHoursAgoPoint["flow"].(float64)) != 3000 {
+		t.Fatalf("expected -2h bucket real flow=3000, got %+v", twoHoursAgoPoint)
 	}
 
 	// Alice gets only her own 24h traffic via /api/v1/user/package.

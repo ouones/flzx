@@ -201,29 +201,39 @@ func TestBuildNftCounterDeltasSkipsUnknownDirectionAndOversizedDelta(t *testing.
 	}
 }
 
-func TestBuildNftFlowUploadBatchCountsRawBytesAndTunnelTraffic(t *testing.T) {
+func TestBuildNftFlowUploadBatchCountsRealBytesByNodeAndKeepsLegacyBilling(t *testing.T) {
 	batch := buildNftFlowUploadBatch([]nftTrafficDelta{
-		{ForwardID: 20, BytesIn: 80, BytesOut: 110},
-		{ForwardID: 21, BytesIn: 7, BytesOut: 11},
-		{ForwardID: 20, BytesIn: 20, BytesOut: 10},
+		{ForwardID: 20, NodeID: 1, BytesIn: 80, BytesOut: 110},
+		{ForwardID: 21, NodeID: 1, BytesIn: 7, BytesOut: 11},
+		{ForwardID: 20, NodeID: 1, BytesIn: 20, BytesOut: 10},
+		{ForwardID: 20, NodeID: 2, BytesIn: 5, BytesOut: 6},
 	}, map[int64]repo.FlowUploadForwardMeta{
 		20: {ForwardID: 20, UserID: 2, UserTunnelID: 10, TunnelID: 1, TrafficRatio: 2, TunnelFlow: 2},
 		21: {ForwardID: 21, UserID: 2, UserTunnelID: 10, TunnelID: 1, TrafficRatio: 1.5, TunnelFlow: 2},
 	})
 
-	if len(batch.flowDeltas) != 2 {
-		t.Fatalf("expected two flow deltas, got %#v", batch.flowDeltas)
+	if len(batch.flowDeltas) != 3 {
+		t.Fatalf("expected three per-node flow deltas, got %#v", batch.flowDeltas)
 	}
-	// Forward 20: raw (100,120) * ratio 2 * dual 2 = (400,480); UserTunnelID=10.
-	if batch.flowDeltas[0].ForwardID != 20 || batch.flowDeltas[0].InFlow != 400 || batch.flowDeltas[0].OutFlow != 480 || batch.flowDeltas[0].UserTunnelID != 10 {
-		t.Fatalf("unexpected first flow delta: %#v", batch.flowDeltas[0])
+	// Forward 20 node 1: real (100,120); legacy billed *2*2 = (400,480).
+	first := batch.flowDeltas[0]
+	if first.ForwardID != 20 || first.NodeID != 1 || first.TunnelID != 1 || first.InFlow != 100 || first.OutFlow != 120 ||
+		first.BilledInFlow != 400 || first.BilledOutFlow != 480 || first.UserTunnelID != 10 {
+		t.Fatalf("unexpected first flow delta: %#v", first)
 	}
-	// Forward 21: floor(7*1.5)*2 = 20, floor(11*1.5)*2 = 32; UserTunnelID=10.
-	if batch.flowDeltas[1].ForwardID != 21 || batch.flowDeltas[1].InFlow != 20 || batch.flowDeltas[1].OutFlow != 32 || batch.flowDeltas[1].UserTunnelID != 10 {
-		t.Fatalf("unexpected second flow delta: %#v", batch.flowDeltas[1])
+	// Forward 20 node 2 keeps only that server's own real bytes (5,6).
+	second := batch.flowDeltas[1]
+	if second.ForwardID != 20 || second.NodeID != 2 || second.InFlow != 5 || second.OutFlow != 6 {
+		t.Fatalf("unexpected node 2 delta: %#v", second)
 	}
-	if traffic := batch.forwardTraffic[20]; traffic.bytesIn != 100 || traffic.bytesOut != 120 {
-		t.Fatalf("expected raw traffic for forward 20, got %#v", traffic)
+	// Forward 21 real (7,11); legacy billed floor(7*1.5)*2 = 20, floor(11*1.5)*2 = 32.
+	third := batch.flowDeltas[2]
+	if third.ForwardID != 21 || third.NodeID != 1 || third.InFlow != 7 || third.OutFlow != 11 ||
+		third.BilledInFlow != 20 || third.BilledOutFlow != 32 {
+		t.Fatalf("unexpected third flow delta: %#v", third)
+	}
+	if traffic := batch.forwardTraffic[20]; traffic.bytesIn != 105 || traffic.bytesOut != 126 {
+		t.Fatalf("expected raw traffic across entry nodes for forward 20, got %#v", traffic)
 	}
 	if traffic := batch.forwardTraffic[21]; traffic.bytesIn != 7 || traffic.bytesOut != 11 {
 		t.Fatalf("expected raw traffic for forward 21, got %#v", traffic)
