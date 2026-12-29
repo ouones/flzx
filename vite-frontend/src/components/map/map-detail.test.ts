@@ -1,0 +1,150 @@
+import type { GlobeSegmentInput, GlobeServerInput } from "../globe/model.ts";
+
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { buildGlobeModel } from "../globe/model.ts";
+
+import { externalHostSummaries, regionDetailNodes } from "./map-detail.ts";
+import { formatMapRouteBadge } from "./map-status.ts";
+
+const servers: GlobeServerInput[] = [
+  { id: 1, name: "HK-01", status: 1, countryCode: "HK" },
+  { id: 2, name: "US-01", status: 1, countryCode: "US" },
+];
+
+function segment(
+  id: string,
+  forwardId: number,
+  sourceNodeId: number,
+  target: {
+    nodeId?: number | null;
+    countryCode?: string;
+    host?: string;
+    ip?: string;
+    port?: number;
+    externalNodeId?: string;
+  },
+): GlobeSegmentInput {
+  return {
+    id,
+    forwardId,
+    forwardName: `rule-${forwardId}`,
+    entry: { id: `entry-${id}`, nodeId: sourceNodeId },
+    target: {
+      nodeId: target.nodeId ?? null,
+      countryCode: target.countryCode,
+      host: target.host,
+      ip: target.ip,
+      port: target.port,
+      externalNodeId: target.externalNodeId,
+    },
+  };
+}
+
+test("region details filter managed servers and external nodes by marker type", () => {
+  const model = buildGlobeModel({
+    servers,
+    segments: [
+      segment("hk-us-managed", 1, 1, {
+        nodeId: 2,
+        ip: "203.0.113.9",
+        port: 443,
+      }),
+      segment("hk-us-external", 2, 1, {
+        countryCode: "US",
+        host: "us.example",
+        ip: "198.51.100.20",
+        port: 443,
+        externalNodeId: "ext:us.example@198.51.100.20",
+      }),
+    ],
+  });
+
+  const managed = regionDetailNodes(model, "US", "managed");
+
+  assert.equal(managed.name, "美国");
+  assert.deepEqual(
+    managed.servers.map((server) => server.name),
+    ["US-01"],
+  );
+  assert.equal(managed.externalNodes.length, 0);
+
+  const external = regionDetailNodes(model, "US", "external");
+
+  assert.equal(external.name, "美国");
+  assert.equal(external.servers.length, 0);
+  assert.equal(external.externalNodes.length, 1);
+  assert.equal(external.externalNodes[0].host, "us.example");
+  assert.equal(external.externalNodes[0].ip, "198.51.100.20");
+
+  const both = regionDetailNodes(model, "US");
+
+  assert.equal(both.servers.length, 1);
+  assert.equal(both.externalNodes.length, 1);
+});
+
+test("external host summaries keep domain name and every resolved IP", () => {
+  const model = buildGlobeModel({
+    servers,
+    segments: [
+      segment("relay-1", 1, 1, {
+        countryCode: "JP",
+        host: "relay.example",
+        ip: "198.51.100.10",
+        port: 20001,
+        externalNodeId: "ext:relay.example@198.51.100.10",
+      }),
+      segment("relay-2", 2, 1, {
+        countryCode: "JP",
+        host: "relay.example",
+        ip: "198.51.100.11",
+        port: 20002,
+        externalNodeId: "ext:relay.example@198.51.100.11",
+      }),
+    ],
+  });
+  const summaries = externalHostSummaries(model.externalNodes);
+
+  assert.equal(summaries.length, 1);
+  assert.equal(summaries[0].host, "relay.example");
+  assert.deepEqual(summaries[0].ips, ["198.51.100.10", "198.51.100.11"]);
+});
+
+test("aggregated route badge uses result/rule counts instead of line count", () => {
+  const summary = {
+    groups: [],
+    independentCount: 2,
+    memberCount: 31,
+    status: "multiple",
+    latencyMs: null,
+  };
+
+  const label = formatMapRouteBadge(summary);
+
+  assert.match(label, /2 个结果/);
+  assert.match(label, /31 条规则/);
+  assert.equal(label.includes("条线路"), false);
+
+  const single = {
+    groups: [
+      {
+        probeKey: "probe",
+        status: "ok",
+        latencyMs: 42,
+        paused: false,
+        offline: false,
+        members: [],
+        segmentIds: [],
+        forwardIds: [],
+        serverIds: [],
+      },
+    ],
+    independentCount: 1,
+    memberCount: 1,
+    status: "ok",
+    latencyMs: 42,
+  };
+
+  assert.equal(formatMapRouteBadge(single), "42 ms");
+});

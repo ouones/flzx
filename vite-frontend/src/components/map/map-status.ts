@@ -1,11 +1,13 @@
 import type {
   GlobeLineMember,
+  GlobeLineSummary,
   GlobeModel,
   GlobeRegionNode,
   GlobeSelection,
 } from "../globe/model.ts";
 
 import {
+  formatGlobeLineSummary,
   globeLineVisibleMembers,
   globeMemberEffectiveStatus,
   segmentMatchesSelection,
@@ -95,6 +97,17 @@ export function mapRouteStatus(
   }
 
   return tone ?? "idle";
+}
+
+/**
+ * Route badge label: a single probe result keeps latency/status, while an
+ * aggregated line reports counts instead of calling multiple results multiple
+ * lines.
+ */
+export function formatMapRouteBadge(summary: GlobeLineSummary): string {
+  if (summary.independentCount <= 1) return formatGlobeLineSummary(summary);
+
+  return `${summary.independentCount} 个结果 · ${summary.memberCount} 条规则`;
 }
 
 export function mapRouteVisibleMembers(

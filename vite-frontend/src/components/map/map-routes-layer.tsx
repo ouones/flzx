@@ -30,6 +30,7 @@ export interface MapRoutesLayerProps {
   onSelectionChange: (next: GlobeSelection | null) => void;
   showAllRoutes?: boolean;
   layout?: MapMarkerLayout;
+  routes?: MapRouteGeometry[];
 }
 
 function lineState(
@@ -146,15 +147,17 @@ export default function MapRoutesLayer({
   onSelectionChange,
   showAllRoutes = false,
   layout,
+  routes: sharedRoutes,
 }: MapRoutesLayerProps) {
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const routes = useMemo(
     () =>
+      sharedRoutes ??
       buildMapRoutes(model, {
         layout,
         routeMembers: (line) => mapRouteVisibleMembers(line, selection),
       }),
-    [model, layout, selection],
+    [sharedRoutes, model, layout, selection],
   );
   const linesByKey = useMemo(
     () => new Map(model.lines.map((line) => [line.key, line])),

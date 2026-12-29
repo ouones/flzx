@@ -161,6 +161,30 @@ for (const r of ADMIN_PAGES) {
         globe.querySelector('button[aria-label="清除地图筛选"]')?.click();
         await new Promise(resolve => setTimeout(resolve, 150));
       }
+      const landPaths = [...(map?.querySelectorAll('[data-map-layer="land"] path') || [])];
+      const inLand = (x, y) => {
+        const point = new DOMPoint(x, y);
+        return landPaths.some(path => path.isPointInFill && path.isPointInFill(point));
+      };
+      const landOk = landPaths.length >= 100 && inLand(443.6, 162.9) &&
+        inLand(727.1, 167.9) && !inLand(611.1, 270);
+      const resetButton = globe?.querySelector('[data-testid="globe-map-reset"]');
+      const resetBox = resetButton?.getBoundingClientRect();
+      const resetVisible = !!resetBox && resetBox.width > 0 && resetBox.height > 0 &&
+        !!map && resetBox.top >= map.getBoundingClientRect().top - 1 &&
+        resetBox.bottom <= map.getBoundingClientRect().bottom + 1;
+      const externalMarker = map?.querySelector('[data-globe-external-marker="US"]');
+      let markerFilterOk = true;
+      if (externalMarker) {
+        externalMarker.click();
+        await new Promise(resolve => setTimeout(resolve, 150));
+        const details = globe.querySelector('[data-testid="globe-region-details"]');
+        markerFilterOk = !!details &&
+          details.querySelectorAll('[data-globe-server]').length === 0 &&
+          details.querySelectorAll('[data-testid="globe-external-node"]').length > 0;
+        globe.querySelector('button[aria-label="清除地图筛选"]')?.click();
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
       const routeToggle = globe?.querySelector('[data-testid="globe-toggle-routes"]');
       const routeLegend = globe?.querySelector('[data-testid="globe-route-legend"]')?.innerText || '';
       const routesBefore = globe?.querySelectorAll('[data-globe-route]').length || 0;
@@ -168,9 +192,11 @@ for (const r of ADMIN_PAGES) {
       let routesClosed = 0;
       let routeKeys = [];
       let pacificOk = false;
+      let badgesSeparated = true;
       if (routeToggle) {
         routeToggle.click();
         await new Promise(resolve => setTimeout(resolve, 150));
+        await new Promise(resolve => setTimeout(resolve, 400));
         const routes = [...globe.querySelectorAll('[data-globe-route]')];
         routesShown = routes.length;
         routeKeys = routes.map(el => el.dataset.globeRoute).sort();
@@ -178,11 +204,22 @@ for (const r of ADMIN_PAGES) {
         const xs = (path.match(/-?[0-9]+(?:[.][0-9]+)?/g) || []).map(Number).filter((_, index) => index % 2 === 0);
         pacificOk = path.length > 50 && !path.includes('NaN') && xs.length > 10 &&
           xs.every(x => x >= 0 && x <= 1000) && Math.min(...xs) < 450 && Math.max(...xs) > 500;
+        const badgeBoxes = [...globe.querySelectorAll('[data-globe-line]')]
+          .map(el => el.getBoundingClientRect());
+        for (let i = 0; i < badgeBoxes.length; i += 1) {
+          for (let j = i + 1; j < badgeBoxes.length; j += 1) {
+            const a = badgeBoxes[i];
+            const b = badgeBoxes[j];
+            const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+            const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+            if (overlapX > 0.5 && overlapY > 0.5) badgesSeparated = false;
+          }
+        }
         routeToggle.click();
         await new Promise(resolve => setTimeout(resolve, 150));
         routesClosed = globe.querySelectorAll('[data-globe-route]').length;
       }
-      return { text, markers, externalMarkers, dualSeparated, mapCenter, hasCanvas, mapOk: !!map, externalOk, legend, routeLegend, routesBefore, routesShown, routesClosed, routeKeys, pacificOk };
+      return { text, markers, externalMarkers, dualSeparated, mapCenter, hasCanvas, mapOk: !!map, externalOk, legend, routeLegend, routesBefore, routesShown, routesClosed, routeKeys, pacificOk, landOk, resetVisible, markerFilterOk, badgesSeparated };
     })()`);
     if (!globeState.text.includes("6 台服务器 · 5 个地区 · 2 个外部节点")) {
       problems.push(`${current}: expected 6 managed servers, 5 regions and 2 external nodes`);
@@ -210,6 +247,10 @@ for (const r of ADMIN_PAGES) {
         !globeState.pacificOk) {
       problems.push(`${current}: route toggle or Pacific arc mismatch (${globeState.routesBefore}/${globeState.routesShown}/${globeState.routesClosed}; ${globeState.routeKeys.join(",")})`);
     }
+    if (!globeState.landOk) problems.push(`${current}: projected land geometry land/sea mismatch`);
+    if (!globeState.resetVisible) problems.push(`${current}: visible map reset entry missing`);
+    if (!globeState.markerFilterOk) problems.push(`${current}: external marker details filtering mismatch`);
+    if (!globeState.badgesSeparated) problems.push(`${current}: dense route badges overlap`);
     for (const label of ["成功", "失败", "无有效结果", "暂停", "混合"]) {
       if (!globeState.routeLegend.includes(label)) {
         problems.push(`${current}: route status legend missing ${label}`);

@@ -530,6 +530,9 @@ def test_same_region_external_target_hides_loop_and_keeps_rule_entry(
     region_details = globe.get_by_test_id("globe-region-details")
     expect(region_details).to_contain_text("香港")
     expect(region_details).to_contain_text("1 台服务器")
+    expect(region_details.get_by_test_id("globe-external-node")).to_have_count(0)
+    sky.locator('[data-globe-external-marker="HK"]').click()
+    region_details = globe.get_by_test_id("globe-region-details")
     expect(region_details).to_contain_text("1 个外部节点")
     external = region_details.locator(
         '[data-globe-external-node="ext:198.51.100.12"]'
@@ -712,6 +715,9 @@ def test_keyboard_same_region_region_flag_related_line_and_escape(
     expect(globe.get_by_test_id("globe-filter-chip")).to_contain_text(
         "香港 → 香港"
     )
+    sky.focus()
+    page.keyboard.press("Escape")
+    expect(globe.get_by_test_id("globe-filter-chip")).to_contain_text("香港")
     sky.focus()
     page.keyboard.press("Escape")
     expect(globe.get_by_test_id("globe-filter-chip")).to_have_count(0)

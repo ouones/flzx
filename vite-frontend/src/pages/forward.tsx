@@ -225,6 +225,7 @@ export default function ForwardPage() {
   );
 
   const forwardListRequestSeq = useRef(0);
+  const forwardLoadRequestSeq = useRef(0);
   const invalidateForwardListRequests = useCallback(() => {
     forwardListRequestSeq.current += 1;
   }, []);
@@ -246,7 +247,11 @@ export default function ForwardPage() {
             toast.error(forwardsRes.msg || "获取规则列表失败");
           }
         }
-        if (forwardsRes.code === 0 && syncNetwork) {
+        if (
+          requestId === forwardListRequestSeq.current &&
+          forwardsRes.code === 0 &&
+          syncNetwork
+        ) {
           void reloadNetworkSnapshot();
         }
       } catch {
@@ -254,7 +259,7 @@ export default function ForwardPage() {
           toast.error("获取规则列表失败");
         }
       } finally {
-        if (lod) {
+        if (lod && requestId === forwardListRequestSeq.current) {
           setLoading(false);
         }
       }
@@ -264,6 +269,8 @@ export default function ForwardPage() {
 
   const loadData = useCallback(
     async (lod = true) => {
+      const requestId = ++forwardLoadRequestSeq.current;
+
       setLoading(lod);
       try {
         // One round trip: the lists don't depend on each other.
@@ -273,6 +280,7 @@ export default function ForwardPage() {
           refreshForwardList(false, false),
         ]);
 
+        if (requestId !== forwardLoadRequestSeq.current) return;
         if (tunnelsRes.code === 0) {
           setTunnels(tunnelsRes.data || []);
         }
@@ -290,9 +298,13 @@ export default function ForwardPage() {
 
         markPageCached(PAGE);
       } catch {
-        toast.error("加载数据失败");
+        if (requestId === forwardLoadRequestSeq.current) {
+          toast.error("加载数据失败");
+        }
       } finally {
-        setLoading(false);
+        if (requestId === forwardLoadRequestSeq.current) {
+          setLoading(false);
+        }
       }
     },
     [refreshForwardList, setAllTunnels, setNodes, setTunnels],

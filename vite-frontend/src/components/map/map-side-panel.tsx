@@ -20,6 +20,7 @@ import {
   selectionParent,
 } from "../globe/model.ts";
 
+import { regionDetailNodes } from "./map-detail.ts";
 import {
   MANAGED_REGION_STATUS_LABEL,
   managedRegionStatus,
@@ -117,17 +118,14 @@ export default function MapSidePanel({
   const selectedRegionExists = Boolean(
     selectedManagedRegion || selectedExternalRegion,
   );
+  const selectedRegionNodes = selectedRegionCode
+    ? regionDetailNodes(model, selectedRegionCode, selectedMarker)
+    : { name: "", servers: [], externalNodes: [] };
   const selectedRegionName =
-    selectedManagedRegion?.name ??
-    selectedExternalRegion?.name ??
+    selectedRegionNodes.name ||
     (selectedRegionCode ? regionName(selectedRegionCode) : "");
-  const allSelectedRegionServers = selectedManagedRegion?.servers ?? [];
-  const allSelectedRegionExternalNodes =
-    selectedExternalRegion?.externalNodes ??
-    selectedManagedRegion?.externalNodes ??
-    [];
-  const selectedRegionServers = allSelectedRegionServers;
-  const selectedRegionExternalNodes = allSelectedRegionExternalNodes;
+  const selectedRegionServers = selectedRegionNodes.servers;
+  const selectedRegionExternalNodes = selectedRegionNodes.externalNodes;
   const regionSelection = selection?.kind === "region" ? selection : null;
   const selectedRegionLines: Array<{
     line: GlobeLine;
@@ -281,7 +279,7 @@ export default function MapSidePanel({
     showSource = false,
   ) => {
     const host = node.host || node.ip || node.id;
-    const address = node.ip && node.ip !== host ? `${host} → ${node.ip}` : host;
+    const resolvedIp = node.ip && node.ip !== host ? node.ip : "";
     const portsText =
       node.ports.length > 0
         ? t("端口 {ports}", { ports: node.ports.join("、") })
@@ -295,8 +293,15 @@ export default function MapSidePanel({
         data-globe-external-node-ports={node.ports.join(",")}
         data-testid="globe-external-node"
       >
-        <div className="min-w-0 truncate font-medium text-foreground">
-          {address}
+        <div
+          className="min-w-0 break-all font-medium text-foreground"
+          data-globe-external-host={host}
+          data-globe-external-ip={resolvedIp}
+        >
+          <span>{host}</span>
+          {resolvedIp && (
+            <span data-testid="globe-external-node-ip"> → {resolvedIp}</span>
+          )}
         </div>
         <div className="mt-0.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[0.65rem] text-muted-data">
           <span>{portsText}</span>

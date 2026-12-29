@@ -33,6 +33,8 @@ export interface BuildMapRoutesOptions {
   layout?: MapMarkerLayout;
   /** Visible members used to pick a consistent anchor for mixed targets. */
   routeMembers?: (line: GlobeLine) => GlobeLineMember[];
+  /** Optional pre-filtered lines so hidden routes are not projected. */
+  lines?: readonly GlobeLine[];
   /** Legacy direct resolver, used when no shared marker layout is supplied. */
   resolveRegionPoint?: MapRegionPointResolver;
 }
@@ -177,7 +179,7 @@ export function buildMapRoutes(
 ): MapRouteGeometry[] {
   const routes: MapRouteGeometry[] = [];
 
-  for (const line of model.lines) {
+  for (const line of options.lines ?? model.lines) {
     if (line.isLoop || line.from === line.to) continue;
     const fromCoord = REGION_COORDINATES[line.from];
     const toCoord = REGION_COORDINATES[line.to];

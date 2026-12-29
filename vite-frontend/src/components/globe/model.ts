@@ -494,6 +494,51 @@ export function uniqueExternalHosts(nodes: GlobeExternalNode[]): string[] {
   );
 }
 
+function findExternalHint(
+  hints: Map<string, GlobeExternalNodeInput>,
+  ids: string[],
+  host?: string,
+  ip?: string,
+): GlobeExternalNodeInput | undefined {
+  for (const id of ids) {
+    const direct = hints.get(id);
+
+    if (direct) return direct;
+  }
+  const wantedHosts = new Set(
+    [host, ...ids]
+      .map((value) =>
+        value ? normalizeExternalHost(value.replace(/^ext:/, "").split("@")[0]) : "",
+      )
+      .filter(Boolean),
+  );
+  const wantedIps = new Set(
+    [ip, ...ids]
+      .map((value) => {
+        if (!value) return "";
+        const raw = value.replace(/^ext:/, "");
+
+        return raw.includes("@")
+          ? normalizeExternalHost(raw.split("@")[1])
+          : "";
+      })
+      .filter(Boolean),
+  );
+  const normalizedIp = normalizeExternalHost(ip);
+
+  if (normalizedIp) wantedIps.add(normalizedIp);
+
+  for (const hint of hints.values()) {
+    const hintHost = normalizeExternalHost(hint.host);
+    const hintIp = normalizeExternalHost(hint.ip);
+
+    if (hintIp && wantedIps.has(hintIp)) return hint;
+    if (hintHost && wantedHosts.has(hintHost)) return hint;
+  }
+
+  return undefined;
+}
+
 function externalNodeIdFor(host?: string, ip?: string): string {
   const hostKey = normalizeExternalHost(host);
   const ipKey = normalizeExternalHost(ip);
@@ -619,13 +664,21 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
     let externalNode: GlobeExternalNode | undefined;
 
     if (!targetManaged) {
-      const resolvedExternalId = externalId || `ext:segment:${segment.id}`;
-      const hinted = externalInputById.get(resolvedExternalId);
+      const hinted = findExternalHint(
+        externalInputById,
+        [explicitExternalId, externalNodeIdFor(segment.target?.host, segment.target?.ip)].filter(
+          Boolean,
+        ),
+        segment.target?.host,
+        segment.target?.ip,
+      );
+      const resolvedExternalId =
+        hinted?.id || externalId || `ext:segment:${segment.id}`;
       const hintedRegion = resolveRegionCode(hinted?.countryCode);
       const ip = (segment.target?.ip ?? "").trim() || (hinted?.ip ?? "").trim();
       const host =
-        (segment.target?.host ?? "").trim() ||
         (hinted?.host ?? "").trim() ||
+        (segment.target?.host ?? "").trim() ||
         ip;
 
       externalNode = externalNodeMap.get(resolvedExternalId);
@@ -744,18 +797,37 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
     lineMap.set(key, members);
   }
 
-  for (const inputNode of input.externalNodes ?? []) {
-    const node = externalNodeMap.get(inputNode.id);
+  const externalNodes = Array.from(externalNodeMap.values());
 
+  for (const inputNode of input.externalNodes ?? []) {
+    let node = externalNodeMap.get(inputNode.id);
+
+    if (!node) {
+      const nodeHost = normalizeExternalHost(inputNode.host);
+      const nodeIp = normalizeExternalHost(inputNode.ip);
+
+      node =
+        (nodeHost
+          ? externalNodes.find(
+              (candidate) =>
+                normalizeExternalHost(candidate.host) === nodeHost,
+            )
+          : undefined) ??
+        (nodeIp
+          ? externalNodes.find(
+              (candidate) => normalizeExternalHost(candidate.ip) === nodeIp,
+            )
+          : undefined) ??
+        externalNodeMap.get(externalNodeIdFor(inputNode.host, inputNode.ip));
+    }
     if (!node) continue;
     const host = (inputNode.host ?? "").trim();
+    const ip = (inputNode.ip ?? "").trim();
 
-    if (host && !node.host) {
+    if (host && (!node.host || node.host === node.ip)) {
       node.host = host;
       node.name = host;
     }
-    const ip = (inputNode.ip ?? "").trim();
-
     if (ip && !node.ip) node.ip = ip;
     if (!node.regionCode) {
       node.regionCode = resolveRegionCode(inputNode.countryCode);
@@ -772,8 +844,6 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
       }
     }
   }
-
-  const externalNodes = Array.from(externalNodeMap.values());
 
   for (const node of externalNodes) node.ports.sort((a, b) => a - b);
   externalNodes.sort((a, b) => a.id.localeCompare(b.id));

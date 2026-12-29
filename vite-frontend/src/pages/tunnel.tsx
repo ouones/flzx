@@ -302,6 +302,7 @@ export default function TunnelPage() {
   }, []);
 
   const tunnelListRequestSeq = useRef(0);
+  const tunnelLoadRequestSeq = useRef(0);
   const tunnelOrderEpochRef = useRef(0);
   const tunnelOrderRequestSeq = useRef(0);
   const tunnelNodesRequestSeq = useRef(0);
@@ -337,7 +338,11 @@ export default function TunnelPage() {
           toast.error("获取隧道列表失败");
         }
       } finally {
-        if (withLoading) {
+        if (
+          withLoading &&
+          requestId === tunnelListRequestSeq.current &&
+          orderEpoch === tunnelOrderEpochRef.current
+        ) {
           setLoading(false);
         }
       }
@@ -360,13 +365,19 @@ export default function TunnelPage() {
 
   // 加载所有数据
   const loadData = useCallback(async () => {
+    const requestId = ++tunnelLoadRequestSeq.current;
+
     setLoading(true);
     try {
       await Promise.all([refreshTunnelList(false), refreshNodes()]);
     } catch {
-      toast.error("加载数据失败");
+      if (requestId === tunnelLoadRequestSeq.current) {
+        toast.error("加载数据失败");
+      }
     } finally {
-      setLoading(false);
+      if (requestId === tunnelLoadRequestSeq.current) {
+        setLoading(false);
+      }
     }
   }, [refreshNodes, refreshTunnelList]);
 

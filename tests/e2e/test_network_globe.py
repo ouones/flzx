@@ -284,7 +284,8 @@ def test_forward_globe_dedupes_probe_identity_and_never_averages(page: Page, fro
     show_all_routes(globe)
     line = globe.locator('[data-globe-line="HK>JP"]')
     expect(line).to_be_visible()
-    expect(line).to_contain_text("2 条线路")
+    expect(line).to_contain_text("2 个结果")
+    expect(line).to_contain_text("31 条规则")
     expect(line).to_have_attribute("data-globe-line-results", "2")
     expect(line).to_have_attribute("data-globe-line-rules", "31")
 
@@ -842,13 +843,25 @@ def test_keyboard_globe_selection_escape_and_theme_switch(
     sky = globe.get_by_role("application")
     sky.focus()
     page.keyboard.press("ArrowRight")
-    page.keyboard.press("Home")
     page.keyboard.press("Escape")
     expect(globe.get_by_test_id("globe-filter-chip")).to_have_count(0)
+
+    # Home performs a full reset, including closing the all-routes switch.
+    show_all_routes(globe)
+    line.focus()
+    page.keyboard.press("Enter")
+    expect(globe.get_by_test_id("globe-filter-chip")).to_be_visible()
+    sky.focus()
+    page.keyboard.press("Home")
+    expect(globe.get_by_test_id("globe-filter-chip")).to_have_count(0)
+    expect(globe.get_by_test_id("globe-toggle-routes")).to_have_attribute(
+        "aria-pressed", "false"
+    )
 
     # Dark theme keeps the globe visible and selected states operable.
     page.get_by_role("button", name="切换到深色模式").click()
     expect(page.locator("html")).to_have_class("dark")
+    show_all_routes(globe)
     line.focus()
     page.keyboard.press("Enter")
     expect(globe.get_by_test_id("globe-filter-chip")).to_be_visible()
