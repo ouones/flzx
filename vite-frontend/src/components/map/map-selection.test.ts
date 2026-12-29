@@ -84,38 +84,28 @@ test("selection takes precedence over show all routes", () => {
   assert.equal(isMapRouteVisible(hkUs, null, true), true);
   assert.equal(isMapRouteVisible(hkJp, null, true), true);
 
-  const usDot = {
+  const usRegion = {
     kind: "region" as const,
     regionCode: "US",
-    marker: "managed" as const,
   };
 
-  assert.equal(isMapRouteVisible(hkUs, usDot, true), true);
-  assert.equal(isMapRouteVisible(hkJp, usDot, true), false);
-
-  const usDiamond = {
-    kind: "region" as const,
-    regionCode: "US",
-    marker: "external" as const,
-  };
-
+  assert.equal(isMapRouteVisible(hkUs, usRegion, true), true);
+  assert.equal(isMapRouteVisible(hkJp, usRegion, true), false);
   assert.deepEqual(
-    mapRouteVisibleMembers(hkUs, usDiamond).map((member) => member.segmentId),
-    ["hk-us-external"],
+    mapRouteVisibleMembers(hkUs, usRegion).map((member) => member.segmentId),
+    ["hk-us-managed", "hk-us-external"],
   );
-  assert.equal(isMapRouteVisible(hkUs, usDiamond, true), true);
-  assert.equal(isMapRouteVisible(hkJp, usDiamond, true), false);
 
   const nested = {
     kind: "line" as const,
     from: "HK",
     to: "US",
-    parent: usDot,
+    parent: usRegion,
   };
 
   assert.deepEqual(
     mapRouteVisibleMembers(hkUs, nested).map((member) => member.segmentId),
-    ["hk-us-managed"],
+    ["hk-us-managed", "hk-us-external"],
   );
 });
 
@@ -176,29 +166,28 @@ test("S2 shared line presentation keeps the related parent filter only when memb
   const hkJp = data.lines.find((line) => line.key === "HK>JP");
 
   assert.ok(hkUs && hkJp);
-  const usDot = {
+  const usRegion = {
     kind: "region" as const,
     regionCode: "US",
-    marker: "managed" as const,
   };
-  const related = mapLinePresentation(hkUs, usDot);
+  const related = mapLinePresentation(hkUs, usRegion);
 
   assert.equal(related.pressed, false);
   assert.equal(related.active, true);
-  assert.deepEqual(related.next, lineSelectionForFilter(hkUs, usDot));
+  assert.deepEqual(related.next, lineSelectionForFilter(hkUs, usRegion));
   assert.deepEqual(related.next, {
     kind: "line",
     from: "HK",
     to: "US",
-    parent: usDot,
+    parent: usRegion,
   });
-  assert.equal(related.summary.memberCount, 1);
+  assert.equal(related.summary.memberCount, 2);
   assert.deepEqual(
     related.members.map((member) => member.segmentId),
-    ["hk-us-managed"],
+    ["hk-us-managed", "hk-us-external"],
   );
 
-  const unrelated = mapLinePresentation(hkJp, usDot);
+  const unrelated = mapLinePresentation(hkJp, usRegion);
 
   assert.equal(unrelated.active, false);
   assert.deepEqual(unrelated.next, { kind: "line", from: "HK", to: "JP" });

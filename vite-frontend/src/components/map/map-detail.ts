@@ -1,11 +1,10 @@
 import type {
   GlobeExternalNode,
-  GlobeMarkerType,
   GlobeModel,
   GlobeServer,
 } from "../globe/model.ts";
 
-import { externalNodeHost } from "../globe/model.ts";
+import { externalNodeAddress, externalNodeHost } from "../globe/model.ts";
 import { regionName } from "../../lib/regions.ts";
 
 export interface MapRegionDetailNodes {
@@ -29,15 +28,10 @@ export interface ExternalHostGroup extends ExternalHostSummary {
   nodes: GlobeExternalNode[];
 }
 
-/**
- * Region details honour the marker type: a managed dot lists only managed
- * servers while an external diamond lists only external nodes. A plain region
- * selection still lists both groups.
- */
+/** Region details always list both managed servers and external nodes. */
 export function regionDetailNodes(
   model: GlobeModel,
   regionCode: string,
-  marker?: GlobeMarkerType,
 ): MapRegionDetailNodes {
   const managed = model.regions.find(
     (region) => region.regionCode === regionCode,
@@ -45,16 +39,15 @@ export function regionDetailNodes(
   const external = model.externalRegions.find(
     (region) => region.regionCode === regionCode,
   );
-  const servers = marker === "external" ? [] : (managed?.servers ?? []).slice();
-  const externalNodes =
-    marker === "managed"
-      ? []
-      : (external?.externalNodes ?? managed?.externalNodes ?? []).slice();
 
   return {
     name: managed?.name ?? external?.name ?? regionName(regionCode),
-    servers,
-    externalNodes,
+    servers: (managed?.servers ?? []).slice(),
+    externalNodes: (
+      external?.externalNodes ??
+      managed?.externalNodes ??
+      []
+    ).slice(),
   };
 }
 
@@ -114,15 +107,15 @@ export function externalHostGroups(
 
 /** Unique external host count across resolved branches of the same host. */
 export function externalHostCount(nodes: GlobeExternalNode[]): number {
-  const hosts = new Set<string>();
+  const addresses = new Set<string>();
 
   for (const node of nodes) {
-    const host = externalNodeHost(node);
+    const address = externalNodeAddress(node);
 
-    if (host) hosts.add(host);
+    if (address) addresses.add(address);
   }
 
-  return hosts.size;
+  return addresses.size;
 }
 
 /** Unique external hostnames with all resolved IP addresses preserved. */

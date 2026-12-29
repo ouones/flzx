@@ -23,6 +23,8 @@ import {
   globeLineRuleCount,
   globeLineSummary,
   lineSelectionForFilter,
+  globeRegionViews,
+  locatableRegionCount,
   selectionLabel,
   toggleGlobeSelection,
   uniqueExternalHostCount,
@@ -59,11 +61,10 @@ function GlobeFallbackList({
         {t("图形绘制不可用，已保留等价的地图筛选列表。")}
       </p>
       <div className="flex flex-wrap gap-1.5">
-        {model.regions.map((region) => {
+        {globeRegionViews(model).map((region) => {
           const active =
             selection?.kind === "region" &&
-            selection.regionCode === region.regionCode &&
-            !selection.marker;
+            selection.regionCode === region.regionCode;
 
           return (
             <button
@@ -75,6 +76,7 @@ function GlobeFallbackList({
                   : "border-divider text-default-700 hover:bg-default-100"
               }`}
               data-globe-fallback-region={region.regionCode}
+              data-globe-fallback-region-type={region.type}
               type="button"
               onClick={() =>
                 pick({ kind: "region", regionCode: region.regionCode })
@@ -82,32 +84,6 @@ function GlobeFallbackList({
             >
               <CountryFlag code={region.regionCode} />
               {region.name} · {region.nodeCount}
-            </button>
-          );
-        })}
-        {model.externalRegions.map((region) => {
-          const active =
-            selection?.kind === "region" &&
-            selection.regionCode === region.regionCode &&
-            !selection.marker;
-
-          return (
-            <button
-              key={`external:${region.regionCode}`}
-              aria-pressed={active}
-              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs transition-colors ${
-                active
-                  ? "border-primary bg-primary/10 font-medium text-foreground"
-                  : "border-divider text-default-700 hover:bg-default-100"
-              }`}
-              data-globe-fallback-external-region={region.regionCode}
-              type="button"
-              onClick={() =>
-                pick({ kind: "region", regionCode: region.regionCode })
-              }
-            >
-              <CountryFlag code={region.regionCode} />
-              {region.name} · {t("{count} 个主机", { count: region.hostCount })}
             </button>
           );
         })}
@@ -248,6 +224,7 @@ export function NetworkGlobe({
   );
   const unlocatedCount = unlocatedNodeCount(model);
   const externalCount = uniqueExternalHostCount(model.externalNodes);
+  const regionCount = locatableRegionCount(model);
   const heading = title ?? t("全球链路");
 
   const handleSelectionChange = (next: GlobeSelection | null) => {
@@ -301,7 +278,7 @@ export function NetworkGlobe({
               "{servers} 台服务器 · {regions} 个地区 · {external} 个外部节点",
               {
                 servers: model.servers.length,
-                regions: model.regions.length,
+                regions: regionCount,
                 external: externalCount,
               },
             )}
