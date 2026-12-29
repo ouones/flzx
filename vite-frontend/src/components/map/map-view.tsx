@@ -38,7 +38,8 @@ export default function MapView({
   size = "compact",
 }: MapViewProps) {
   const { t } = useI18n();
-  const { transform, reset } = useMapViewport();
+  const { view, transform, reset, stageRef, stageHandlers, touchAction } =
+    useMapViewport();
 
   const select = useCallback(
     (next: GlobeSelection) => {
@@ -46,6 +47,28 @@ export default function MapView({
     },
     [onSelectionChange, selection],
   );
+
+  const pickNearestRegion = (stage: HTMLDivElement, x: number, y: number) => {
+    let nearest: string | null = null;
+    let best = Infinity;
+
+    for (const button of stage.querySelectorAll<HTMLElement>(
+      "[data-globe-region]",
+    )) {
+      const rect = button.getBoundingClientRect();
+      const distance = Math.hypot(
+        x - (rect.left + rect.width / 2),
+        y - (rect.top + rect.height / 2),
+      );
+
+      if (distance < best) {
+        best = distance;
+        nearest = button.dataset.globeRegion ?? null;
+      }
+    }
+
+    return nearest;
+  };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
@@ -62,17 +85,38 @@ export default function MapView({
     <div className="grid min-w-0 md:grid-cols-[minmax(0,1fr)_17rem]">
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
       <div
+        ref={stageRef}
         aria-label={t("太平洋居中的世界地图")}
-        className={`relative w-full min-w-0 touch-none select-none overflow-hidden bg-content1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+        className={`relative w-full min-w-0 select-none overflow-hidden bg-content1 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
           size === "large"
             ? "aspect-[1000/480] max-h-[470px] min-h-[260px]"
             : "aspect-[1000/480] max-h-[320px] min-h-[220px]"
         }`}
         data-map-center={MAP_CENTER_LONGITUDE}
+        data-map-zoom={view.zoom}
         data-testid="network-map"
         role="application"
+        style={{ touchAction }}
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
         tabIndex={0}
+        {...stageHandlers}
+        onClickCapture={(event) => {
+          stageHandlers.onClickCapture(event);
+          if (event.defaultPrevented || event.detail === 0) return;
+          const target = event.target as Element | null;
+
+          if (!target?.closest("[data-globe-region]")) return;
+          const regionCode = pickNearestRegion(
+            event.currentTarget,
+            event.clientX,
+            event.clientY,
+          );
+
+          if (!regionCode) return;
+          event.preventDefault();
+          event.stopPropagation();
+          select({ kind: "region", regionCode });
+        }}
         onKeyDown={handleKeyDown}
       >
         <div
@@ -102,6 +146,7 @@ export default function MapView({
           <MapMarkersLayer
             model={model}
             selection={selection}
+            zoom={view.zoom}
             onSelectionChange={select}
           />
         </div>

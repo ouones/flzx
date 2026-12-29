@@ -14,6 +14,7 @@ import { useI18n } from "@/i18n";
 export interface MapMarkersLayerProps {
   model: GlobeModel;
   selection: GlobeSelection | null;
+  zoom?: number;
   onSelectionChange: (next: GlobeSelection) => void;
 }
 
@@ -26,6 +27,7 @@ export interface MapMarkersLayerProps {
 export default function MapMarkersLayer({
   model,
   selection,
+  zoom = 1,
   onSelectionChange,
 }: MapMarkersLayerProps) {
   const { t } = useI18n();
@@ -68,11 +70,14 @@ export default function MapMarkersLayer({
               status: statusLabel,
             })}
             aria-pressed={pressed}
-            className="group pointer-events-auto absolute flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-content1 md:h-8 md:w-8"
+            className="group pointer-events-auto absolute flex h-11 w-11 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-content1 md:h-8 md:w-8"
             data-globe-button="region"
             data-globe-marker-status={status}
             data-globe-region={region.regionCode}
-            style={position}
+            style={{
+              ...position,
+              transform: `translate(-50%, -50%) scale(${1 / zoom})`,
+            }}
             type="button"
             onBlur={() =>
               setHoveredRegionCode((current) =>
