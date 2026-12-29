@@ -178,13 +178,13 @@ export function ForwardFormModal({
                 </Select>
 
                 <Textarea
-                  description="格式: IP:端口 或 域名:端口，支持多个地址（每行一个）"
+                  description="格式: IPv4:端口 或 [IPv6]:端口，端口 1-65535，支持多个地址（每行一个）"
                   errorMessage={errors.remoteAddr}
                   isInvalid={!!errors.remoteAddr}
                   label="落地地址"
                   maxRows={6}
                   minRows={3}
-                  placeholder="请输入落地地址，多个地址用换行分隔，例如:&#10;192.168.1.100:10000&#10;[2001:db8::10]:10086&#10;test.example.com:10010"
+                  placeholder="请输入落地地址，多个地址用换行分隔，例如:&#10;192.0.2.1:443&#10;[2001:db8::1]:443"
                   value={form.remoteAddr}
                   variant="bordered"
                   onChange={(e) =>

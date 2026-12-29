@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
 	"regexp"
 	"sort"
@@ -354,7 +353,7 @@ func samePortLinkTargetIdentity(expected string, spec network.TargetSpec) bool {
 	if len(specs) != 1 || specs[0].Port <= 0 || strings.TrimSpace(specs[0].Host) == "" {
 		return false
 	}
-	return network.NormalizeTargetHost(specs[0].Host) == network.NormalizeTargetHost(spec.Host) && specs[0].Port == spec.Port
+	return normalizeForwardTargetHost(specs[0].Host) == normalizeForwardTargetHost(spec.Host) && specs[0].Port == spec.Port
 }
 
 func samePortLinkEntryAddress(expected string, entry network.Entry) bool {
@@ -366,55 +365,14 @@ func samePortLinkEntryAddress(expected string, entry network.Entry) bool {
 	if host == "" && len(entry.Addresses) > 0 {
 		host = entry.Addresses[0]
 	}
-	return network.NormalizeTargetHost(specs[0].Host) == network.NormalizeTargetHost(host) && specs[0].Port == entry.Port
+	return normalizeForwardTargetHost(specs[0].Host) == normalizeForwardTargetHost(host) && specs[0].Port == entry.Port
 }
 
 func (h *Handler) prefetchPortLinkResolutions(ctx context.Context) (map[networkResolveKey]networkResolveResult, error) {
-	forwards, err := h.repo.ListNetworkForwards(0)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	sort.SliceStable(forwards, func(i, j int) bool {
-		if forwards[i].Inx != forwards[j].Inx {
-			return forwards[i].Inx < forwards[j].Inx
-		}
-		return forwards[i].ID < forwards[j].ID
-	})
-	resolver, err := h.newNetworkResolverWithRepo(h.repo, forwards, nil)
-	if err != nil {
-		return nil, err
-	}
-	resolver.collected = make(map[networkResolveKey]networkResolveResult)
-	for _, f := range forwards {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		seen := make(map[networkResolveKey]bool)
-		for _, spec := range network.ParseTargetSpecs(f.RemoteAddr) {
-			if spec.Port <= 0 || strings.TrimSpace(spec.Host) == "" {
-				continue
-			}
-			host := network.NormalizeTargetHost(spec.Host)
-			if net.ParseIP(strings.Trim(host, "[]")) != nil {
-				continue
-			}
-			key := networkResolveKey{
-				forwardID:   f.ID,
-				ownerUserID: f.UserID,
-				host:        strings.ToLower(strings.TrimSpace(spec.Host)),
-				port:        spec.Port,
-			}
-			if seen[key] {
-				continue
-			}
-			seen[key] = true
-			_, _ = resolver.resolve(ctx, f.ID, f.UserID, spec.Host, spec.Port)
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return resolver.collected, nil
+	return map[networkResolveKey]networkResolveResult{}, nil
 }
 
 func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) {
@@ -519,7 +477,7 @@ func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) 
 					return newPortLinkRequestError("当前目标端口不存在")
 				}
 				spec := specs[targetIndex]
-				host := network.NormalizeTargetHost(spec.Host)
+				host := normalizeForwardTargetHost(spec.Host)
 				if host == "" {
 					if hasExpectedIdentity {
 						return newPortLinkRequestError("当前目标端口已变化，请重新选择目标")
@@ -623,7 +581,7 @@ func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) 
 			"upstreamTargetIndex": result.link.UpstreamTargetIndex,
 			"downstreamEntryId":   reqEntryID,
 			"downstreamForwardId": result.link.DownstreamForwardID,
-			"upstreamTarget":      network.FormatHostPort(result.upstreamHost, result.upstreamPort),
+			"upstreamTarget":      formatForwardHostPort(result.upstreamHost, result.upstreamPort),
 		}))
 		return
 	}

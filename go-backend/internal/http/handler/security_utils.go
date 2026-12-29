@@ -63,7 +63,7 @@ func validateForwardRemoteAddrBounds(addr string) error {
 		return fmt.Errorf("目标地址不能为空")
 	}
 	if len(parts) > maxForwardRemoteTargets {
-		return fmt.Errorf("目标地址数量不能超过 %d 个", maxForwardRemoteTargets)
+		return fmt.Errorf("目标地址数量超过上限 (%d)", maxForwardRemoteTargets)
 	}
 	return nil
 }
@@ -216,15 +216,20 @@ func prepareForwardForRuntimeWithOwner(forward *forwardRecord, owner *model.User
 	if owner == nil {
 		return nil, forwardRuntimeInvalidError{msg: "转发所属用户不存在"}
 	}
-	if owner.RoleID == 0 {
-		return forward, nil
-	}
-	if lookup == nil {
-		lookup = lookupForwardIPs
-	}
-	remote, err := resolveSafeRemoteAddr(forward.RemoteAddr, lookup)
+	remote, err := normalizeForwardRemoteAddr(forward.RemoteAddr)
 	if err != nil {
 		return nil, forwardRuntimeInvalidError{msg: err.Error()}
+	}
+	if owner.RoleID != 0 && !DisableSafeRemoteAddrCheckForTesting {
+		for _, target := range strings.Split(remote, ",") {
+			host, _, _, parseErr := parseForwardTarget(target)
+			if parseErr != nil {
+				return nil, forwardRuntimeInvalidError{msg: parseErr.Error()}
+			}
+			if !isPublicForwardIP(net.ParseIP(host)) {
+				return nil, forwardRuntimeInvalidError{msg: fmt.Sprintf("普通用户的目标地址 %q 不允许指向本机、内网或特殊用途地址", target)}
+			}
+		}
 	}
 	copy := *forward
 	copy.RemoteAddr = remote

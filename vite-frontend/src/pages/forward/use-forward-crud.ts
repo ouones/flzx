@@ -22,7 +22,10 @@ import { invalidatePageCache } from "@/hooks/use-cached-state";
 import { resolveForwardAddressAction } from "@/pages/forward/address";
 import { buildForwardDiagnosisFallbackResult } from "@/pages/forward/diagnosis";
 import { hasForwardFlow } from "@/pages/forward/forward-views";
-import { isForwardTarget } from "@/pages/forward/import-format";
+import {
+  forwardTargetError,
+  normalizeForwardRemoteAddrInput,
+} from "@/pages/forward/target-format";
 import { FORWARD_ORDER_KEY } from "@/pages/forward/order";
 import {
   formatPortRanges,
@@ -256,17 +259,19 @@ export function useForwardCrud({
       }
     }
 
-    if (!form.remoteAddr.trim()) {
+    const remoteAddrLines = form.remoteAddr
+      .split(/[\r\n]+/)
+      .map((addr) => addr.trim())
+      .filter((addr) => addr);
+
+    if (remoteAddrLines.length === 0) {
       newErrors.remoteAddr = "请输入落地地址";
     } else {
-      const addresses = form.remoteAddr
-        .split("\n")
-        .map((addr) => addr.trim())
-        .filter((addr) => addr);
+      for (let i = 0; i < remoteAddrLines.length; i++) {
+        const error = forwardTargetError(remoteAddrLines[i]);
 
-      for (let i = 0; i < addresses.length; i++) {
-        if (!isForwardTarget(addresses[i])) {
-          newErrors.remoteAddr = `第${i + 1}行地址格式错误`;
+        if (error) {
+          newErrors.remoteAddr = `第${i + 1}行：${error}`;
           break;
         }
       }
@@ -451,11 +456,9 @@ export function useForwardCrud({
     setSubmitLoading(true);
     try {
       const trimmedName = form.name.trim();
-      const processedRemoteAddr = form.remoteAddr
-        .split("\n")
-        .map((addr) => addr.trim())
-        .filter((addr) => addr)
-        .join(",");
+      const processedRemoteAddr = normalizeForwardRemoteAddrInput(
+        form.remoteAddr,
+      );
 
       const addressCount = processedRemoteAddr.split(",").length;
       const prevMaxId = forwards.reduce((max, f) => Math.max(max, f.id), 0);

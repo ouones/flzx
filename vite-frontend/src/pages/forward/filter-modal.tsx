@@ -100,7 +100,7 @@ export function ForwardFilterModal({
 
                 <Input
                   label="目标地址或端口 (模糊)"
-                  placeholder="请输入目标IP、域名或端口"
+                  placeholder="请输入目标 IP 或端口"
                   value={searchParams.remoteAddr}
                   variant="bordered"
                   onChange={(e) =>

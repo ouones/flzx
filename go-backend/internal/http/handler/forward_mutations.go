@@ -145,10 +145,12 @@ func (h *Handler) forwardCreate(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSON(w, response.ErrDefault(err.Error()))
 		return
 	}
-	if err := validateForwardRemoteAddrBounds(remoteAddr); err != nil {
+	normalizedRemoteAddr, err := normalizeForwardRemoteAddr(remoteAddr)
+	if err != nil {
 		response.WriteJSON(w, response.ErrDefault(err.Error()))
 		return
 	}
+	remoteAddr = normalizedRemoteAddr
 	if _, err := h.prepareForwardForRuntime(&forwardRecord{UserID: userID, RemoteAddr: remoteAddr}); err != nil {
 		writeForwardError(w, "forward.create.target", err)
 		return

@@ -48,11 +48,11 @@ func TestForwardTargetLabelPersistsAcrossRestartAndScopesByTarget(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	first := seedTargetLabelForward(t, r, "first", "198.51.100.160:20001,198.51.100.160:20002,example.com:443")
+	first := seedTargetLabelForward(t, r, "first", "198.51.100.160:20001,198.51.100.160:20002,198.51.100.161:443")
 	second := seedTargetLabelForward(t, r, "second", "198.51.100.160:20001")
 	firstLabel := createTargetLabel(t, r, first, "198.51.100.160", 20002)
 	secondLabel := createTargetLabel(t, r, second, "198.51.100.160", 20001)
-	domainLabel := createTargetLabel(t, r, first, "example.com", 443)
+	domainLabel := createTargetLabel(t, r, first, "198.51.100.161", 443)
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -90,12 +90,12 @@ func TestForwardTargetLabelCleanupOnForwardChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	up := seedTargetLabelForward(t, r, "multi", "198.51.100.160:20001,example.com:443,198.51.100.160:20002")
-	keep := createTargetLabel(t, r, up, "example.com", 443)
+	up := seedTargetLabelForward(t, r, "multi", "198.51.100.160:20001,198.51.100.161:443,198.51.100.160:20002")
+	keep := createTargetLabel(t, r, up, "198.51.100.161", 443)
 	removed := createTargetLabel(t, r, up, "198.51.100.160", 20002)
 
 	// Renaming only keeps every label.
-	if err := r.UpdateForward(up, "renamed", 1, "198.51.100.160:20001,example.com:443,198.51.100.160:20002", "round", 2, 0, 0, 0); err != nil {
+	if err := r.UpdateForward(up, "renamed", 1, "198.51.100.160:20001,198.51.100.161:443,198.51.100.160:20002", "round", 2, 0, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	if rows := listTargetLabels(t, r); len(rows) != 2 {
@@ -103,7 +103,7 @@ func TestForwardTargetLabelCleanupOnForwardChanges(t *testing.T) {
 	}
 
 	// Reordering the configured targets keeps labels bound to host+port.
-	if err := r.UpdateForward(up, "renamed", 1, "198.51.100.160:20002,198.51.100.160:20001,example.com:443", "round", 3, 0, 0, 0); err != nil {
+	if err := r.UpdateForward(up, "renamed", 1, "198.51.100.160:20002,198.51.100.160:20001,198.51.100.161:443", "round", 3, 0, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	rows := listTargetLabels(t, r)
@@ -119,7 +119,7 @@ func TestForwardTargetLabelCleanupOnForwardChanges(t *testing.T) {
 	if len(rows) != 1 || rows[0].ID != removed.ID {
 		t.Fatalf("expected only unchanged target label to remain, got %+v", rows)
 	}
-	if err := r.UpdateForward(up, "renamed", 1, "198.51.100.160:20002,198.51.100.160:20001,example.com:443", "round", 5, 0, 0, 0); err != nil {
+	if err := r.UpdateForward(up, "renamed", 1, "198.51.100.160:20002,198.51.100.160:20001,198.51.100.161:443", "round", 5, 0, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	rows = listTargetLabels(t, r)
@@ -128,13 +128,13 @@ func TestForwardTargetLabelCleanupOnForwardChanges(t *testing.T) {
 	}
 
 	// Removing a target clears its label as well.
-	if err := r.UpdateForward(up, "renamed", 1, "198.51.100.160:20001,example.com:443", "round", 6, 0, 0, 0); err != nil {
+	if err := r.UpdateForward(up, "renamed", 1, "198.51.100.160:20001,198.51.100.161:443", "round", 6, 0, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	if rows := listTargetLabels(t, r); len(rows) != 0 {
 		t.Fatalf("removed target label should be cleared, got %+v", rows)
 	}
-	createTargetLabel(t, r, up, "example.com", 443)
+	createTargetLabel(t, r, up, "198.51.100.161", 443)
 
 	// Deleting the rule clears its labels.
 	if err := r.DeleteForwardCascade(up); err != nil {
@@ -223,7 +223,7 @@ func TestForwardTargetLabelMethodsGuardUninitializedRepository(t *testing.T) {
 	if _, err := nilRepo.ListNetworkForwardTargetLabels(nil); !errors.Is(err, ErrRepositoryNotInitialized) {
 		t.Fatalf("expected not initialized error, got %v", err)
 	}
-	if _, err := nilRepo.FindForwardTargetLabel(1, "example.com", 443); !errors.Is(err, ErrRepositoryNotInitialized) {
+	if _, err := nilRepo.FindForwardTargetLabel(1, "198.51.100.161", 443); !errors.Is(err, ErrRepositoryNotInitialized) {
 		t.Fatalf("expected not initialized error, got %v", err)
 	}
 	if err := nilRepo.CreateForwardTargetLabel(&model.ForwardTargetLabel{}); !errors.Is(err, ErrRepositoryNotInitialized) {

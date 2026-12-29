@@ -252,12 +252,12 @@ type latencyContractFixture struct {
 	aliceTunnel2 int64
 	udpTunnel    int64
 
-	aliceFwd       int64
-	aliceFwd2      int64
-	bobFwd         int64
-	adminFwd       int64
-	udpFwd         int64
-	adminDomainFwd int64
+	aliceFwd     int64
+	aliceFwd2    int64
+	bobFwd       int64
+	adminFwd     int64
+	udpFwd       int64
+	adminFwdIPv6 int64
 
 	aliceSegID       string
 	aliceSeg2ID      string
@@ -349,7 +349,7 @@ func newLatencyContractFixture(t *testing.T) *latencyContractFixture {
 	bobFwd := insertForward(3, "bob", "bob hk -> jp", bobTunnel, "198.51.100.8:22001")
 	adminFwd := insertForward(1, "admin_user", "shared jp -> us", adminTunnel, "203.0.113.9:443")
 	udpFwd := insertForward(2, "alice", "alice udp only", udpTunnel, "203.0.113.50:53")
-	adminDomainFwd := insertForward(1, "admin_user", "admin domain target", adminTunnel, "localhost:443")
+	adminFwdIPv6 := insertForward(1, "admin_user", "admin ipv6 target", adminTunnel, "[2001:db8::9]:443")
 
 	insertPort := func(forwardID, nodeID int64, port int) {
 		if err := r.DB().Exec(`INSERT INTO forward_port(forward_id, node_id, port) VALUES(?, ?, ?)`, forwardID, nodeID, port).Error; err != nil {
@@ -361,7 +361,7 @@ func newLatencyContractFixture(t *testing.T) *latencyContractFixture {
 	insertPort(udpFwd, nodeA, 31003)
 	insertPort(bobFwd, nodeB, 31002)
 	insertPort(adminFwd, nodeJP, 22001)
-	insertPort(adminDomainFwd, nodeJP, 22002)
+	insertPort(adminFwdIPv6, nodeJP, 22002)
 
 	adminToken, err := authtest.Session(r, 1, secret)
 	if err != nil {
@@ -400,7 +400,7 @@ func newLatencyContractFixture(t *testing.T) *latencyContractFixture {
 		adminToken: adminToken, aliceToken: aliceToken, bobToken: bobToken,
 		nodeA: nodeA, nodeB: nodeB, nodeJP: nodeJP,
 		aliceTunnel: aliceTunnel, aliceTunnel2: aliceTunnel2, udpTunnel: udpTunnel,
-		aliceFwd: aliceFwd, aliceFwd2: aliceFwd2, bobFwd: bobFwd, adminFwd: adminFwd, udpFwd: udpFwd, adminDomainFwd: adminDomainFwd,
+		aliceFwd: aliceFwd, aliceFwd2: aliceFwd2, bobFwd: bobFwd, adminFwd: adminFwd, udpFwd: udpFwd, adminFwdIPv6: adminFwdIPv6,
 		secrets: secrets, stops: stops,
 	}
 	f.aliceSegID = fmt.Sprintf("f%d-n%d-p31001-t0-ip:198.51.100.8:22001", aliceFwd, nodeA)
@@ -789,38 +789,36 @@ func TestForwardNetworkLatencyOfflineLateResponseAndDNSTarget(t *testing.T) {
 		}
 	})
 
-	t.Run("valid DNS target remains probeable", func(t *testing.T) {
+	t.Run("IPv6 target remains probeable", func(t *testing.T) {
 		f := newLatencyContractFixture(t)
-		f.controller.set(f.secrets[f.nodeJP], "127.0.0.1:443", latencyMockBehavior{mode: "ok", latency: 6})
+		f.controller.set(f.secrets[f.nodeJP], "2001:db8::9:443", latencyMockBehavior{mode: "ok", latency: 6})
 		adminSnapshot := f.snapshot(t, f.adminToken)
 		segments := adminSnapshot["segments"].([]interface{})
-		domainSegID := ""
-		domainIP := ""
+		v6SegID := ""
+		v6IP := ""
 		for _, raw := range segments {
 			seg := raw.(map[string]interface{})
-			if contractValueAsInt64(seg["forwardId"]) != f.adminDomainFwd {
+			if contractValueAsInt64(seg["forwardId"]) != f.adminFwdIPv6 {
 				continue
 			}
 			target := seg["target"].(map[string]interface{})
 			ip, _ := target["ip"].(string)
-			if ip == "127.0.0.1" || domainSegID == "" {
-				domainSegID = seg["id"].(string)
-				domainIP = ip
-				if ip == "127.0.0.1" {
-					break
-				}
+			if ip != "" {
+				v6SegID = seg["id"].(string)
+				v6IP = ip
+				break
 			}
 		}
-		if domainSegID == "" || domainIP == "" {
-			t.Fatalf("admin domain forward did not resolve to a segment")
+		if v6SegID == "" || v6IP != "2001:db8::9" {
+			t.Fatalf("admin IPv6 forward did not produce a target segment: %v", segments)
 		}
-		f.controller.set(f.secrets[f.nodeJP], domainIP+":443", latencyMockBehavior{mode: "ok", latency: 6})
-		code, payload := f.refresh(t, f.adminToken, f.adminDomainFwd, domainSegID, adminSnapshot["revision"].(string))
+		f.controller.set(f.secrets[f.nodeJP], v6IP+":443", latencyMockBehavior{mode: "ok", latency: 6})
+		code, payload := f.refresh(t, f.adminToken, f.adminFwdIPv6, v6SegID, adminSnapshot["revision"].(string))
 		if code != 0 || payload == nil {
-			t.Fatalf("DNS resolved target refresh failed: code=%d payload=%v", code, payload)
+			t.Fatalf("IPv6 target refresh failed: code=%d payload=%v", code, payload)
 		}
 		if got := payload["result"].(map[string]interface{}); got["status"] != "ok" || got["latencyMs"] != float64(6) {
-			t.Fatalf("unexpected DNS target result: %v", got)
+			t.Fatalf("unexpected IPv6 target result: %v", got)
 		}
 	})
 }

@@ -5,13 +5,18 @@ import {
   addressHost,
   formatInAddress,
   formatRemoteAddress,
+  normalizeForwardTargets,
   resolveForwardAddressAction,
+  splitForwardTargets,
+  targetIdentityKey,
+  validateForwardTargets,
 } from "./address.ts";
 
 test("addressHost extracts hosts without changing copy text", () => {
   assert.equal(addressHost("203.0.113.10:31001"), "203.0.113.10");
   assert.equal(addressHost("[2001:db8::1]:443"), "2001:db8::1");
-  assert.equal(addressHost("Node.Example.com:443"), "node.example.com");
+  assert.equal(addressHost("198.51.100.8:443"), "198.51.100.8");
+  assert.equal(addressHost("[2001:DB8::1]:443"), "2001:db8::1");
   assert.equal(addressHost("2001:db8::1"), "2001:db8::1");
 });
 
@@ -57,4 +62,39 @@ test("copy actions keep only original address and port", () => {
   );
   assert.equal(formatInAddress("203.0.113.10", 31001), "203.0.113.10:31001");
   assert.equal(formatRemoteAddress("[2001:db8::1]:443"), "[2001:db8::1]:443");
+});
+
+test("target validation and normalization reject domains and invalid ports", () => {
+  assert.equal(validateForwardTargets("192.0.2.1:443"), null);
+  assert.equal(
+    validateForwardTargets("[2001:db8::1]:443\n192.0.2.1:443"),
+    null,
+  );
+  assert.equal(
+    normalizeForwardTargets("192.0.2.1:443,[2001:DB8::1]:443"),
+    "192.0.2.1:443,[2001:db8::1]:443",
+  );
+  assert.equal(
+    normalizeForwardTargets("[::ffff:192.0.2.1]:80"),
+    "192.0.2.1:80",
+  );
+  for (const bad of [
+    "example.org:443",
+    "192.0.2.1",
+    "[2001:db8::1]",
+    "2001:db8::1:443",
+    "192.0.2.1:0",
+    "192.0.2.1:65536",
+    "[192.0.2.1]:80",
+    "999.1.1.1:80",
+  ]) {
+    assert.ok(validateForwardTargets(bad), bad);
+    assert.equal(normalizeForwardTargets(bad), null, bad);
+  }
+  assert.ok(validateForwardTargets("192.0.2.1:443,example.org:443"));
+  assert.deepEqual(splitForwardTargets("192.0.2.1:443\n2001:db8::1:443"), [
+    "192.0.2.1:443",
+    "2001:db8::1:443",
+  ]);
+  assert.equal(targetIdentityKey("[2001:DB8::1]:443"), "[2001:db8::1]:443");
 });

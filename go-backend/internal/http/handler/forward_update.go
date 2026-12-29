@@ -103,10 +103,12 @@ func (h *Handler) forwardUpdate(w http.ResponseWriter, r *http.Request) {
 	if remoteAddr == "" {
 		remoteAddr = forward.RemoteAddr
 	}
-	if err := validateForwardRemoteAddrBounds(remoteAddr); err != nil {
+	normalizedRemoteAddr, err := normalizeForwardRemoteAddr(remoteAddr)
+	if err != nil {
 		response.WriteJSON(w, response.ErrDefault(err.Error()))
 		return
 	}
+	remoteAddr = normalizedRemoteAddr
 	if _, err := h.prepareForwardForRuntime(&forwardRecord{UserID: forward.UserID, RemoteAddr: remoteAddr}); err != nil {
 		writeForwardError(w, "forward.update.target", err)
 		return

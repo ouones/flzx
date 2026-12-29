@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"errors"
-	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -500,56 +499,24 @@ func TestNetworkRefreshProtectsExpensiveWorkBeforeGraphAndDNS(t *testing.T) {
 	svc.manualMu.Unlock()
 }
 
-func TestNetworkSnapshotContextCancellationStopsDNSWithoutDroppingGrace(t *testing.T) {
+func TestNetworkSnapshotContextCancellationStopsWithoutTouchingStoredTargets(t *testing.T) {
 	f := newNetworkDomainFixture(t)
-	f.addForward(2, "alice_domain", "cancel domain", f.tunnelHK, "cancel.example:22001", f.nodeHK, 34001)
-	f.setLookup(func(string) ([]net.IP, error) {
-		return []net.IP{net.ParseIP("198.51.100.8")}, nil
-	})
-	if _, err := f.h.buildNetworkSnapshotContext(context.Background(), 2, 1, nil); err != nil {
-		t.Fatalf("initial snapshot: %v", err)
-	}
-	f.h.realmDNS.mu.Lock()
-	_, cached := f.h.realmDNS.recent["cancel.example"]
-	f.h.realmDNS.mu.Unlock()
-	if !cached {
-		t.Fatal("expected grace DNS entry before cancellation")
-	}
+	forwardID := f.addForward(2, "alice_domain", "cancel ip", f.tunnelHK, "198.51.100.8:22001", f.nodeHK, 34001)
+	lookup := &controlledLookup{}
+	f.setLookup(lookup.lookup)
 
-	started := make(chan struct{})
-	release := make(chan struct{})
-	var once sync.Once
-	f.setLookup(func(string) ([]net.IP, error) {
-		once.Do(func() { close(started) })
-		<-release
-		return []net.IP{net.ParseIP("198.51.100.8")}, nil
-	})
+	// An already-canceled context stops immediately and still leaves stored targets untouched.
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() {
-		_, err := f.h.buildNetworkSnapshotContext(ctx, 2, 1, nil)
-		done <- err
-	}()
-	select {
-	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("DNS lookup did not start")
-	}
 	cancel()
-	select {
-	case err := <-done:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("expected context cancellation, got %v", err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("snapshot did not stop promptly after cancellation")
+	if _, err := f.h.buildNetworkSnapshotContext(ctx, 2, 1, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context cancellation, got %v", err)
 	}
-	close(release)
-	f.h.realmDNS.mu.Lock()
-	_, cached = f.h.realmDNS.recent["cancel.example"]
-	f.h.realmDNS.mu.Unlock()
-	if !cached {
-		t.Fatal("canceled DNS lookup dropped validated grace answer")
+	var stored string
+	if err := f.h.repo.DB().Raw(`SELECT remote_addr FROM forward WHERE id = ?`, forwardID).Row().Scan(&stored); err != nil || stored != "198.51.100.8:22001" {
+		t.Fatalf("canceled snapshot rewrote stored target: %q err=%v", stored, err)
+	}
+	if _, err := f.h.buildNetworkSnapshotContext(context.Background(), 2, 1, nil); err != nil {
+		t.Fatalf("snapshot: %v", err)
 	}
 }
 

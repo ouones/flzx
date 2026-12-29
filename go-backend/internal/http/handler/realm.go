@@ -170,7 +170,14 @@ func (h *Handler) realmNodeEndpoints(nodeID int64, opts realmRenderOptions) ([]k
 		}
 		fps := portsByForward[prepared.ID]
 		receive, send := repo.NormalizeForwardProxyProtocol(prepared.ProxyProtocol, prepared.ProxyProtocolReceive, prepared.ProxyProtocolSend)
-		remotes := splitRemoteTargets(prepared.RemoteAddr)
+		remotes, targetErr := forwardTargets(prepared.RemoteAddr)
+		if targetErr != nil {
+			if f.ID == opts.requiredForwardID {
+				return nil, nil, forwardRuntimeInvalidError{msg: targetErr.Error()}
+			}
+			log.Printf("realm render skipped invalid forward node_id=%d forward_id=%d", nodeID, f.ID)
+			continue
+		}
 		ipHash := realmIPHash(prepared.Strategy)
 		iface := strings.TrimSpace(node.InterfaceName)
 
