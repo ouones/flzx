@@ -29,17 +29,6 @@ import { GripVertical, LayoutGrid, List, Table2 } from "lucide-react";
 import { validTunnelPreview, validTunnelPreviews } from "@/api/batches";
 import { BatchActionResultModal } from "@/components/batch-action-result-modal";
 import { GeoAttribution } from "@/components/country";
-import { NetworkGlobe } from "@/components/globe/network-globe";
-import {
-  buildGlobeModel,
-  selectionMatchesTunnelIds,
-} from "@/components/globe/model";
-import { useGlobeSelection } from "@/components/globe/use-globe-selection";
-import { useNetworkSnapshot } from "@/hooks/use-network-snapshot";
-import {
-  snapshotNeedsSyncForAnyTunnel,
-  snapshotReferencesTunnel,
-} from "@/utils/network-snapshot-sync";
 import { useVisiblePolling } from "@/hooks/use-visible-polling";
 import { Checkbox } from "@/shadcn-bridge/heroui/checkbox";
 import { Chip } from "@/shadcn-bridge/heroui/chip";
@@ -134,8 +123,6 @@ export default function TunnelPage() {
   const { t: tr } = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
-  const { snapshot: networkSnapshot, reload: reloadNetworkSnapshot } =
-    useNetworkSnapshot();
   const [loading, setLoading] = useState(true);
   const [tunnels, setTunnels] = useCachedState<Tunnel[]>(PAGE, "tunnels", []);
   const [tunnelOrder, setTunnelOrder] = useCachedState<number[]>(
@@ -168,32 +155,6 @@ export default function TunnelPage() {
       navigate(location.pathname, { replace: true });
     }
   }, [location.pathname, location.state, navigate, setSearchKeyword]);
-
-  const globeModel = useMemo(
-    () =>
-      buildGlobeModel({
-        servers: (networkSnapshot?.nodes ?? []).map((node) => ({
-          id: node.id,
-          name: node.name,
-          status: node.status,
-          countryCode: node.countryCode,
-          countrySource: node.countrySource,
-        })),
-        externalNodes: networkSnapshot?.externalNodes ?? [],
-        segments: networkSnapshot?.segments ?? [],
-        results: networkSnapshot?.results ?? {},
-      }),
-    [networkSnapshot],
-  );
-  const { globeSelection: activeGlobeSelection, setGlobeSelection } =
-    useGlobeSelection(globeModel, Boolean(networkSnapshot));
-  const globeTunnelIds = useMemo(
-    () =>
-      activeGlobeSelection
-        ? selectionMatchesTunnelIds(globeModel, activeGlobeSelection)
-        : null,
-    [activeGlobeSelection, globeModel],
-  );
 
   // 模态框状态
   const [modalOpen, setModalOpen] = useState(false);
@@ -517,10 +478,6 @@ export default function TunnelPage() {
     setDeleteLoading(true);
     try {
       const deletingTunnelId = tunnelToDelete.id;
-      const shouldSyncSnapshot = snapshotReferencesTunnel(
-        networkSnapshot,
-        deletingTunnelId,
-      );
       const response = await deleteTunnelWithForwards({
         id: deletingTunnelId,
         previewVersion: tunnelDeletePreview.previewVersion,
@@ -563,7 +520,6 @@ export default function TunnelPage() {
           return next;
         });
         resetDeleteState();
-        if (shouldSyncSnapshot) void reloadNetworkSnapshot();
       } else if (response.code === 409) {
         toast.error(response.msg);
         setDeleteModalOpen(false);
@@ -638,10 +594,6 @@ export default function TunnelPage() {
         type: 1,
         inIp: inIpString,
       };
-      const editedTunnelId = isEdit ? form.id : undefined;
-      const shouldSyncSnapshot =
-        editedTunnelId !== undefined &&
-        snapshotReferencesTunnel(networkSnapshot, editedTunnelId);
       const response = isEdit
         ? await updateTunnel(data)
         : await createTunnel(data);
@@ -650,7 +602,6 @@ export default function TunnelPage() {
         toast.success(isEdit ? "更新成功" : "创建成功");
         setModalOpen(false);
         await refreshTunnelList(false);
-        if (shouldSyncSnapshot) void reloadNetworkSnapshot();
       } else {
         toast.error(response.msg || (isEdit ? "更新失败" : "创建失败"));
       }
@@ -965,10 +916,6 @@ export default function TunnelPage() {
       percent: 30,
     });
     const deletingTunnelIds = [...selectedTunnelIdList];
-    const shouldSyncSnapshot = snapshotNeedsSyncForAnyTunnel(
-      networkSnapshot,
-      deletingTunnelIds,
-    );
 
     try {
       const res = await batchDeleteTunnelsWithForwards({
@@ -989,7 +936,6 @@ export default function TunnelPage() {
       });
 
       if (res.code === 0) {
-        if (shouldSyncSnapshot) void reloadNetworkSnapshot();
         const result = res.data;
         const warningCount = result?.warnings?.length ?? 0;
 
@@ -1049,10 +995,6 @@ export default function TunnelPage() {
   const handleBatchRedeploy = async () => {
     if (selectedIds.size === 0) return;
     const redeployingIds = Array.from(selectedIds);
-    const shouldSyncSnapshot = snapshotNeedsSyncForAnyTunnel(
-      networkSnapshot,
-      redeployingIds,
-    );
 
     setBatchLoading(true);
     setBatchProgress({
@@ -1064,7 +1006,6 @@ export default function TunnelPage() {
       const res = await batchRedeployTunnels(redeployingIds);
 
       if (res.code === 0) {
-        if (shouldSyncSnapshot) void reloadNetworkSnapshot();
         const result = res.data;
         const pending = result.pendingCount ?? 0;
         const summary = `成功 ${result.successCount} 项，待同步 ${pending} 项，失败 ${result.failCount} 项`;
@@ -1125,20 +1066,12 @@ export default function TunnelPage() {
     }),
   );
 
-  const globeFilteredTunnels = useMemo(
-    () =>
-      globeTunnelIds
-        ? tunnels.filter((tunnel) => globeTunnelIds.has(tunnel.id))
-        : tunnels,
-    [globeTunnelIds, tunnels],
-  );
-
   // 根据排序顺序获取隧道列表
   const sortedTunnels = useMemo((): Tunnel[] => {
     if (!tunnels || tunnels.length === 0) return [];
 
     const nameLookup = new Map(nodes.map((n) => [n.id, n.name] as const));
-    let filteredTunnels = globeFilteredTunnels;
+    let filteredTunnels = tunnels;
 
     if (statusFilter !== "all") {
       filteredTunnels = filteredTunnels.filter((t) =>
@@ -1192,14 +1125,7 @@ export default function TunnelPage() {
     }
 
     return sortedByDb;
-  }, [
-    tunnels,
-    tunnelOrder,
-    searchKeyword,
-    statusFilter,
-    nodes,
-    globeFilteredTunnels,
-  ]);
+  }, [tunnels, tunnelOrder, searchKeyword, statusFilter, nodes]);
 
   const sortableTunnelIds = useMemo(
     () => sortedTunnels.map((t) => t.id),
@@ -1417,15 +1343,14 @@ export default function TunnelPage() {
   const isSearching =
     searchKeyword.trim() !== "" ||
     statusFilter !== "all" ||
-    groupMode !== "none" ||
-    activeGlobeSelection !== null;
+    groupMode !== "none";
   const addAction = { key: "add", label: tr("新建隧道"), onPress: handleAdd };
   const sheetTunnel = tunnels.find((t) => t.id === sheetTunnelId) ?? null;
 
   const statusCounts = {
-    all: globeFilteredTunnels.length,
-    ok: globeFilteredTunnels.filter((t) => t.status === 1).length,
-    bad: globeFilteredTunnels.filter((t) => t.status !== 1).length,
+    all: tunnels.length,
+    ok: tunnels.filter((t) => t.status === 1).length,
+    bad: tunnels.filter((t) => t.status !== 1).length,
   };
 
   const effectiveGroupMode: TunnelGroupMode =
@@ -1678,14 +1603,6 @@ export default function TunnelPage() {
         />
       )}
 
-      <NetworkGlobe
-        className="mb-3"
-        model={globeModel}
-        pageKey="tunnel"
-        scope={networkSnapshot?.scope}
-        selection={activeGlobeSelection}
-        onSelectionChange={setGlobeSelection}
-      />
       <GeoAttribution className="mt-1" />
 
       {batchProgress.active && (
@@ -1714,23 +1631,15 @@ export default function TunnelPage() {
         />
       ) : sortedTunnels.length === 0 ? (
         <EmptyHint
-          action={
-            activeGlobeSelection
-              ? {
-                  key: "clear-globe",
-                  label: tr("清除地图条件"),
-                  onPress: () => setGlobeSelection(null),
-                }
-              : {
-                  key: "reset",
-                  label: tr("清空条件"),
-                  onPress: () => {
-                    setSearchKeyword("");
-                    setStatusFilter("all");
-                    setGroupMode("none");
-                  },
-                }
-          }
+          action={{
+            key: "reset",
+            label: tr("清空条件"),
+            onPress: () => {
+              setSearchKeyword("");
+              setStatusFilter("all");
+              setGroupMode("none");
+            },
+          }}
           text={tr("没有匹配的隧道")}
         />
       ) : viewMode === "table" ? (
