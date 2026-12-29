@@ -545,22 +545,6 @@ test("locatable managed and external-only regions are selectable as whole region
     true,
   );
   assert.equal(
-    isGlobeSelectionValid(model, {
-      kind: "region",
-      regionCode: "JP",
-      marker: "external",
-    }),
-    true,
-  );
-  assert.equal(
-    isGlobeSelectionValid(model, {
-      kind: "region",
-      regionCode: "JP",
-      marker: "managed",
-    }),
-    true,
-  );
-  assert.equal(
     isGlobeSelectionValid(model, { kind: "region", regionCode: "HK" }),
     true,
   );
@@ -1039,15 +1023,6 @@ test("whole-region filters aggregate managed and external members and keep line 
   assert.equal(regionAll.memberCount, 2);
   assert.equal(regionAll.independentCount, 2);
   assert.equal(regionAll.status, "multiple");
-
-  const usWithLegacyMarker = globeLineSummary(line, {
-    kind: "region",
-    regionCode: "US",
-    marker: "managed",
-  });
-
-  assert.equal(usWithLegacyMarker.memberCount, 2);
-  assert.equal(usWithLegacyMarker.independentCount, 2);
 
   const hkRegion = globeLineSummary(line, {
     kind: "region",

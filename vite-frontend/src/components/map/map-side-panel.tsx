@@ -81,7 +81,7 @@ function selectionSelectValue(selection: GlobeSelection | null): string {
 
 /**
  * Right-hand panel entry point: selector, collapsible region groups, region
- * and marker details, and the hierarchical line detail with parent return.
+ * details, and the hierarchical line detail with parent return.
  */
 function MapSidePanel({
   model,
