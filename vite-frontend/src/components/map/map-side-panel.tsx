@@ -39,7 +39,6 @@ import { useI18n } from "@/i18n";
 import { countryDisplayName, regionName } from "@/lib/regions";
 import { MAX_GLOBE_DETAIL_MEMBERS } from "@/lib/render-limit";
 import { formatHostPort } from "@/pages/forward/path-view";
-import { getRoleId } from "@/utils/session";
 
 export interface MapSidePanelProps {
   model: GlobeModel;
@@ -93,7 +92,7 @@ function MapSidePanel({
 }: MapSidePanelProps) {
   const { t } = useI18n();
   const navigate = useNavigate();
-  const canOpenServerPage = getRoleId() === 0;
+  const canOpenServerPage = true;
   const [regionGroupOpen, setRegionGroupOpen] = useState(true);
   const regionViews = useMemo(() => globeRegionViews(model), [model]);
   const selectedRegionCode =

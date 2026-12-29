@@ -6,7 +6,7 @@ import type {
 import type {
   Forward,
   ForwardGroupCollapsedMap,
-  ForwardUserGroup,
+  ForwardTunnelGroup,
 } from "@/pages/forward/types";
 
 import { DndContext, pointerWithin } from "@dnd-kit/core";
@@ -389,8 +389,6 @@ export function ForwardCompactListView({
 
 export function ForwardGroupedListView({
   groupedForwards,
-  isAdmin,
-  tokenUserId,
   collapsedTunnelGroups,
   sensors,
   selectMode,
@@ -401,102 +399,63 @@ export function ForwardGroupedListView({
   onToggleSelect,
   onToggleService,
 }: {
-  groupedForwards: ForwardUserGroup[];
-  isAdmin: boolean;
-  tokenUserId: number | null;
+  groupedForwards: ForwardTunnelGroup[];
   collapsedTunnelGroups: ForwardGroupCollapsedMap;
   sensors: SensorDescriptor<SensorOptions>[];
   selectMode: boolean;
   selectedIds: Set<number>;
   onDragEnd: (event: DragEndEvent) => void;
-  onToggleGroupCollapsed: (userId: number, tunnelKey: string) => void;
+  onToggleGroupCollapsed: (tunnelKey: string) => void;
   onOpenSheet: (forwardId: number) => void;
   onToggleSelect: (forwardId: number) => void;
   onToggleService: (forward: Forward) => Promise<void>;
 }) {
-  const { t: tr } = useI18n();
-
   return (
     <div className="space-y-5 pt-1 sm:space-y-4">
-      {groupedForwards.map((group) => {
-        const isSelfGroup =
-          isAdmin && tokenUserId !== null && group.userId === tokenUserId;
-        const groupForwardCount = group.tunnels.reduce(
-          (total, tunnel) => total + tunnel.items.length,
-          0,
-        );
-
-        return (
-          <section
-            key={`group-${group.userId}-${group.userName}`}
-            className="space-y-1 sm:rounded-xl sm:bg-content1 sm:px-3 sm:pb-1 sm:shadow-panel"
-          >
-            {groupedForwards.length > 1 && (
-              <div className="flex items-center gap-2 px-1 sm:px-2 sm:pt-4">
-                <span className="truncate text-[0.9375rem] font-medium">
-                  {group.userName}
-                </span>
-                {isSelfGroup && (
-                  <Chip size="sm" variant="flat">
-                    {tr("我的")}
-                  </Chip>
-                )}
-                <span className="shrink-0 text-xs tabular-nums text-muted-data">
-                  {tr("{count} 条规则", { count: groupForwardCount })}
-                </span>
-              </div>
-            )}
-            <DndContext
-              collisionDetection={pointerWithin}
-              sensors={sensors}
-              onDragEnd={onDragEnd}
-            >
-              <SortableContext
-                items={group.tunnels.map((tunnel) =>
-                  buildTunnelGroupSortableId(group.userId, tunnel.tunnelKey),
-                )}
-                strategy={verticalListSortingStrategy}
+      <DndContext
+        collisionDetection={pointerWithin}
+        sensors={sensors}
+        onDragEnd={onDragEnd}
+      >
+        <SortableContext
+          items={groupedForwards.map((tunnel) =>
+            buildTunnelGroupSortableId(tunnel.tunnelKey),
+          )}
+          strategy={verticalListSortingStrategy}
+        >
+          <div className="space-y-1.5 sm:divide-y sm:divide-divider">
+            {groupedForwards.map((tunnel) => (
+              <SortableTunnelGroup
+                key={`group-${tunnel.tunnelKey}`}
+                collapsed={
+                  collapsedTunnelGroups[
+                    buildTunnelGroupCollapseKey(tunnel.tunnelKey)
+                  ] === true
+                }
+                sensors={sensors}
+                tunnel={tunnel}
+                onDragEnd={onDragEnd}
+                onToggleCollapsed={() =>
+                  onToggleGroupCollapsed(tunnel.tunnelKey)
+                }
               >
-                <div className="space-y-1.5 sm:divide-y sm:divide-divider">
-                  {group.tunnels.map((tunnel) => (
-                    <SortableTunnelGroup
-                      key={`group-${group.userId}-${tunnel.tunnelKey}`}
-                      collapsed={
-                        collapsedTunnelGroups[
-                          buildTunnelGroupCollapseKey(
-                            group.userId,
-                            tunnel.tunnelKey,
-                          )
-                        ] === true
-                      }
-                      groupUserId={group.userId}
-                      sensors={sensors}
-                      tunnel={tunnel}
-                      onDragEnd={onDragEnd}
-                      onToggleCollapsed={() =>
-                        onToggleGroupCollapsed(group.userId, tunnel.tunnelKey)
-                      }
-                    >
-                      {tunnel.items.map((forward) => (
-                        <ForwardSortableListRow
-                          key={forward.id}
-                          forward={forward}
-                          selectMode={selectMode}
-                          selected={selectedIds.has(forward.id)}
-                          showTunnel={false}
-                          onOpenSheet={onOpenSheet}
-                          onToggleSelect={onToggleSelect}
-                          onToggleService={onToggleService}
-                        />
-                      ))}
-                    </SortableTunnelGroup>
-                  ))}
-                </div>
-              </SortableContext>
-            </DndContext>
-          </section>
-        );
-      })}
+                {tunnel.items.map((forward) => (
+                  <ForwardSortableListRow
+                    key={forward.id}
+                    forward={forward}
+                    selectMode={selectMode}
+                    selected={selectedIds.has(forward.id)}
+                    showTunnel={false}
+                    onOpenSheet={onOpenSheet}
+                    onToggleSelect={onToggleSelect}
+                    onToggleService={onToggleService}
+                  />
+                ))}
+              </SortableTunnelGroup>
+            ))}
+          </div>
+        </SortableContext>
+      </DndContext>
     </div>
   );
 }

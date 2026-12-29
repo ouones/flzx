@@ -11,10 +11,6 @@ import type {
   TunnelDeleteWithForwardsApiData,
   TunnelDiagnosisApiData,
   TunnelApiItem,
-  UserTunnelApiItem,
-  UserTunnelAssignPayload,
-  UserTunnelPermissionApiItem,
-  UserTunnelUpdatePayload,
   NodeMutationPayload,
   NetworkPortLinkCandidatesApiData,
   NetworkRefreshApiData,
@@ -185,17 +181,6 @@ export const updateTunnelOrder = (data: {
   tunnels: Array<{ id: number; inx: number }>;
 }) => Network.post("/tunnel/update-order", data);
 
-export const assignUserTunnel = (data: UserTunnelAssignPayload) =>
-  Network.post<{ id: number }>("/tunnel/user/assign", data);
-export const getUserTunnelList = (data: { userId: number }) =>
-  Network.post<UserTunnelPermissionApiItem[]>("/tunnel/user/list", data);
-export const updateUserTunnel = (data: UserTunnelUpdatePayload) =>
-  Network.post<{ warnings?: string[] }>("/tunnel/user/update", data);
-export const removeUserTunnel = (id: number) =>
-  Network.post("/tunnel/user/remove", { id });
-export const userTunnel = () =>
-  Network.post<UserTunnelApiItem[]>("/tunnel/user/tunnel");
-
 // Each user action gets its own key. A proxy replay keeps that key, even
 // when an automatic port was requested and no port is present in the body.
 const forwardWriteOptions = (timeout = 120_000) => ({
@@ -291,50 +276,6 @@ export const updateForwardOrder = (data: {
 export const updatePassword = (data: UpdatePasswordPayload) =>
   Network.post("/user/updatePassword", data);
 
-export interface UserApiItem {
-  id: number;
-  user: string;
-  roleId: number;
-  status: number;
-  inFlow: number;
-  outFlow: number;
-  forwardCount: number;
-  tunnelIds: number[];
-  createdTime: number;
-}
-
-export interface UserMutationPayload {
-  id?: number;
-  user: string;
-  pwd?: string;
-  status?: number;
-  tunnelIds?: number[];
-}
-
-export interface UserPackageApiData {
-  userInfo: {
-    id: number;
-    name: string;
-    roleId: number;
-    status: number;
-    inFlow: number;
-    outFlow: number;
-    forwardCount: number;
-  };
-  tunnels: UserTunnelApiItem[];
-  tunnelPermissions?: UserTunnelPermissionApiItem[];
-  statisticsFlows?: StatisticsFlowApiItem[];
-}
-
-export const getUserList = () => Network.post<UserApiItem[]>("/user/list");
-export const createUser = (data: UserMutationPayload) =>
-  Network.post<{ id: number }>("/user/create", data);
-export const updateUser = (data: UserMutationPayload) =>
-  Network.post("/user/update", data);
-export const deleteUser = (id: number) =>
-  Network.post<{ warnings?: string[] } | null>("/user/delete", { id });
-export const getUserPackage = () =>
-  Network.post<UserPackageApiData>("/user/package");
 export const getFlowStatistics = (data?: {
   scope?: "node" | "tunnel" | "forward";
   id?: number;
@@ -345,7 +286,6 @@ export interface TelegramDailyReport {
   enabled: boolean;
   time: string;
   timeZone: string;
-  users: boolean;
   tunnels: boolean;
   forwards: boolean;
   limit: number;

@@ -177,14 +177,6 @@ export function useForwardCrud({
       map.set(tunnel.id, Array.from(new Set(collected)));
     }
 
-    // Normal users cannot read the admin tunnel and server lists; their
-    // tunnel list carries the choices instead.
-    for (const tunnel of tunnels) {
-      if (!map.has(tunnel.id) && tunnel.inIps) {
-        map.set(tunnel.id, Array.from(new Set(tunnel.inIps)));
-      }
-    }
-
     return map;
   }, [allTunnels, tunnels, nodes]);
 
@@ -209,8 +201,7 @@ export function useForwardCrud({
     }
 
     const currentTunnel = findFormTunnel(form.tunnelId);
-    const entries =
-      currentTunnel?.inNodeId?.length ?? currentTunnel?.inNodeNum ?? 0;
+    const entries = currentTunnel?.inNodeId?.length ?? 0;
 
     return entries > 1;
   }, [findFormTunnel, form.tunnelId]);
@@ -295,7 +286,6 @@ export function useForwardCrud({
     setInIpTouched(false);
     setForm({
       id: forward.id,
-      userId: forward.userId,
       name: forward.name,
       tunnelId: forward.tunnelId,
       inPort: forward.inPort,

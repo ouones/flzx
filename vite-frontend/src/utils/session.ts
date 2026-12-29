@@ -3,7 +3,7 @@ import { clearPageCache } from "../hooks/use-cached-state.ts";
 
 export interface LoginSessionPayload {
   userId: number;
-  role_id: number;
+  role_id?: number;
   name: string;
   expiresAt: number;
   requirePasswordChange?: boolean;
@@ -20,10 +20,9 @@ const changes =
 
 if (changes) changes.onmessage = () => window.location.reload();
 
-export const getRoleId = () => current?.role_id ?? null;
 export const getUserId = () => current?.userId ?? null;
 export const getSessionName = () => current?.name ?? null;
-export const getAdminFlag = () => getRoleId() === 0;
+export const getAdminFlag = () => current?.userId === 1;
 export const getRequirePasswordChange = () =>
   Boolean(current?.requirePasswordChange);
 export const hasSession = () => current !== null;

@@ -13,7 +13,6 @@ import {
   Settings,
   Sun,
   UserRound,
-  Users,
 } from "lucide-react";
 
 import { BrandLogo } from "@/components/brand-logo";
@@ -51,54 +50,36 @@ export default function AdminLayout({
   const { t } = useI18n();
   const isDark = effectiveMode === "dark";
 
-  // 菜单项按 线路 / 系统 分组；普通用户看到概览与转发
-  const menuItems: MenuItem[] = admin
-    ? [
-        {
-          path: "/dashboard",
-          label: t("概览"),
-          icon: <LayoutGrid className="h-4 w-4" strokeWidth={1.75} />,
-        },
-        {
-          path: "/node",
-          section: t("线路"),
-          label: t("服务器"),
-          icon: <Server className="h-4 w-4" strokeWidth={1.75} />,
-        },
-        {
-          path: "/tunnel",
-          label: t("隧道"),
-          icon: <GitBranch className="h-4 w-4" strokeWidth={1.75} />,
-        },
-        {
-          path: "/forward",
-          label: t("转发"),
-          icon: <Link2 className="h-4 w-4" strokeWidth={1.75} />,
-        },
-        {
-          path: "/user",
-          section: t("系统"),
-          label: t("用户"),
-          icon: <Users className="h-4 w-4" strokeWidth={1.75} />,
-        },
-        {
-          path: "/config",
-          label: t("设置"),
-          icon: <Settings className="h-4 w-4" strokeWidth={1.75} />,
-        },
-      ]
-    : [
-        {
-          path: "/dashboard",
-          label: t("概览"),
-          icon: <LayoutGrid className="h-4 w-4" strokeWidth={1.75} />,
-        },
-        {
-          path: "/forward",
-          label: t("转发"),
-          icon: <Link2 className="h-4 w-4" strokeWidth={1.75} />,
-        },
-      ];
+  // 菜单项按 线路 / 系统 分组；仅唯一管理员使用面板
+  const menuItems: MenuItem[] = [
+    {
+      path: "/dashboard",
+      label: t("概览"),
+      icon: <LayoutGrid className="h-4 w-4" strokeWidth={1.75} />,
+    },
+    {
+      path: "/node",
+      section: t("线路"),
+      label: t("服务器"),
+      icon: <Server className="h-4 w-4" strokeWidth={1.75} />,
+    },
+    {
+      path: "/tunnel",
+      label: t("隧道"),
+      icon: <GitBranch className="h-4 w-4" strokeWidth={1.75} />,
+    },
+    {
+      path: "/forward",
+      label: t("转发"),
+      icon: <Link2 className="h-4 w-4" strokeWidth={1.75} />,
+    },
+    {
+      path: "/config",
+      section: t("系统"),
+      label: t("设置"),
+      icon: <Settings className="h-4 w-4" strokeWidth={1.75} />,
+    },
+  ];
 
   useEffect(() => {
     if (!isMobile) {

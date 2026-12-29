@@ -67,14 +67,12 @@ export const compareForwardTunnelGroupKeyAsc = (
   return compareForwardTunnelNameAsc(a, b);
 };
 
-export const buildForwardGroupOrderLocalKey = (tokenUserId: number): string => {
-  return `${FORWARD_GROUP_ORDER_LOCAL_STORAGE_PREFIX}:u:${tokenUserId}`;
+export const buildForwardGroupOrderLocalKey = (): string => {
+  return `${FORWARD_GROUP_ORDER_LOCAL_STORAGE_PREFIX}:admin`;
 };
 
-export const buildForwardGroupCollapsedLocalKey = (
-  tokenUserId: number,
-): string => {
-  return `${FORWARD_GROUP_COLLAPSED_LOCAL_STORAGE_PREFIX}:u:${tokenUserId}`;
+export const buildForwardGroupCollapsedLocalKey = (): string => {
+  return `${FORWARD_GROUP_COLLAPSED_LOCAL_STORAGE_PREFIX}:admin`;
 };
 
 export const parsePreferenceMap = <T>(
@@ -147,16 +145,16 @@ export const parseGroupCollapsedMap = (
 
 export const sanitizeGroupOrderMap = (
   source: ForwardGroupOrderMap,
-  availableTunnelKeysByUser: Map<number, Set<string>>,
+  availableTunnelKeys: Set<string>,
 ): ForwardGroupOrderMap => {
   const sanitized: ForwardGroupOrderMap = {};
 
-  availableTunnelKeysByUser.forEach((availableKeys, userId) => {
-    if (availableKeys.size === 0) {
-      return;
-    }
-
-    const orderFromSource = source[userId.toString()] || [];
+  if (availableTunnelKeys.size === 0) {
+    return sanitized;
+  }
+  {
+    const availableKeys = availableTunnelKeys;
+    const orderFromSource = source["0"] || [];
     const used = new Set<string>();
     const merged: string[] = [];
 
@@ -179,9 +177,9 @@ export const sanitizeGroupOrderMap = (
       });
 
     if (merged.length > 0) {
-      sanitized[userId.toString()] = merged;
+      sanitized["0"] = merged;
     }
-  });
+  }
 
   return sanitized;
 };
@@ -201,23 +199,17 @@ export const sanitizeGroupCollapsedMap = (
   return sanitized;
 };
 
-export const buildTunnelGroupCollapseKey = (
-  userId: number,
-  tunnelKey: string,
-): string => {
-  return `${userId}:${tunnelKey}`;
+export const buildTunnelGroupCollapseKey = (tunnelKey: string): string => {
+  return `0:${tunnelKey}`;
 };
 
-export const buildTunnelGroupSortableId = (
-  userId: number,
-  tunnelKey: string,
-): string => {
-  return `${FORWARD_TUNNEL_GROUP_SORTABLE_PREFIX}:${userId}:${tunnelKey}`;
+export const buildTunnelGroupSortableId = (tunnelKey: string): string => {
+  return `${FORWARD_TUNNEL_GROUP_SORTABLE_PREFIX}:0:${tunnelKey}`;
 };
 
 export const parseTunnelGroupSortableId = (
   value: unknown,
-): { userId: number; tunnelKey: string } | null => {
+): { tunnelKey: string } | null => {
   if (typeof value !== "string") {
     return null;
   }
@@ -232,41 +224,32 @@ export const parseTunnelGroupSortableId = (
     return null;
   }
 
-  const userId = Number(parts[1]);
   const tunnelKey = parts.slice(2).join(":").trim();
 
-  if (!Number.isFinite(userId) || tunnelKey === "") {
+  if (tunnelKey === "") {
     return null;
   }
 
-  return { userId, tunnelKey };
+  return { tunnelKey };
 };
 
 export const buildAvailableGroupData = (
   forwards: Forward[],
 ): {
-  availableTunnelKeysByUser: Map<number, Set<string>>;
+  availableTunnelKeys: Set<string>;
   availableCollapseKeys: Set<string>;
 } => {
-  const availableTunnelKeysByUser = new Map<number, Set<string>>();
+  const availableTunnelKeys = new Set<string>();
   const availableCollapseKeys = new Set<string>();
 
   forwards.forEach((forward) => {
-    const userId = forward.userId ?? 0;
     const tunnelKey = buildForwardTunnelGroupKey(forward.tunnelName);
 
-    let set = availableTunnelKeysByUser.get(userId);
-
-    if (!set) {
-      set = new Set<string>();
-      availableTunnelKeysByUser.set(userId, set);
-    }
-
-    set.add(tunnelKey);
-    availableCollapseKeys.add(buildTunnelGroupCollapseKey(userId, tunnelKey));
+    availableTunnelKeys.add(tunnelKey);
+    availableCollapseKeys.add(buildTunnelGroupCollapseKey(tunnelKey));
   });
 
-  return { availableTunnelKeysByUser, availableCollapseKeys };
+  return { availableTunnelKeys, availableCollapseKeys };
 };
 
 export const isSameStringArray = (a: string[], b: string[]): boolean => {
@@ -345,9 +328,6 @@ export const mapForwardApiItems = (items: ForwardApiItem[]): Forward[] => {
       typeof forward.createdTime === "string" ? forward.createdTime : "",
     updatedTime:
       typeof forward.updatedTime === "number" ? forward.updatedTime : undefined,
-    userName:
-      typeof forward.userName === "string" ? forward.userName : undefined,
-    userId: typeof forward.userId === "number" ? forward.userId : undefined,
     inx: typeof forward.inx === "number" ? forward.inx : undefined,
     proxyProtocol:
       typeof forward.proxyProtocol === "number"

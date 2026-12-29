@@ -83,7 +83,6 @@ function demoTrafficTotals(
 ): { inFlow: number; outFlow: number } {
   const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
     id: number;
-    userId?: number;
     tunnelId?: number;
     inFlow?: number;
     outFlow?: number;
@@ -260,8 +259,6 @@ function buildDemoNetworkSnapshot(book: Record<string, Entry[]>) {
   const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
     id: number;
     name: string;
-    userId?: number;
-    userName?: string;
     tunnelId: number;
     tunnelName?: string;
     inIp?: string;
@@ -345,8 +342,6 @@ function buildDemoNetworkSnapshot(book: Record<string, Entry[]>) {
       forwardName: forward.name,
       tunnelId: forward.tunnelId,
       tunnelName: forward.tunnelName || "",
-      userId: forward.userId,
-      userName: forward.userName,
       strategy: forward.strategy || "round",
       status: forward.status ?? 1,
       paused: (forward.status ?? 1) !== 1,
@@ -589,7 +584,6 @@ async function answer(config: InternalAxiosRequestConfig) {
           enabled: false,
           time: "08:00",
           timeZone: "",
-          users: true,
           tunnels: true,
           forwards: true,
           limit: 5,
@@ -815,7 +809,6 @@ async function answer(config: InternalAxiosRequestConfig) {
     const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
       id: number;
       name: string;
-      userId?: number;
       remoteAddr?: string;
     }>;
     const visibleForwards = forwards;
@@ -926,7 +919,6 @@ async function answer(config: InternalAxiosRequestConfig) {
     }
     const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
       id: number;
-      userId?: number;
       remoteAddr?: string;
     }>;
     const visibleForwards = forwards;
@@ -1014,7 +1006,6 @@ async function answer(config: InternalAxiosRequestConfig) {
     if (bare === "node/list" && Array.isArray(cloned.data)) {
       const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
         tunnelId?: number;
-        userId?: number;
         inFlow?: number;
         outFlow?: number;
       }>;
@@ -1061,7 +1052,6 @@ async function answer(config: InternalAxiosRequestConfig) {
       };
       const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
         id: number;
-        userId?: number;
         remoteAddr?: string;
       }>;
       const visibleForwards = forwards;
@@ -1295,7 +1285,6 @@ export function installDemo() {
   writeLoginSession(
     {
       userId: 1,
-      role_id: 0,
       name: "admin_user",
       expiresAt: 4102444800000,
     },

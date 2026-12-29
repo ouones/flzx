@@ -11,7 +11,6 @@ import {
   getNodeList,
   getTunnelList,
   setForwardTargetLabel,
-  userTunnel,
 } from "@/api";
 import { BatchActionResultModal } from "@/components/batch-action-result-modal";
 import { GeoAttribution } from "@/components/country";
@@ -75,7 +74,6 @@ import { Alert } from "@/shadcn-bridge/heroui/alert";
 import { Button } from "@/shadcn-bridge/heroui/button";
 import { Progress } from "@/shadcn-bridge/heroui/progress";
 import { saveOrder } from "@/utils/order-storage";
-import { getRoleId, getUserId } from "@/utils/session";
 import { MAX_RENDERED_SEGMENTS } from "@/lib/render-limit";
 
 // A revisit shows the last data at once and reloads in the background.
@@ -85,9 +83,6 @@ export default function ForwardPage() {
   const { t: tr } = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
-  const tokenUserId = getUserId();
-  const tokenRoleId = getRoleId();
-  const isAdmin = tokenRoleId === 0;
 
   const [viewMode, setViewMode] = useLocalStorageState<
     "path" | "list" | "table"
@@ -146,8 +141,7 @@ export default function ForwardPage() {
     (items: Forward[]) => {
       setForwards(items);
 
-      const currentUserId = getUserId();
-      const { order, fromDatabase } = buildForwardOrder(items, currentUserId);
+      const { order, fromDatabase } = buildForwardOrder(items);
 
       setForwardOrder(order);
 
@@ -208,22 +202,20 @@ export default function ForwardPage() {
       setLoading(lod);
       try {
         // One round trip: the lists don't depend on each other.
-        const [tunnelsRes, [allTunnelsRes, nodesRes]] = await Promise.all([
-          userTunnel(),
+        const [[allTunnelsRes, nodesRes]] = await Promise.all([
           Promise.allSettled([getTunnelList(), getNodeList()]),
           refreshForwardList(false, false),
         ]);
 
         if (requestId !== forwardLoadRequestSeq.current) return;
-        if (tunnelsRes.code === 0) {
-          setTunnels(tunnelsRes.data || []);
-        }
-
         if (
           allTunnelsRes.status === "fulfilled" &&
           allTunnelsRes.value.code === 0
         ) {
-          setAllTunnels((allTunnelsRes.value.data || []) as Tunnel[]);
+          const list = (allTunnelsRes.value.data || []) as Tunnel[];
+
+          setAllTunnels(list);
+          setTunnels(list);
         }
 
         if (nodesRes.status === "fulfilled" && nodesRes.value.code === 0) {
@@ -271,8 +263,6 @@ export default function ForwardPage() {
     toggleTunnelGroupCollapsed,
   } = useForwardGrouping({
     pageKey: PAGE,
-    isAdmin,
-    tokenUserId,
     forwards,
     forwardOrder,
     refreshForwardList,
@@ -414,27 +404,19 @@ export default function ForwardPage() {
   );
   const limitedGroupedForwards = useMemo(() => {
     let remaining = MAX_RENDERED_SEGMENTS;
-    const groups = [];
+    const tunnels: typeof groupedForwards = [];
 
-    for (const group of groupedForwards) {
+    for (const tunnel of groupedForwards) {
       if (remaining <= 0) break;
-      const tunnels = [];
+      const items = tunnel.items.slice(0, remaining);
 
-      for (const tunnel of group.tunnels) {
-        if (remaining <= 0) break;
-        const items = tunnel.items.slice(0, remaining);
-
-        remaining -= items.length;
-        if (items.length > 0) {
-          tunnels.push({ ...tunnel, items });
-        }
-      }
-      if (tunnels.length > 0) {
-        groups.push({ ...group, tunnels });
+      remaining -= items.length;
+      if (items.length > 0) {
+        tunnels.push({ ...tunnel, items });
       }
     }
 
-    return groups;
+    return tunnels;
   }, [groupedForwards]);
   const hiddenForwardCount = Math.max(
     0,
@@ -457,11 +439,9 @@ export default function ForwardPage() {
     <ForwardGroupedListView
       collapsedTunnelGroups={sanitizedCollapsedTunnelGroups}
       groupedForwards={limitedGroupedForwards}
-      isAdmin={isAdmin}
       selectMode={selectMode}
       selectedIds={selectedIds}
       sensors={sensors}
-      tokenUserId={tokenUserId}
       onDragEnd={handleDragEnd}
       onOpenSheet={setSheetForwardId}
       onToggleGroupCollapsed={toggleTunnelGroupCollapsed}

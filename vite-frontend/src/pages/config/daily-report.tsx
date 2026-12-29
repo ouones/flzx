@@ -34,7 +34,6 @@ export function reportValidation(report: TelegramDailyReport) {
 }
 
 const rankings = [
-  ["users", "昨日用户用量排行", "仅有管理员时隐藏排行和规则后的用户名。"],
   ["tunnels", "隧道累计用量", "按当前隧道汇总转发规则的真实流量。"],
   ["forwards", "转发规则累计用量", "与转发列表一致，包含已暂停的规则。"],
 ] as const;

@@ -1,11 +1,4 @@
-import {
-  GitBranch,
-  LayoutGrid,
-  Link2,
-  Menu,
-  Server,
-  UserRound,
-} from "lucide-react";
+import { GitBranch, LayoutGrid, Link2, Menu, Server } from "lucide-react";
 import React from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 
@@ -15,7 +8,6 @@ import { siteConfig } from "@/config/site";
 import { useRouteTransition } from "@/hooks/useRouteTransition";
 import { useScrollTopOnPathChange } from "@/hooks/useScrollTopOnPathChange";
 import { useI18n } from "@/i18n";
-import { isAdmin } from "@/utils/auth";
 
 interface TabItem {
   path: string;
@@ -53,34 +45,14 @@ const adminTabItems: TabItem[] = [
   },
 ];
 
-const userTabItems: TabItem[] = [
-  {
-    path: "/dashboard",
-    label: "概览",
-    icon: <LayoutGrid className="h-5 w-5" strokeWidth={1.75} />,
-  },
-  {
-    path: "/forward",
-    label: "转发",
-    icon: <Link2 className="h-5 w-5" strokeWidth={1.75} />,
-  },
-  {
-    path: "/profile",
-    label: "我的",
-    icon: <UserRound className="h-5 w-5" strokeWidth={1.75} />,
-  },
-];
-
 export default function H5Layout({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const admin = isAdmin();
   const { t } = useI18n();
-  const tabItems = admin ? adminTabItems : userTabItems;
-  const activePath =
-    admin && ["/config", "/user"].includes(location.pathname)
-      ? "/profile"
-      : location.pathname;
+  const tabItems = adminTabItems;
+  const activePath = ["/config"].includes(location.pathname)
+    ? "/profile"
+    : location.pathname;
   const activeIndex = tabItems.findIndex((item) => item.path === activePath);
 
   useScrollTopOnPathChange();
