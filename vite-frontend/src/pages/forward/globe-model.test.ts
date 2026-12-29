@@ -896,3 +896,82 @@ test("unlocated count and selection validity include external nodes", () => {
     [1],
   );
 });
+
+test("external landing dots aggregate by region across cross-region lines only", () => {
+  const servers: GlobeServerInput[] = [
+    { id: 1, name: "HK-01", status: 1, countryCode: "HK" },
+    { id: 2, name: "US-01", status: 1, countryCode: "US" },
+  ];
+  const segments: GlobeSegmentInput[] = [
+    segment("ext-jp-a", 1, 1, null, {
+      targetManaged: false,
+      targetCountryCode: "JP",
+      targetHost: "198.51.100.12",
+      targetIP: "198.51.100.12",
+      targetPort: 20001,
+      externalNodeId: "ext:198.51.100.12",
+    }),
+    segment("ext-jp-b", 2, 1, null, {
+      targetManaged: false,
+      targetCountryCode: "JP",
+      targetHost: "198.51.100.13",
+      targetIP: "198.51.100.13",
+      targetPort: 20002,
+      externalNodeId: "ext:198.51.100.13",
+    }),
+    segment("managed-us", 3, 1, 2, {
+      targetIP: "203.0.113.9",
+      targetPort: 443,
+    }),
+    segment("ext-us", 4, 1, null, {
+      targetManaged: false,
+      targetCountryCode: "US",
+      targetHost: "198.51.100.33",
+      targetIP: "198.51.100.33",
+      targetPort: 40001,
+      externalNodeId: "ext:198.51.100.33",
+    }),
+    segment("same-region-ext", 5, 1, null, {
+      targetManaged: false,
+      targetCountryCode: "HK",
+      targetHost: "198.51.100.50",
+      targetIP: "198.51.100.50",
+      targetPort: 8080,
+      externalNodeId: "ext:198.51.100.50",
+    }),
+  ];
+  const model = buildGlobeModel({ servers, segments });
+
+  assert.deepEqual(
+    model.regions.map((region) => region.regionCode),
+    ["HK", "US"],
+  );
+  assert.deepEqual(model.externalLandingRegions, ["JP", "US"]);
+  assert.equal(
+    model.lines.filter((line) => line.key === "HK>JP")[0]?.members.length,
+    2,
+  );
+
+  const managedOnly = buildGlobeModel({
+    servers,
+    segments: [segment("managed-only", 1, 1, 2)],
+  });
+
+  assert.deepEqual(managedOnly.externalLandingRegions, []);
+
+  const unlocated = buildGlobeModel({
+    servers: [servers[0]],
+    segments: [
+      segment("unlocated-ext", 1, 1, null, {
+        targetManaged: false,
+        targetCountrySource: "private",
+        targetHost: "10.0.0.8",
+        targetIP: "10.0.0.8",
+        targetPort: 443,
+        externalNodeId: "ext:10.0.0.8",
+      }),
+    ],
+  });
+
+  assert.deepEqual(unlocated.externalLandingRegions, []);
+});

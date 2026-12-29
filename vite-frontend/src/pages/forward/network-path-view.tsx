@@ -300,6 +300,18 @@ export function NetworkPathView({
     setSelectedEntryId((current) => (current === entryId ? null : entryId));
   };
 
+  const targetTypeLabel = (managed: boolean) => (
+    <Chip
+      className="shrink-0 font-sans"
+      color="default"
+      data-testid="network-branch-target-type"
+      size="sm"
+      variant="flat"
+    >
+      {managed ? tr("服务器") : tr("外部节点")}
+    </Chip>
+  );
+
   const renderRule = (member: PathRuleEntry, options: { inCycle: boolean }) => {
     const selected = selectedEntryId === member.entryId;
     const sharedCount = sharedCountByEntry.get(member.entryId) ?? 0;
@@ -466,14 +478,32 @@ export function NetworkPathView({
                         code={branch.segment.target.countryCode}
                         source={branch.segment.target.countrySource}
                       />
-                      <span className="min-w-0 truncate">
+                      <span
+                        className="min-w-0 truncate"
+                        data-testid={
+                          branch.segment.target.kind === "domain" &&
+                          branch.segment.target.ip
+                            ? undefined
+                            : "network-branch-target"
+                        }
+                      >
                         {branch.targetLabel || branch.targetAddress || "-"}
                       </span>
+                      {!(
+                        branch.segment.target.kind === "domain" &&
+                        branch.segment.target.ip
+                      ) && targetTypeLabel(branch.targetManaged)}
                     </div>
                     {branch.segment.target.kind === "domain" &&
                       branch.segment.target.ip && (
-                        <div className="truncate font-mono text-[0.7rem] text-muted-data">
-                          → {branch.targetAddress}
+                        <div className="flex min-w-0 items-center gap-1 font-mono text-[0.7rem] text-muted-data">
+                          <span
+                            className="min-w-0 truncate"
+                            data-testid="network-branch-target"
+                          >
+                            → {branch.targetAddress}
+                          </span>
+                          {targetTypeLabel(branch.targetManaged)}
                         </div>
                       )}
                     {branch.downstreamNodeName && (

@@ -680,6 +680,92 @@ export default function GlobeView({
         ctx.restore();
       }
 
+      // External landing dots are display-only and aggregate by region. An
+      // external-only region's dot sits at the line end; a region that also
+      // has a managed flag keeps both visible with the dot offset clear of it.
+      const flagBoxes = Array.from(flagLayout.entries()).map(([key, pos]) => ({
+        key,
+        left: pos.x - flagWidth / 2 - 2,
+        top: pos.y - flagHeight / 2 - 2,
+        right: pos.x + flagWidth / 2 + 2,
+        bottom: pos.y + flagHeight / 2 + 2,
+      }));
+      const dotRadius = mobile ? 3.6 : 3.2;
+      const dotHalo = dotRadius + 4;
+
+      for (const regionCode of currentModel.externalLandingRegions) {
+        const point = projectedRegions.get(regionCode);
+
+        if (!point?.visible) continue;
+        const flag = flagLayout.get(regionCode);
+        let dot = { x: point.x, y: point.y };
+
+        if (flag) {
+          const gap = dotRadius + 8;
+          const candidates = [
+            { x: flag.x + flagWidth / 2 + gap, y: flag.y },
+            { x: flag.x - flagWidth / 2 - gap, y: flag.y },
+            { x: flag.x, y: flag.y + flagHeight / 2 + gap },
+            { x: flag.x, y: flag.y - flagHeight / 2 - gap },
+            {
+              x: flag.x + flagWidth / 2 + gap,
+              y: flag.y - flagHeight / 2 - gap,
+            },
+            {
+              x: flag.x + flagWidth / 2 + gap,
+              y: flag.y + flagHeight / 2 + gap,
+            },
+            {
+              x: flag.x - flagWidth / 2 - gap,
+              y: flag.y - flagHeight / 2 - gap,
+            },
+            {
+              x: flag.x - flagWidth / 2 - gap,
+              y: flag.y + flagHeight / 2 + gap,
+            },
+          ];
+          const valid = candidates.find((candidate) => {
+            if (
+              candidate.x < dotHalo ||
+              candidate.x > width - dotHalo ||
+              candidate.y < dotHalo ||
+              candidate.y > height - dotHalo
+            ) {
+              return false;
+            }
+            const box = {
+              left: candidate.x - dotRadius,
+              top: candidate.y - dotRadius,
+              right: candidate.x + dotRadius,
+              bottom: candidate.y + dotRadius,
+            };
+
+            return !flagBoxes.some((flagBox) => boxesOverlap(box, flagBox));
+          });
+
+          dot = valid ?? {
+            x: Math.max(dotHalo, Math.min(width - dotHalo, candidates[0].x)),
+            y: Math.max(dotHalo, Math.min(height - dotHalo, candidates[0].y)),
+          };
+        }
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(dot.x, dot.y, dotHalo, 0, Math.PI * 2);
+        ctx.fillStyle = colors.warning;
+        ctx.globalAlpha = 0.18;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(dot.x, dot.y, dotRadius, 0, Math.PI * 2);
+        ctx.fillStyle = colors.warning;
+        ctx.fill();
+        ctx.strokeStyle = colors.surface;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.restore();
+      }
+
       // Region flags are rendered in the DOM overlay; keep their hit targets
       // and collision boxes aligned with the resolved flag centers.
       for (const region of currentModel.regions) {

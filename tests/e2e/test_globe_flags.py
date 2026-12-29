@@ -2,6 +2,8 @@
 
 from playwright.sync_api import Page, expect
 
+from test_network_external_details import external_dot_clusters
+
 
 ADMIN_SESSION = {
     "userId": 1,
@@ -633,6 +635,9 @@ def test_same_region_external_target_hides_loop_and_keeps_rule_entry(
     sky = globe.get_by_role("application")
     expect(globe.locator('[data-globe-button="region"]')).to_have_count(1)
     expect(sky.locator('[data-globe-line]')).to_have_count(0)
+    expect(globe.locator('[data-globe-region="HK"]')).to_be_visible()
+    page.wait_for_timeout(150)
+    assert external_dot_clusters(page) == []
 
     sky.locator('[data-globe-region="HK"]').click()
     region_details = globe.get_by_test_id("globe-region-details")

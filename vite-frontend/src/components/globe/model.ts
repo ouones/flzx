@@ -6,7 +6,10 @@ import {
   regionName,
 } from "../../lib/regions.ts";
 import { normalizeLatencyResultExpiry } from "../../pages/forward/latency-result.ts";
-import { formatLatencyText } from "../../pages/forward/path-view.ts";
+import {
+  formatLatencyText,
+  isManagedTargetSegment,
+} from "../../pages/forward/path-view.ts";
 import { probeKeyForParts } from "../../pages/forward/segment-latency.ts";
 
 import { REGION_COORDINATES } from "./region-coordinates.ts";
@@ -328,6 +331,7 @@ export interface GlobeModel {
   servers: GlobeServer[];
   externalNodes: GlobeExternalNode[];
   regions: GlobeRegionNode[];
+  externalLandingRegions: string[];
   lines: GlobeLine[];
   unlocatedServers: GlobeServer[];
   unlocatedExternalNodes: GlobeExternalNode[];
@@ -495,11 +499,7 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
     const targetServer =
       targetNodeId != null ? serverById.get(targetNodeId) : undefined;
     const explicitExternalId = segment.target?.externalNodeId?.trim() ?? "";
-    const targetManaged =
-      Boolean(targetServer) ||
-      targetNodeId != null ||
-      segment.target?.managed === true ||
-      (segment.linkState === "linked" && !explicitExternalId);
+    const targetManaged = isManagedTargetSegment(segment);
     const targetCountryRegion = resolveRegionCode(segment.target?.countryCode);
     const externalId =
       !targetManaged &&
@@ -710,11 +710,25 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
 
   lines.sort((a, b) => a.key.localeCompare(b.key));
   regions.sort((a, b) => a.regionCode.localeCompare(b.regionCode));
+  const externalLandingRegions = Array.from(
+    new Set(
+      segments
+        .filter(
+          (segment) =>
+            !segment.targetManaged &&
+            segment.sourceRegion !== null &&
+            segment.targetRegion !== null &&
+            segment.sourceRegion !== segment.targetRegion,
+        )
+        .map((segment) => segment.targetRegion as string),
+    ),
+  ).sort();
 
   return {
     servers,
     externalNodes,
     regions,
+    externalLandingRegions,
     lines,
     unlocatedServers,
     unlocatedExternalNodes,

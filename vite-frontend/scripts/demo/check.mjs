@@ -128,6 +128,7 @@ for (const r of ADMIN_PAGES) {
           return { code: btn.dataset.globeRegion, ok: !!img && img.complete && img.naturalWidth > 0 };
         });
       const text = globe?.innerText || '';
+      const legend = globe?.querySelector('[data-testid="globe-legend"]')?.innerText || '';
       const select = globe?.querySelector('select');
       let externalOk = false;
       if (select) {
@@ -140,10 +141,13 @@ for (const r of ADMIN_PAGES) {
           (details?.innerText || '').includes('8080');
         [...document.querySelectorAll('button')].find(b => b.innerText.trim() === '清除地图筛选')?.click();
       }
-      return { text, flags, externalOk };
+      return { text, flags, externalOk, legend };
     })()`);
     if (!globeState.text.includes("6 台服务器 · 5 个地区 · 2 个外部节点")) {
       problems.push(`${current}: expected 6 managed servers, 5 regions and 2 external nodes`);
+    }
+    if (!globeState.legend.includes("旗帜 服务器地区") || !globeState.legend.includes("光点 外部节点")) {
+      problems.push(`${current}: globe legend missing`);
     }
     if (globeState.flags.length !== 5 || !globeState.flags.every(flag => flag.ok)) {
       problems.push(`${current}: region flags missing or not rendered`);
@@ -153,6 +157,10 @@ for (const r of ADMIN_PAGES) {
   if (r === "forward") {
     const pathReady = await evaluate(`!!document.querySelector('[data-testid="network-path-view"]')`);
     if (!pathReady) problems.push(`${current}: complete path view did not render`);
+    const pathLabels = await evaluate(`[...document.querySelectorAll('[data-testid="network-branch-target-type"]')].map(el => el.innerText.trim())`);
+    if (!pathLabels.includes("服务器") || !pathLabels.includes("外部节点")) {
+      problems.push(`${current}: complete path target type labels missing`);
+    }
     const grouped = await evaluate(`(() => {
       const button = [...document.querySelectorAll("button")].find(el => el.getAttribute("aria-label") === "分组");
       button?.click();
@@ -418,7 +426,7 @@ for (const r of USER_PAGES) await visit("user", r);
 await visit("user", "dashboard");
 const userGlobeState = await evaluate(`(() => {
   const globe = document.querySelector('[data-testid="network-globe"]');
-  if (!globe) return { text: "", flags: [], regionOptions: [], hasLine: false };
+  if (!globe) return { text: "", flags: [], regionOptions: [], hasLine: false, legend: "" };
   const flags = [...globe.querySelectorAll('[data-globe-region]')]
     .filter(btn => getComputedStyle(btn).visibility === 'visible')
     .map(btn => btn.dataset.globeRegion);
@@ -429,10 +437,14 @@ const userGlobeState = await evaluate(`(() => {
     flags,
     regionOptions,
     hasLine: !!globe.querySelector('[data-globe-line="CN>HK"]'),
+    legend: globe.querySelector('[data-testid="globe-legend"]')?.innerText || '',
   };
 })()`);
 if (!userGlobeState.text.includes("1 台服务器 · 1 个地区 · 1 个外部节点")) {
   problems.push("user dashboard: expected 1 managed server, 1 region and 1 external node");
+}
+if (!userGlobeState.legend.includes("旗帜 服务器地区") || !userGlobeState.legend.includes("光点 外部节点")) {
+  problems.push("user dashboard: globe legend missing");
 }
 if (userGlobeState.flags.join(",") !== "CN") {
   problems.push(`user dashboard: expected only CN managed-server flag, got ${userGlobeState.flags.join(",")}`);

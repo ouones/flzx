@@ -42,6 +42,7 @@ export interface PathBranch {
   cycleTarget: boolean;
   targetLabel: string;
   targetAddress: string;
+  targetManaged: boolean;
   downstreamEntryId?: string;
   downstreamNodeName?: string;
   manual: boolean;
@@ -355,6 +356,27 @@ function formatTargetAddress(segment: NetworkSegmentApiItem): string {
   return formatHostPort(target.host, target.port) || target.raw || "";
 }
 
+export function isManagedTargetSegment(segment: {
+  target?: {
+    nodeId?: number | null;
+    managed?: boolean;
+    externalNodeId?: string | null;
+  } | null;
+  linkState?: string;
+}): boolean {
+  const targetNodeId =
+    typeof segment.target?.nodeId === "number" && segment.target.nodeId > 0
+      ? segment.target.nodeId
+      : null;
+  const explicitExternalId = segment.target?.externalNodeId?.trim() ?? "";
+
+  return (
+    targetNodeId != null ||
+    segment.target?.managed === true ||
+    (segment.linkState === "linked" && !explicitExternalId)
+  );
+}
+
 function buildRuleEntry(
   index: SnapshotIndex,
   entryId: string,
@@ -396,6 +418,7 @@ function buildRuleEntry(
       cycleTarget,
       targetLabel: formatTargetLabel(segment),
       targetAddress: formatTargetAddress(segment),
+      targetManaged: isManagedTargetSegment(segment),
       downstreamEntryId,
       downstreamNodeName: downstreamSegment?.entry.nodeName,
       manual,

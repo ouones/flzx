@@ -12,7 +12,7 @@ import {
 } from "./model.ts";
 import { useGlobeCollapsed } from "./use-globe-collapsed";
 
-import { CountryFlag } from "@/components/country";
+import { CountryFlag, countryFlagUrl } from "@/components/country";
 import { useI18n } from "@/i18n";
 
 const GlobeView = lazy(() => import("./globe-view.tsx"));
@@ -282,6 +282,30 @@ export function NetworkGlobe({
 
       {!collapsed && (
         <div className="border-t border-divider">
+          <div
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-divider/70 px-3 py-1.5 text-[0.65rem] text-muted-data sm:px-4"
+            data-testid="globe-legend"
+          >
+            <span className="inline-flex items-center gap-1">
+              <img
+                alt=""
+                aria-hidden="true"
+                className="h-3 w-4 shrink-0 rounded-[1px] object-cover ring-1 ring-black/10 dark:ring-white/15"
+                data-testid="globe-legend-flag"
+                draggable={false}
+                src={countryFlagUrl("un")}
+              />
+              <span>{t("旗帜 服务器地区")}</span>
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span
+                aria-hidden="true"
+                className="inline-block h-2 w-2 shrink-0 rounded-full bg-warning ring-[3px] ring-warning/20"
+                data-testid="globe-legend-dot"
+              />
+              <span>{t("光点 外部节点")}</span>
+            </span>
+          </div>
           {failed ? (
             <GlobeFallbackList
               model={model}

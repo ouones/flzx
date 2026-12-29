@@ -1,6 +1,7 @@
 """Issue #16: external-node details, four-page linking and permission scope."""
 
 import re
+import time
 
 from playwright.sync_api import Locator, Page, expect
 
@@ -119,6 +120,136 @@ def expect_ratio(locator: Locator, online: int, total: int):
     )
 
 
+def external_dot_clusters(page: Page):
+    """Find warning-colored external-node dots drawn on the globe canvas."""
+    return page.evaluate(
+        """() => {
+          const globe = document.querySelector('[data-testid="network-globe"]');
+          const sky = globe?.querySelector('[role="application"]');
+          const canvas = sky?.querySelector('canvas');
+          if (!canvas) return [];
+          const ctx = canvas.getContext('2d');
+          const width = canvas.width;
+          const height = canvas.height;
+          const pixels = ctx.getImageData(0, 0, width, height).data;
+          const probe = document.createElement('span');
+          probe.style.color = 'var(--warning)';
+          probe.style.display = 'none';
+          document.body.appendChild(probe);
+          const rgb = getComputedStyle(probe).color.match(/[\\d.]+/g).map(Number);
+          probe.remove();
+          const [targetR, targetG, targetB] = rgb;
+          const matches = (index) =>
+            pixels[index + 3] > 200 &&
+            Math.abs(pixels[index] - targetR) <= 16 &&
+            Math.abs(pixels[index + 1] - targetG) <= 16 &&
+            Math.abs(pixels[index + 2] - targetB) <= 16;
+          const visited = new Uint8Array(width * height);
+          const clusters = [];
+          const stack = [];
+          for (let y = 0; y < height; y += 1) {
+            for (let x = 0; x < width; x += 1) {
+              const start = y * width + x;
+              if (visited[start] || !matches(start * 4)) continue;
+              visited[start] = 1;
+              stack.push([x, y]);
+              let sumX = 0, sumY = 0, count = 0;
+              while (stack.length) {
+                const [cx, cy] = stack.pop();
+                sumX += cx;
+                sumY += cy;
+                count += 1;
+                for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+                  const nx = cx + dx;
+                  const ny = cy + dy;
+                  if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
+                  const ni = ny * width + nx;
+                  if (visited[ni] || !matches(ni * 4)) continue;
+                  visited[ni] = 1;
+                  stack.push([nx, ny]);
+                }
+              }
+              if (count >= 4) {
+                const cx = Math.round(sumX / count);
+                const cy = Math.round(sumY / count);
+                const index = (cy * width + cx) * 4;
+                clusters.push({
+                  x: sumX / count,
+                  y: sumY / count,
+                  count,
+                  color: [pixels[index], pixels[index + 1], pixels[index + 2]],
+                });
+              }
+            }
+          }
+          const rect = canvas.getBoundingClientRect();
+          const scale = width / rect.width;
+          return clusters.map((cluster) => ({
+            x: rect.left + cluster.x / scale,
+            y: rect.top + cluster.y / scale,
+            count: cluster.count,
+            color: cluster.color,
+          }));
+        }"""
+    )
+
+
+def wait_dot_count(page: Page, expected: int, timeout: float = 5.0):
+    deadline = time.time() + timeout
+    clusters = []
+    while time.time() < deadline:
+        clusters = external_dot_clusters(page)
+        if len(clusters) == expected:
+            return clusters
+        page.wait_for_timeout(100)
+    assert len(clusters) == expected, (
+        f"expected {expected} external dots, got {len(clusters)}"
+    )
+    return clusters
+
+
+def expected_region_point(page: Page, lon: float, lat: float):
+    """Project a region coordinate with the globe's default rotation."""
+    return page.evaluate(
+        """([lon, lat]) => {
+          const globe = document.querySelector('[data-testid="network-globe"]');
+          const sky = globe.querySelector('[role="application"]');
+          const rect = sky.getBoundingClientRect();
+          const width = sky.clientWidth;
+          const height = sky.clientHeight;
+          const cx = width / 2;
+          const cy = height / 2;
+          const radius = Math.max(40, Math.min(width * 0.43, height * 0.44));
+          const RAD = Math.PI / 180;
+          const rotationLon = 161;
+          const rotationLat = 21;
+          const lam = lon * RAD;
+          const phi = lat * RAD;
+          const lam0 = rotationLon * RAD;
+          const phi0 = rotationLat * RAD;
+          const cosPhi = Math.cos(phi);
+          const x = cosPhi * Math.sin(lam);
+          const y = Math.sin(phi);
+          const z = cosPhi * Math.cos(lam);
+          const x1 = x * Math.cos(lam0) - z * Math.sin(lam0);
+          const z1 = x * Math.sin(lam0) + z * Math.cos(lam0);
+          const y2 = y * Math.cos(phi0) - z1 * Math.sin(phi0);
+          return { x: rect.left + cx + radius * x1, y: rect.top + cy - radius * y2 };
+        }""",
+        [lon, lat],
+    )
+
+
+def expect_legend(globe: Locator):
+    legend = globe.get_by_test_id("globe-legend")
+    expect(legend).to_be_visible()
+    expect(legend).to_contain_text("旗帜 服务器地区")
+    expect(legend).to_contain_text("光点 外部节点")
+    expect(legend.get_by_test_id("globe-legend-flag")).to_be_visible()
+    expect(legend.get_by_test_id("globe-legend-dot")).to_be_visible()
+    return legend
+
+
 def install_common(
     page: Page, snap, forwards, tunnels, nodes, *, requests=None, errors=None
 ):
@@ -226,6 +357,9 @@ def test_unlocated_external_nodes_stay_in_details_and_filter(
     page.goto(f"{frontend_url}/forward")
     globe = page.get_by_test_id("network-globe")
     expect(globe).to_be_visible(timeout=10000)
+    expect(globe.locator('[data-globe-region="HK"]')).to_be_visible()
+    page.wait_for_timeout(150)
+    assert external_dot_clusters(page) == []
     unlocated = globe.get_by_test_id("globe-unlocated")
     expect(unlocated).to_be_visible()
     expect(unlocated).to_contain_text("1")
@@ -264,6 +398,9 @@ def test_admin_four_page_filters_external_scenario_without_extra_probe(
     globe = page.get_by_test_id("network-globe")
     expect(globe).to_be_visible(timeout=10000)
     expect(globe).to_contain_text("2 台服务器 · 2 个地区 · 2 个外部节点")
+    expect_legend(globe)
+    expect(globe.locator('[data-globe-region="HK"]')).to_be_visible()
+    wait_dot_count(page, 2)
     choose = globe.get_by_role("combobox", name="选择地区或线路")
     expect(choose.locator('option[value="region:JP"]')).to_have_count(0)
     expect(choose.locator('option[value="region:US"]')).to_have_count(0)
@@ -305,6 +442,9 @@ def test_admin_four_page_filters_external_scenario_without_extra_probe(
     page.goto(f"{frontend_url}/node")
     globe = page.get_by_test_id("network-globe")
     expect(globe).to_be_visible(timeout=10000)
+    expect_legend(globe)
+    expect(globe.locator('[data-globe-region="HK"]')).to_be_visible()
+    wait_dot_count(page, 2)
     cards = page.get_by_test_id("node-card")
     expect(cards).to_have_count(2)
     expect(page.locator("main")).not_to_contain_text("198.51.100.12")
@@ -333,6 +473,9 @@ def test_admin_four_page_filters_external_scenario_without_extra_probe(
     page.goto(f"{frontend_url}/tunnel")
     globe = page.get_by_test_id("network-globe")
     expect(globe).to_be_visible(timeout=10000)
+    expect_legend(globe)
+    expect(globe.locator('[data-globe-region="HK"]')).to_be_visible()
+    wait_dot_count(page, 2)
     main = page.locator("main")
     tunnel_120 = main.locator(
         '[data-testid="tunnel-card"][data-tunnel-name="tunnel-120"]'
@@ -367,6 +510,9 @@ def test_admin_four_page_filters_external_scenario_without_extra_probe(
     page.goto(f"{frontend_url}/forward")
     globe = page.get_by_test_id("network-globe")
     expect(globe).to_be_visible(timeout=10000)
+    expect_legend(globe)
+    expect(globe.locator('[data-globe-region="HK"]')).to_be_visible()
+    wait_dot_count(page, 2)
     main = page.locator("main")
     expect(main).to_contain_text("120 -> 160")
     expect(main).to_contain_text("150 -> 50")
@@ -611,6 +757,9 @@ def test_normal_user_external_details_and_filters_hide_hidden_config(
     expect(globe).to_contain_text("1 台服务器 · 1 个地区")
     expect(globe).to_contain_text("1 个外部节点")
     expect(globe).to_contain_text("可见路径")
+    expect_legend(globe)
+    expect(globe.locator('[data-globe-region="HK"]')).to_be_visible()
+    wait_dot_count(page, 1)
     choose = globe.get_by_role("combobox", name="选择地区或线路")
     region_options = choose.locator('optgroup[label="地区"] option').all_inner_texts()
     assert any("香港" in text for text in region_options)
@@ -914,6 +1063,11 @@ def test_issue20_mobile_selects_line_and_reads_destination_details(
         expect(sky.locator('[data-globe-region="HK"]')).to_be_visible()
         expect(sky.locator('[data-globe-region="JP"]')).to_be_visible()
         expect(sky.locator('[data-globe-region="US"]')).to_have_count(0)
+        expect_legend(globe)
+        wait_dot_count(page, 1)
+        assert page.evaluate(
+            "document.documentElement.scrollWidth <= window.innerWidth + 1"
+        )
         choose = globe.get_by_role("combobox", name="选择地区或线路")
         expect(choose.locator('option[value="region:US"]')).to_have_count(0)
         region_options = choose.locator('optgroup[label="地区"] option').all_inner_texts()
@@ -1011,3 +1165,436 @@ def test_issue20_line_member_target_format_handles_ipv6_and_host_fallback(
         expect(member.get_by_test_id("globe-line-member-target")).to_have_text(
             expected
         )
+
+
+def test_issue22_full_path_target_type_labels_follow_snapshot_and_fit_mobile(
+    page: Page, frontend_url: str
+):
+    page.set_viewport_size({"width": 1280, "height": 900})
+    nodes = [
+        node(1, "HK-01", "192.0.2.1", "HK"),
+        node(2, "JP-01", "198.51.100.8", "JP"),
+        node(3, "US-01", "203.0.113.9", "US"),
+    ]
+    entry_data = entry("f1-n1-p31001", 1, 1, "HK-01", "192.0.2.1", 31001)
+    targets = [
+        (
+            "198.51.100.8",
+            443,
+            {**target("198.51.100.8", 443, node_id=None), "managed": True},
+            "服务器",
+        ),
+        (
+            "203.0.113.9",
+            443,
+            target("203.0.113.9", 443, node_id=3),
+            "服务器",
+        ),
+        (
+            "198.51.100.12",
+            20001,
+            external_target("198.51.100.12", 20001, "JP", "日本"),
+            "外部节点",
+        ),
+        (
+            "198.51.100.13",
+            20002,
+            external_target("198.51.100.13", 20002, "US", "美国"),
+            "外部节点",
+        ),
+    ]
+    segments = []
+    results = {}
+    for index, (ip, port, target_data, _) in enumerate(targets):
+        seg_id = f"f1-n1-p31001-t{index}-ip:{ip}:{port}"
+        segments.append(
+            segment(
+                seg_id,
+                1,
+                "four-target rule",
+                entry_data,
+                {
+                    **target_data,
+                    "index": index,
+                    "count": len(targets),
+                    "host": ip,
+                    "raw": f"{ip}:{port}",
+                    "ip": ip,
+                    "port": port,
+                    "kind": "ip",
+                },
+                tunnel_id=1,
+                tunnel_name="tunnel-1",
+            )
+        )
+        results[seg_id] = {"status": "ok", "latencyMs": 20 + index}
+    snap = snapshot(nodes, segments, results)
+    snap["externalNodes"] = [
+        {
+            "id": "ext:198.51.100.12",
+            "host": "198.51.100.12",
+            "ip": "198.51.100.12",
+            "ports": [20001],
+            "countryCode": "JP",
+            "countrySource": "auto",
+            "countryName": "日本",
+        },
+        {
+            "id": "ext:198.51.100.13",
+            "host": "198.51.100.13",
+            "ip": "198.51.100.13",
+            "ports": [20002],
+            "countryCode": "US",
+            "countrySource": "auto",
+            "countryName": "美国",
+        },
+    ]
+    forward = forward_item(
+        1,
+        "four-target rule",
+        tunnel_id=1,
+        in_ip="192.0.2.1",
+        in_port=31001,
+        remote_addr=",".join(f"{ip}:{port}" for ip, port, _, _ in targets),
+    )
+    install_common(page, snap, [forward], [tunnel_item(1, "tunnel-1", 1)], nodes)
+
+    page.goto(f"{frontend_url}/forward")
+    view = page.get_by_test_id("network-path-view")
+    expect(view).to_be_visible(timeout=10000)
+    branches = view.get_by_test_id("network-branch")
+    expect(branches).to_have_count(4)
+    for index, (_, _, _, label) in enumerate(targets):
+        branch = branches.nth(index)
+        label_el = branch.get_by_test_id("network-branch-target-type")
+        target_el = branch.get_by_test_id("network-branch-target")
+        expect(label_el).to_have_text(label)
+        target_box = target_el.bounding_box()
+        label_box = label_el.bounding_box()
+        assert target_box and label_box
+        assert label_box["x"] >= target_box["x"] + target_box["width"] - 1
+        assert label_box["x"] <= target_box["x"] + target_box["width"] + 16
+        assert (
+            abs(
+                (label_box["y"] + label_box["height"] / 2)
+                - (target_box["y"] + target_box["height"] / 2)
+            )
+            <= 6
+        )
+    entry_button = view.locator('button[aria-label^="追踪入口"]').first
+    expect(entry_button.get_by_test_id("network-branch-target-type")).to_have_count(
+        0
+    )
+
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(100)
+    expect(branches).to_have_count(4)
+    for index, (_, _, _, label) in enumerate(targets):
+        branch = branches.nth(index)
+        label_el = branch.get_by_test_id("network-branch-target-type")
+        expect(label_el).to_be_visible()
+        expect(label_el).to_have_text(label)
+    metrics = page.evaluate(
+        """() => {
+          const view = document.querySelector('[data-testid="network-path-view"]');
+          return {
+            doc: document.documentElement.scrollWidth - window.innerWidth,
+            view: view.scrollWidth - view.clientWidth,
+            branches: [...document.querySelectorAll('[data-testid="network-branch"]')]
+              .map((el) => el.scrollWidth - el.clientWidth),
+          };
+        }"""
+    )
+    assert metrics["doc"] <= 1
+    assert metrics["view"] <= 1
+    assert all(value <= 1 for value in metrics["branches"])
+
+
+def test_issue22_globe_external_dots_legend_aggregation_and_mixed_region(
+    page: Page, frontend_url: str
+):
+    page.set_viewport_size({"width": 1280, "height": 900})
+    nodes = [
+        node(1, "HK-01", "192.0.2.1", "HK"),
+        node(2, "US-01", "203.0.113.9", "US"),
+    ]
+    specs = [
+        (
+            1,
+            "HK -> JP a",
+            external_target("198.51.100.12", 20001, "JP", "日本"),
+        ),
+        (
+            2,
+            "HK -> JP b",
+            external_target("198.51.100.13", 20002, "JP", "日本"),
+        ),
+        (
+            3,
+            "HK -> US server",
+            {**target("203.0.113.9", 443, node_id=2), "managed": True},
+        ),
+        (
+            4,
+            "HK -> US external",
+            external_target("198.51.100.33", 40001, "US", "美国"),
+        ),
+        (
+            5,
+            "HK -> HK external",
+            external_target("198.51.100.50", 8080, "HK", "香港"),
+        ),
+    ]
+    segments = []
+    results = {}
+    forwards = []
+    for forward_id, name, target_data in specs:
+        port = 31000 + forward_id
+        entry_data = entry(
+            f"f{forward_id}-n1-p{port}",
+            forward_id,
+            1,
+            "HK-01",
+            "192.0.2.1",
+            port,
+        )
+        seg_id = f"seg-issue22-{forward_id}"
+        segments.append(
+            segment(
+                seg_id,
+                forward_id,
+                name,
+                entry_data,
+                target_data,
+                tunnel_id=1,
+                tunnel_name="tunnel-1",
+            )
+        )
+        results[seg_id] = {"status": "ok", "latencyMs": 30 + forward_id}
+        forwards.append(
+            forward_item(
+                forward_id,
+                name,
+                tunnel_id=1,
+                in_ip="192.0.2.1",
+                in_port=port,
+                remote_addr=f"{target_data['ip']}:{target_data['port']}",
+            )
+        )
+    snap = snapshot(nodes, segments, results)
+    snap["externalNodes"] = [
+        {
+            "id": "ext:198.51.100.12",
+            "host": "198.51.100.12",
+            "ip": "198.51.100.12",
+            "ports": [20001],
+            "countryCode": "JP",
+            "countrySource": "auto",
+            "countryName": "日本",
+        },
+        {
+            "id": "ext:198.51.100.13",
+            "host": "198.51.100.13",
+            "ip": "198.51.100.13",
+            "ports": [20002],
+            "countryCode": "JP",
+            "countrySource": "auto",
+            "countryName": "日本",
+        },
+        {
+            "id": "ext:198.51.100.33",
+            "host": "198.51.100.33",
+            "ip": "198.51.100.33",
+            "ports": [40001],
+            "countryCode": "US",
+            "countrySource": "auto",
+            "countryName": "美国",
+        },
+        {
+            "id": "ext:198.51.100.50",
+            "host": "198.51.100.50",
+            "ip": "198.51.100.50",
+            "ports": [8080],
+            "countryCode": "HK",
+            "countrySource": "auto",
+            "countryName": "香港",
+        },
+    ]
+    install_common(
+        page,
+        snap,
+        forwards,
+        [tunnel_item(1, "tunnel-1", 1)],
+        nodes,
+    )
+
+    page.goto(f"{frontend_url}/forward")
+    globe = page.get_by_test_id("network-globe")
+    expect(globe).to_be_visible(timeout=10000)
+    legend = expect_legend(globe)
+    legend_box = legend.bounding_box()
+    canvas_box = globe.locator("canvas").bounding_box()
+    assert legend_box and canvas_box
+    assert legend_box["y"] + legend_box["height"] <= canvas_box["y"] + 1
+
+    expect(globe).to_contain_text("2 台服务器 · 2 个地区 · 4 个外部节点")
+    expect(globe.locator('[data-globe-region="HK"]')).to_be_visible()
+    expect(globe.locator('[data-globe-region="US"]')).to_be_visible()
+    expect(globe.locator('[data-globe-region="JP"]')).to_have_count(0)
+    choose = globe.get_by_role("combobox", name="选择地区或线路")
+    expect(choose.locator('option[value="region:JP"]')).to_have_count(0)
+    expect(choose.locator('option[value="region:HK"]')).to_have_count(1)
+    expect(choose.locator('option[value="region:US"]')).to_have_count(1)
+    expect(globe.locator('[data-globe-line="HK>JP"]')).to_have_count(1)
+    expect(globe.locator('[data-globe-line="HK>JP"]')).to_have_attribute(
+        "data-globe-line-rules", "2"
+    )
+    expect(globe.locator('[data-globe-line="HK>US"]')).to_have_count(1)
+    expect(globe.locator('[data-globe-line="HK>US"]')).to_have_attribute(
+        "data-globe-line-rules", "2"
+    )
+    expect(globe.locator('[data-globe-line="HK>HK"]')).to_have_count(0)
+
+    clusters = wait_dot_count(page, 2)
+    legend_dot_color = legend.get_by_test_id("globe-legend-dot").evaluate(
+        "(el) => getComputedStyle(el).backgroundColor"
+    )
+    color_match = re.match(
+        r"rgba?\((\d+),\s*(\d+),\s*(\d+)", legend_dot_color
+    )
+    assert color_match, legend_dot_color
+    legend_rgb = [int(color_match.group(i)) for i in (1, 2, 3)]
+    for cluster in clusters:
+        assert cluster["count"] >= 10
+        assert all(
+            abs(cluster["color"][i] - legend_rgb[i]) <= 5 for i in range(3)
+        )
+
+    jp_expected = expected_region_point(page, 138, 36)
+    jp_dot = min(
+        clusters,
+        key=lambda cluster: (
+            (cluster["x"] - jp_expected["x"]) ** 2
+            + (cluster["y"] - jp_expected["y"]) ** 2
+        ),
+    )
+    assert abs(jp_dot["x"] - jp_expected["x"]) <= 4
+    assert abs(jp_dot["y"] - jp_expected["y"]) <= 4
+
+    us_box = globe.locator('[data-globe-region="US"] img').bounding_box()
+    assert us_box
+    us_center = (
+        us_box["x"] + us_box["width"] / 2,
+        us_box["y"] + us_box["height"] / 2,
+    )
+    us_dot = min(
+        clusters,
+        key=lambda cluster: (
+            (cluster["x"] - us_center[0]) ** 2
+            + (cluster["y"] - us_center[1]) ** 2
+        ),
+    )
+    assert (
+        (us_dot["x"] - us_center[0]) ** 2 + (us_dot["y"] - us_center[1]) ** 2
+    ) ** 0.5 >= max(us_box["width"], us_box["height"]) / 2 + 2
+    assert not (
+        us_box["x"] - 1
+        <= us_dot["x"]
+        <= us_box["x"] + us_box["width"] + 1
+        and us_box["y"] - 1
+        <= us_dot["y"]
+        <= us_box["y"] + us_box["height"] + 1
+    )
+
+
+def test_issue22_external_dot_rotates_hides_and_resets_with_globe(
+    page: Page, frontend_url: str
+):
+    page.set_viewport_size({"width": 1280, "height": 900})
+    nodes = [node(1, "HK-01", "192.0.2.1", "HK")]
+    seg = segment(
+        "seg-hk-jp-ext",
+        1,
+        "HK -> JP external",
+        entry("f1-n1-p31001", 1, 1, "HK-01", "192.0.2.1", 31001),
+        external_target("198.51.100.12", 20001, "JP", "日本"),
+        tunnel_id=1,
+        tunnel_name="tunnel-1",
+    )
+    snap = snapshot(
+        nodes,
+        [seg],
+        {"seg-hk-jp-ext": {"status": "ok", "latencyMs": 31}},
+    )
+    snap["externalNodes"] = [
+        {
+            "id": "ext:198.51.100.12",
+            "host": "198.51.100.12",
+            "ip": "198.51.100.12",
+            "ports": [20001],
+            "countryCode": "JP",
+            "countrySource": "auto",
+            "countryName": "日本",
+        }
+    ]
+    install_common(
+        page,
+        snap,
+        [
+            forward_item(
+                1,
+                "HK -> JP external",
+                tunnel_id=1,
+                in_ip="192.0.2.1",
+                in_port=31001,
+                remote_addr="198.51.100.12:20001",
+            )
+        ],
+        [tunnel_item(1, "tunnel-1", 1)],
+        nodes,
+    )
+
+    page.goto(f"{frontend_url}/forward")
+    globe = page.get_by_test_id("network-globe")
+    expect(globe).to_be_visible(timeout=10000)
+    expect(globe.locator('[data-globe-region="HK"]')).to_be_visible()
+    initial = wait_dot_count(page, 1)[0]
+    expected = expected_region_point(page, 138, 36)
+    assert abs(initial["x"] - expected["x"]) <= 4
+    assert abs(initial["y"] - expected["y"]) <= 4
+
+    sky = globe.get_by_role("application")
+    box = sky.bounding_box()
+    assert box
+    x = box["x"] + box["width"] * 0.65
+    y = box["y"] + box["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x - 30, y, steps=5)
+    page.mouse.up()
+    page.wait_for_timeout(250)
+    moved = wait_dot_count(page, 1)[0]
+    assert abs(moved["x"] - initial["x"]) > 1
+
+    globe.get_by_role("button", name="复位视角").click()
+    page.wait_for_timeout(250)
+    reset = wait_dot_count(page, 1)[0]
+    assert abs(reset["x"] - initial["x"]) <= 2
+    assert abs(reset["y"] - initial["y"]) <= 2
+
+    for _ in range(3):
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x - 150, y, steps=8)
+        page.mouse.up()
+        page.wait_for_timeout(200)
+        if not external_dot_clusters(page):
+            break
+    assert external_dot_clusters(page) == []
+    expect(globe.locator('[data-globe-region="HK"]')).to_be_hidden()
+
+    globe.get_by_role("button", name="复位视角").click()
+    page.wait_for_timeout(300)
+    restored = wait_dot_count(page, 1)[0]
+    assert abs(restored["x"] - initial["x"]) <= 2
+    assert abs(restored["y"] - initial["y"]) <= 2
