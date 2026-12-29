@@ -556,6 +556,98 @@ def main():
             failures.append(f"manual rate limit mismatch: {codes}")
         sorted_refresh = sorted(refresh_ms[:30])
 
+        # Port-link markers are display-only: compare rules, probes, nft traffic,
+        # sinks and user billing before/after creating and removing one marker.
+        def merged_nft():
+            merged = {}
+            for name, holder in holders.items():
+                for fid, counts in node_nft(holder.pid).items():
+                    item = merged.setdefault(fid, {"in": 0, "out": 0})
+                    item["in"] += counts["in"]
+                    item["out"] += counts["out"]
+            return merged
+
+        def stable_package(client):
+            data = client.ok("user/package", {})["data"]
+            return {"userInfo": data.get("userInfo"), "tunnelPermissions": data.get("tunnelPermissions")}
+
+        def stable_sinks():
+            return {
+                tag: {key: value for key, value in stats.items() if key != "header"}
+                for tag, stats in sink_stats.items()
+            }
+
+        def stable_results(snapshot):
+            return snapshot.get("results")
+
+        time.sleep(0.6)
+        link_snap = admin.ok("network/snapshot", {})["data"]
+        zero_seg = find_segment(link_snap, r_zero)
+        down_entry = zero_seg["entry"]["id"]
+        candidates = alice.ok("network/port-link/candidates", {
+            "upstreamForwardId": r_ord, "upstreamTargetIndex": 0,
+        })["data"]
+        candidate_entries = [item["entryId"] for item in candidates.get("candidates", [])]
+        before_link = {
+            "forwards": admin.ok("forward/list", {})["data"],
+            "package": stable_package(alice),
+            "results": stable_results(link_snap),
+            "segments": link_snap.get("segments"),
+            "nodes": link_snap.get("nodes"),
+            "externalNodes": link_snap.get("externalNodes"),
+            "nft": merged_nft(),
+            "sinks": stable_sinks(),
+        }
+        created_link = alice.ok("network/port-link/create", {
+            "upstreamForwardId": r_ord,
+            "upstreamTargetIndex": 0,
+            "downstreamEntryId": down_entry,
+        })
+        marker_id = created_link["data"]["id"]
+        time.sleep(0.8)
+        after_link_snap = admin.ok("network/snapshot", {})["data"]
+        after_link = {
+            "forwards": admin.ok("forward/list", {})["data"],
+            "package": stable_package(alice),
+            "results": stable_results(after_link_snap),
+            "segments": after_link_snap.get("segments"),
+            "nodes": after_link_snap.get("nodes"),
+            "externalNodes": after_link_snap.get("externalNodes"),
+            "nft": merged_nft(),
+            "sinks": stable_sinks(),
+        }
+        manual_links = [link for link in (after_link_snap.get("links") or []) if link.get("source") == "manual"]
+        link_ok = (
+            down_entry in candidate_entries
+            and len(manual_links) == 1
+            and manual_links[0].get("markerId") == marker_id
+            and manual_links[0].get("entryId") == down_entry
+            and manual_links[0].get("upstreamForwardId") == r_ord
+            and manual_links[0].get("upstreamTarget") == f"{TARGET}:22001"
+            and all(after_link[key] == before_link[key] for key in ("forwards", "package", "results", "segments", "nodes", "externalNodes", "nft", "sinks"))
+        )
+        if not link_ok:
+            failures.append(f"port link changed live state: {json.dumps({'candidate': down_entry in candidate_entries, 'links': manual_links}, ensure_ascii=False)}")
+        alice.ok("network/port-link/delete", {"id": marker_id})
+        time.sleep(0.4)
+        restored_snap = admin.ok("network/snapshot", {})["data"]
+        restored = {
+            "forwards": admin.ok("forward/list", {})["data"],
+            "package": stable_package(alice),
+            "results": stable_results(restored_snap),
+            "segments": restored_snap.get("segments"),
+            "nodes": restored_snap.get("nodes"),
+            "externalNodes": restored_snap.get("externalNodes"),
+            "nft": merged_nft(),
+            "sinks": stable_sinks(),
+        }
+        unlink_ok = (
+            not any(link.get("source") == "manual" for link in (restored_snap.get("links") or []))
+            and all(restored[key] == before_link[key] for key in ("forwards", "package", "results", "segments", "nodes", "externalNodes", "nft", "sinks"))
+        )
+        if not unlink_ok:
+            failures.append("removing port link changed live state")
+
         summary = {
             "forwards": forward_result,
             "alice_package": {k: alice_pkg.get(k) for k in ("flowMiB", "inFlow", "outFlow", "overQuota")},
@@ -574,6 +666,16 @@ def main():
                 "samples": refresh_ms[:30],
                 "p50": sorted_refresh[len(sorted_refresh) // 2],
                 "p95": sorted_refresh[min(len(sorted_refresh) - 1, int(len(sorted_refresh) * 0.95))],
+            },
+            "port_link": {
+                "ok": link_ok and unlink_ok,
+                "marker_id": marker_id,
+                "downstream_entry": down_entry,
+                "upstream_target": f"{TARGET}:22001",
+                "candidates_ok": down_entry in candidate_entries,
+                "manual_link": manual_links[0] if manual_links else None,
+                "rules_probes_traffic_billing_unchanged": link_ok,
+                "unmark_unchanged": unlink_ok,
             },
             "failures": failures,
             "ok": not failures,

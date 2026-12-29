@@ -118,6 +118,38 @@ for (const r of ADMIN_PAGES) {
     return inset > 0 && inset < main.clientWidth * 0.05;
   })()`);
   if (!fits) problems.push(`${current}: wide layout overflows or leaves excessive margins`);
+  if (r === "dashboard") {
+    const globeState = await evaluate(`(async () => {
+      const globe = document.querySelector('[data-testid="network-globe"]');
+      const flags = [...document.querySelectorAll('[data-globe-region]')]
+        .filter(btn => getComputedStyle(btn).visibility === 'visible')
+        .map(btn => {
+          const img = btn.querySelector('img');
+          return { code: btn.dataset.globeRegion, ok: !!img && img.complete && img.naturalWidth > 0 };
+        });
+      const text = globe?.innerText || '';
+      const select = globe?.querySelector('select');
+      let externalOk = false;
+      if (select) {
+        select.value = 'region:HK';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise(resolve => setTimeout(resolve, 300));
+        const details = globe.querySelector('[data-testid="globe-region-details"]');
+        const nodes = details?.querySelectorAll('[data-testid="globe-external-node"]') || [];
+        externalOk = nodes.length === 1 && (details?.innerText || '').includes('203.0.113.50') &&
+          (details?.innerText || '').includes('8080');
+        [...document.querySelectorAll('button')].find(b => b.innerText.trim() === '清除地图筛选')?.click();
+      }
+      return { text, flags, externalOk };
+    })()`);
+    if (!globeState.text.includes("6 台服务器 · 5 个地区 · 2 个外部节点")) {
+      problems.push(`${current}: expected 6 managed servers, 5 regions and 2 external nodes`);
+    }
+    if (globeState.flags.length !== 5 || !globeState.flags.every(flag => flag.ok)) {
+      problems.push(`${current}: region flags missing or not rendered`);
+    }
+    if (!globeState.externalOk) problems.push(`${current}: external node details missing in region panel`);
+  }
   if (r === "forward") {
     const pathReady = await evaluate(`!!document.querySelector('[data-testid="network-path-view"]')`);
     if (!pathReady) problems.push(`${current}: complete path view did not render`);
@@ -143,6 +175,58 @@ for (const r of ADMIN_PAGES) {
   }
   await page("Emulation.clearDeviceMetricsOverride");
 }
+
+// 1.1.1 demo scenario: mark and unmark a manual port link without changing
+// the globe's managed-server and external-node totals.
+await page("Emulation.setDeviceMetricsOverride", { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
+await visit("admin", "forward");
+const portLinkFlow = await evaluate(`(async () => {
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const buttons = () => [...document.querySelectorAll('button')];
+  buttons().find(b => b.getAttribute('aria-label') === '完整路径')?.click();
+  await sleep(400);
+  const open = document.querySelector('button[aria-label="打开规则 小明 · 家里 NAS"]');
+  if (!open) return 'missing rule action';
+  open.click();
+  await sleep(400);
+  const mark = buttons().find(b => b.innerText.trim() === '标记端口已互联');
+  if (!mark) return 'missing mark action';
+  mark.click();
+  await sleep(500);
+  const modal = document.querySelector('[data-testid="port-link-modal"]');
+  if (!modal) return 'missing port-link modal';
+  const target = modal.querySelector('[data-testid="port-link-current-target"]')?.innerText || '';
+  if (!target.includes('203.0.113.50:8080')) return 'unexpected target ' + target;
+  const candidate = [...modal.querySelectorAll('[data-testid="port-link-candidate"]')]
+    .find(el => el.innerText.includes('上海移动 → 香港'));
+  if (!candidate) return 'candidate missing';
+  candidate.click();
+  await sleep(100);
+  const confirm = buttons().find(b => b.innerText.trim() === '确认标记');
+  if (!confirm || confirm.disabled) return 'confirm unavailable';
+  confirm.click();
+  for (let i = 0; i < 25 && !document.querySelector('[data-testid="network-manual-link"]'); i++) await sleep(100);
+  const links = document.querySelectorAll('[data-testid="network-manual-link"]');
+  if (links.length !== 1) return 'manual link count ' + links.length;
+  const summary = document.querySelector('[data-testid="network-globe"]')?.innerText || '';
+  if (!summary.includes('6 台服务器') || !summary.includes('2 个外部节点')) return 'globe changed after mark';
+  links[0].click();
+  await sleep(250);
+  const detail = document.querySelector('[data-testid="network-manual-link-detail"]');
+  if (!detail || !detail.innerText.includes('端口已互联')) return 'connector detail missing';
+  const unmark = buttons().find(b => b.innerText.trim() === '解除标记');
+  if (!unmark) return 'unmark action missing';
+  unmark.click();
+  await sleep(300);
+  const confirmUnmark = [...document.querySelectorAll('[role="dialog"] button')]
+    .find(b => b.innerText.trim() === '解除标记');
+  if (!confirmUnmark) return 'unmark confirmation missing';
+  confirmUnmark.click();
+  for (let i = 0; i < 25 && document.querySelector('[data-testid="network-manual-link"]'); i++) await sleep(100);
+  return document.querySelectorAll('[data-testid="network-manual-link"]').length === 0 ? 'ok' : 'link remained';
+})()`);
+if (portLinkFlow !== "ok") problems.push(`admin #/forward: demo port-link flow failed: ${portLinkFlow}`);
+await page("Emulation.clearDeviceMetricsOverride");
 
 // A toolbar can fit the viewport while its actual text field shrinks to zero.
 // Check it with the clear button present, then verify the wide table can scroll.
@@ -331,6 +415,16 @@ await evaluate(`(() => {
 await page("Page.reload");
 await sleep(SETTLE_MS);
 for (const r of USER_PAGES) await visit("user", r);
+await visit("user", "dashboard");
+const userGlobe = await evaluate(`document.querySelector('[data-testid="network-globe"]')?.innerText || ''`);
+if (!userGlobe.includes("1 台服务器 · 2 个地区 · 1 个外部节点")) {
+  problems.push("user dashboard: expected 1 managed server, 2 regions and 1 external node");
+}
+await visit("user", "forward");
+const userForwardText = await evaluate(`document.querySelector('main')?.innerText || ''`);
+if (!userForwardText.includes("小明 · 家里 NAS") || userForwardText.includes("上海移动 → 香港")) {
+  problems.push("user forward: expected only authorized rules");
+}
 
 for (const n of notes) console.log(`note  ${n}`);
 for (const p of problems) console.log(`FAIL  ${p}`);

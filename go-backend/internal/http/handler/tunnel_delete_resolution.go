@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go-backend/internal/http/response"
+	"go-backend/internal/store/model"
 )
 
 const tunnelDeletePreviewSampleLimit = 5
@@ -81,6 +82,7 @@ type tunnelBatchDeleteWithForwardsResult struct {
 type tunnelForwardMigrationPlan struct {
 	forward        *forwardRecord
 	oldPorts       []forwardPortRecord
+	oldLinks       []model.ForwardPortLink
 	targetTunnelID int64
 	targetPort     int
 	targetNodes    []int64
@@ -574,38 +576,43 @@ func (h *Handler) executeTunnelDeleteForwardMigrations(plans []tunnelForwardMigr
 	warnings := make([]string, 0)
 	completed := make([]tunnelForwardMigrationPlan, 0, len(plans))
 
-	for _, plan := range plans {
+	for i := range plans {
+		plan := &plans[i]
 		migrationWarnings, err := h.applyTunnelDeleteForwardMigration(plan)
 		if err != nil {
 			err = errors.Join(err, h.rollbackTunnelForwardMigrationPlans(completed))
 			return warnings, err, batchFailureDetail{ID: plan.forward.ID, Name: plan.forward.Name, Reason: normalizeBatchFailureReason(errString(err))}
 		}
 		warnings = append(warnings, migrationWarnings...)
-		completed = append(completed, plan)
+		completed = append(completed, *plan)
 	}
 
 	return warnings, nil, batchFailureDetail{}
 }
 
-func (h *Handler) applyTunnelDeleteForwardMigration(plan tunnelForwardMigrationPlan) ([]string, error) {
-	if plan.forward == nil {
+func (h *Handler) applyTunnelDeleteForwardMigration(plan *tunnelForwardMigrationPlan) ([]string, error) {
+	if plan == nil || plan.forward == nil {
 		return nil, errors.New("转发不存在")
 	}
 
+	var oldLinks []model.ForwardPortLink
 	err := func() error {
 		h.forwardPortMu.Lock()
 		defer h.forwardPortMu.Unlock()
 		if err := h.validateForwardPortOnEntryNodes(plan.targetNodes, plan.targetPort, plan.forward.ID); err != nil {
 			return err
 		}
-		return h.saveForwardChange(plan.forward, plan.targetTunnelID, forwardPortEntries(plan.targetNodes, plan.targetPort, ""), nil)
+		var saveErr error
+		oldLinks, saveErr = h.saveForwardChange(plan.forward, plan.targetTunnelID, forwardPortEntries(plan.targetNodes, plan.targetPort, ""), nil)
+		return saveErr
 	}()
 	if err != nil {
 		return nil, err
 	}
+	plan.oldLinks = oldLinks
 	warnings, err := h.deployForwardChange(plan.forward, plan.oldPorts, plan.keptNodeIDs, plan.removedNodeIDs)
 	if err != nil {
-		err = errors.Join(err, h.rollbackForwardMutation(plan.forward, plan.oldPorts))
+		err = errors.Join(err, h.rollbackForwardMutationWithRelease(plan.forward, plan.oldPorts, oldLinks, nil, nil))
 	}
 	return warnings, err
 }
@@ -614,7 +621,7 @@ func (h *Handler) rollbackTunnelForwardMigrationPlans(plans []tunnelForwardMigra
 	var failures []error
 	for i := len(plans) - 1; i >= 0; i-- {
 		plan := plans[i]
-		if err := h.rollbackForwardMutation(plan.forward, plan.oldPorts); err != nil {
+		if err := h.rollbackForwardMutationWithRelease(plan.forward, plan.oldPorts, plan.oldLinks, nil, nil); err != nil {
 			failures = append(failures, fmt.Errorf("转发 %d 回滚失败: %w", plan.forward.ID, err))
 		}
 	}

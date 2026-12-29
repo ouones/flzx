@@ -2,7 +2,7 @@ import type { GlobeModel, GlobeSelection } from "./model.ts";
 
 import { useEffect, useMemo, useState } from "react";
 
-import { buildGlobeModel } from "./model.ts";
+import { buildGlobeModel, isGlobeSelectionValid } from "./model.ts";
 
 import { useNetworkSnapshot } from "@/hooks/use-network-snapshot";
 import { getRoleId, getUserId } from "@/utils/session";
@@ -25,6 +25,7 @@ export function usePageGlobe() {
           countryCode: node.countryCode,
           countrySource: node.countrySource,
         })),
+        externalNodes: networkSnapshot?.externalNodes ?? [],
         segments: networkSnapshot?.segments ?? [],
         results: networkSnapshot?.results ?? {},
       }),
@@ -37,24 +38,9 @@ export function usePageGlobe() {
 
   useEffect(() => {
     if (!globeSelection || !networkSnapshot) return;
-    const valid =
-      globeSelection.kind === "region"
-        ? globeModel.regions.some(
-            (region) => region.regionCode === globeSelection.regionCode,
-          )
-        : globeSelection.kind === "server"
-          ? globeModel.servers.some(
-              (server) => server.id === globeSelection.serverId,
-            )
-          : globeSelection.kind === "line"
-            ? globeModel.lines.some(
-                (line) =>
-                  line.from === globeSelection.from &&
-                  line.to === globeSelection.to,
-              )
-            : globeModel.unlocatedServers.length > 0;
-
-    if (!valid) setGlobeSelection(null);
+    if (!isGlobeSelectionValid(globeModel, globeSelection)) {
+      setGlobeSelection(null);
+    }
   }, [globeModel, globeSelection, networkSnapshot]);
 
   return {

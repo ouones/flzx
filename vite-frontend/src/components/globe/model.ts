@@ -45,8 +45,11 @@ export interface GlobeSegmentInput {
   };
   target: {
     nodeId?: number | null;
+    managed?: boolean;
+    externalNodeId?: string | null;
     countryCode?: string | null;
     countrySource?: string | null;
+    countryName?: string | null;
     count?: number;
     index?: number;
     ip?: string;
@@ -55,6 +58,16 @@ export interface GlobeSegmentInput {
     raw?: string;
     kind?: string;
   };
+}
+
+export interface GlobeExternalNodeInput {
+  id: string;
+  host?: string;
+  ip?: string;
+  ports?: number[];
+  countryCode?: string | null;
+  countrySource?: string | null;
+  countryName?: string | null;
 }
 
 export interface GlobeResultInput {
@@ -72,12 +85,27 @@ export interface GlobeServer extends GlobeServerInput {
   offline: boolean;
 }
 
+export interface GlobeExternalNode {
+  id: string;
+  host: string;
+  ip: string;
+  name: string;
+  regionCode: string | null;
+  countryCode: string | null;
+  countrySource: string | null;
+  ports: number[];
+  segmentIds: string[];
+}
+
 export interface GlobeRegionNode {
   regionCode: string;
   name: string;
   coordinates: readonly [number, number];
   servers: GlobeServer[];
   serverIds: number[];
+  externalNodes: GlobeExternalNode[];
+  externalNodeIds: string[];
+  nodeCount: number;
   onlineCount: number;
   offlineCount: number;
   hasOffline: boolean;
@@ -94,7 +122,10 @@ export interface GlobeSegmentRecord {
   sourceRegion: string | null;
   targetServerId: number | null;
   targetManaged: boolean;
+  targetExternalNodeId: string | null;
+  targetHost: string;
   targetRegion: string | null;
+  targetCountrySource: string | null;
   targetIP: string;
   targetPort: number;
   linkState: string;
@@ -295,14 +326,17 @@ export type GlobeSelection =
 
 export interface GlobeModel {
   servers: GlobeServer[];
+  externalNodes: GlobeExternalNode[];
   regions: GlobeRegionNode[];
   lines: GlobeLine[];
   unlocatedServers: GlobeServer[];
+  unlocatedExternalNodes: GlobeExternalNode[];
   segments: GlobeSegmentRecord[];
 }
 
 export interface BuildGlobeModelInput {
   servers: GlobeServerInput[];
+  externalNodes?: GlobeExternalNodeInput[];
   segments?: GlobeSegmentInput[];
   results?: Record<string, GlobeResultInput | NetworkSegmentResultApiItem>;
 }
@@ -349,27 +383,75 @@ function locateServer(server: GlobeServerInput): GlobeServer {
   };
 }
 
-function buildRegions(servers: GlobeServer[]): {
+function resolveRegionCode(code?: string | null): string | null {
+  const normalized = normalizeCountryCode(code);
+
+  return normalized && REGION_COORDINATES[normalized] ? normalized : null;
+}
+
+function normalizeExternalHost(value?: string): string {
+  let host = (value ?? "").trim().toLowerCase();
+
+  if (host.startsWith("[") && host.endsWith("]")) {
+    host = host.slice(1, -1);
+  }
+
+  return host;
+}
+
+function externalNodeIdFor(host?: string, ip?: string): string {
+  const hostKey = normalizeExternalHost(host);
+  const ipKey = normalizeExternalHost(ip);
+
+  if (ipKey) {
+    if (!hostKey || hostKey === ipKey) return `ext:${ipKey}`;
+
+    return `ext:${hostKey}@${ipKey}`;
+  }
+
+  return hostKey ? `ext:${hostKey}` : "";
+}
+
+function buildRegions(
+  servers: GlobeServer[],
+  externalNodes: GlobeExternalNode[],
+): {
   regions: GlobeRegionNode[];
   unlocatedServers: GlobeServer[];
+  unlocatedExternalNodes: GlobeExternalNode[];
 } {
-  const byCode = new Map<string, GlobeServer[]>();
+  const serversByCode = new Map<string, GlobeServer[]>();
+  const externalByCode = new Map<string, GlobeExternalNode[]>();
   const unlocatedServers: GlobeServer[] = [];
+  const unlocatedExternalNodes: GlobeExternalNode[] = [];
 
   for (const server of servers) {
     if (!server.regionCode) {
       unlocatedServers.push(server);
       continue;
     }
-    const list = byCode.get(server.regionCode) ?? [];
+    const list = serversByCode.get(server.regionCode) ?? [];
 
     list.push(server);
-    byCode.set(server.regionCode, list);
+    serversByCode.set(server.regionCode, list);
+  }
+  for (const node of externalNodes) {
+    if (!node.regionCode) {
+      unlocatedExternalNodes.push(node);
+      continue;
+    }
+    const list = externalByCode.get(node.regionCode) ?? [];
+
+    list.push(node);
+    externalByCode.set(node.regionCode, list);
   }
 
   const regions: GlobeRegionNode[] = [];
+  const codes = new Set([...serversByCode.keys(), ...externalByCode.keys()]);
 
-  for (const [regionCode, list] of byCode.entries()) {
+  for (const regionCode of codes) {
+    const list = serversByCode.get(regionCode) ?? [];
+    const externalList = externalByCode.get(regionCode) ?? [];
     const offlineCount = list.filter((server) => server.offline).length;
 
     regions.push({
@@ -378,31 +460,117 @@ function buildRegions(servers: GlobeServer[]): {
       coordinates: REGION_COORDINATES[regionCode],
       servers: list,
       serverIds: list.map((server) => server.id),
+      externalNodes: externalList,
+      externalNodeIds: externalList.map((node) => node.id),
+      nodeCount: list.length + externalList.length,
       onlineCount: list.length - offlineCount,
       offlineCount,
       hasOffline: offlineCount > 0,
     });
   }
 
-  return { regions, unlocatedServers };
+  return { regions, unlocatedServers, unlocatedExternalNodes };
 }
 
 export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
   const servers = (input.servers ?? []).map(locateServer);
   const serverById = new Map(servers.map((server) => [server.id, server]));
-  const { regions, unlocatedServers } = buildRegions(servers);
   const segments: GlobeSegmentRecord[] = [];
   const lineMap = new Map<string, GlobeLineMember[]>();
+  const externalNodeMap = new Map<string, GlobeExternalNode>();
+  const externalInputById = new Map(
+    (input.externalNodes ?? []).map((node) => [node.id, node]),
+  );
 
   for (const segment of input.segments ?? []) {
     const sourceServer = serverById.get(segment.entry.nodeId);
 
     if (!sourceServer) continue;
-    const targetServerId =
-      segment.target.nodeId != null ? segment.target.nodeId : null;
+    const targetNodeId =
+      typeof segment.target?.nodeId === "number" && segment.target.nodeId > 0
+        ? segment.target.nodeId
+        : null;
     const targetServer =
-      targetServerId != null ? serverById.get(targetServerId) : undefined;
-    const targetManaged = Boolean(targetServer);
+      targetNodeId != null ? serverById.get(targetNodeId) : undefined;
+    const explicitExternalId = segment.target?.externalNodeId?.trim() ?? "";
+    const targetManaged =
+      Boolean(targetServer) ||
+      targetNodeId != null ||
+      segment.target?.managed === true ||
+      (segment.linkState === "linked" && !explicitExternalId);
+    const targetCountryRegion = resolveRegionCode(segment.target?.countryCode);
+    const externalId =
+      !targetManaged &&
+      (explicitExternalId || segment.target?.host || segment.target?.ip)
+        ? explicitExternalId ||
+          externalNodeIdFor(segment.target?.host, segment.target?.ip)
+        : "";
+    let externalNode: GlobeExternalNode | undefined;
+
+    if (!targetManaged) {
+      const resolvedExternalId = externalId || `ext:segment:${segment.id}`;
+      const hinted = externalInputById.get(resolvedExternalId);
+      const hintedRegion = resolveRegionCode(hinted?.countryCode);
+      const ip = (segment.target?.ip ?? "").trim() || (hinted?.ip ?? "").trim();
+      const host =
+        (segment.target?.host ?? "").trim() ||
+        (hinted?.host ?? "").trim() ||
+        ip;
+
+      externalNode = externalNodeMap.get(resolvedExternalId);
+      if (!externalNode) {
+        externalNode = {
+          id: resolvedExternalId,
+          host,
+          ip,
+          name: host || resolvedExternalId,
+          regionCode: targetCountryRegion ?? hintedRegion,
+          countryCode:
+            segment.target?.countryCode ?? hinted?.countryCode ?? null,
+          countrySource:
+            segment.target?.countrySource ?? hinted?.countrySource ?? null,
+          ports: [],
+          segmentIds: [],
+        };
+        externalNodeMap.set(resolvedExternalId, externalNode);
+      } else {
+        if (!externalNode.ip && ip) externalNode.ip = ip;
+        if (!externalNode.host && host) {
+          externalNode.host = host;
+          externalNode.name = host;
+        }
+        if (!externalNode.regionCode && (targetCountryRegion ?? hintedRegion)) {
+          externalNode.regionCode = targetCountryRegion ?? hintedRegion;
+        }
+        if (!externalNode.countryCode && segment.target?.countryCode) {
+          externalNode.countryCode = segment.target?.countryCode ?? null;
+        } else if (!externalNode.countryCode && hinted?.countryCode) {
+          externalNode.countryCode = hinted.countryCode;
+        }
+        if (!externalNode.countrySource && segment.target?.countrySource) {
+          externalNode.countrySource = segment.target?.countrySource ?? null;
+        } else if (!externalNode.countrySource && hinted?.countrySource) {
+          externalNode.countrySource = hinted.countrySource;
+        }
+      }
+      const targetPort = segment.target?.port;
+
+      if (
+        typeof targetPort === "number" &&
+        targetPort > 0 &&
+        !externalNode.ports.includes(targetPort)
+      ) {
+        externalNode.ports.push(targetPort);
+      }
+      externalNode.segmentIds.push(segment.id);
+    }
+
+    const targetServerId = targetServer ? targetServer.id : null;
+    const targetRegion = targetServer
+      ? targetServer.regionCode
+      : targetManaged
+        ? targetCountryRegion
+        : (externalNode?.regionCode ?? targetCountryRegion);
     const rawResult = input.results?.[segment.id];
     const result = rawResult
       ? normalizeLatencyResultExpiry(rawResult)
@@ -435,9 +603,12 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
       probeKey,
       sourceServerId: sourceServer.id,
       sourceRegion: sourceServer.regionCode,
-      targetServerId: targetServer ? targetServer.id : null,
+      targetServerId,
       targetManaged,
-      targetRegion: targetServer?.regionCode ?? null,
+      targetExternalNodeId: externalNode?.id ?? null,
+      targetHost: segment.target?.host ?? "",
+      targetRegion,
+      targetCountrySource: segment.target?.countrySource ?? null,
       targetIP: segment.target?.ip ?? "",
       targetPort: segment.target?.port ?? 0,
       linkState: segment.linkState ?? "terminal",
@@ -459,6 +630,44 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
     members.push(record);
     lineMap.set(key, members);
   }
+
+  for (const inputNode of input.externalNodes ?? []) {
+    const node = externalNodeMap.get(inputNode.id);
+
+    if (!node) continue;
+    const host = (inputNode.host ?? "").trim();
+
+    if (host && !node.host) {
+      node.host = host;
+      node.name = host;
+    }
+    const ip = (inputNode.ip ?? "").trim();
+
+    if (ip && !node.ip) node.ip = ip;
+    if (!node.regionCode) {
+      node.regionCode = resolveRegionCode(inputNode.countryCode);
+    }
+    if (!node.countryCode && inputNode.countryCode) {
+      node.countryCode = inputNode.countryCode;
+    }
+    if (!node.countrySource && inputNode.countrySource) {
+      node.countrySource = inputNode.countrySource;
+    }
+    for (const port of inputNode.ports ?? []) {
+      if (typeof port === "number" && port > 0 && !node.ports.includes(port)) {
+        node.ports.push(port);
+      }
+    }
+  }
+
+  const externalNodes = Array.from(externalNodeMap.values());
+
+  for (const node of externalNodes) node.ports.sort((a, b) => a - b);
+  externalNodes.sort((a, b) => a.id.localeCompare(b.id));
+  const { regions, unlocatedServers, unlocatedExternalNodes } = buildRegions(
+    servers,
+    externalNodes,
+  );
 
   const lines: GlobeLine[] = [];
   const directions = new Set([...lineMap.keys()].map((key) => key));
@@ -500,7 +709,41 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
   lines.sort((a, b) => a.key.localeCompare(b.key));
   regions.sort((a, b) => a.regionCode.localeCompare(b.regionCode));
 
-  return { servers, regions, lines, unlocatedServers, segments };
+  return {
+    servers,
+    externalNodes,
+    regions,
+    lines,
+    unlocatedServers,
+    unlocatedExternalNodes,
+    segments,
+  };
+}
+
+export function unlocatedNodeCount(model: GlobeModel): number {
+  return model.unlocatedServers.length + model.unlocatedExternalNodes.length;
+}
+
+export function isGlobeSelectionValid(
+  model: GlobeModel,
+  selection: GlobeSelection | null,
+): boolean {
+  if (!selection) return true;
+  if (selection.kind === "region") {
+    return model.regions.some(
+      (region) => region.regionCode === selection.regionCode,
+    );
+  }
+  if (selection.kind === "server") {
+    return model.servers.some((server) => server.id === selection.serverId);
+  }
+  if (selection.kind === "line") {
+    return model.lines.some(
+      (line) => line.from === selection.from && line.to === selection.to,
+    );
+  }
+
+  return unlocatedNodeCount(model) > 0;
 }
 
 export function selectionMatchesServer(
@@ -544,15 +787,11 @@ export function segmentMatchesSelection(
     );
   }
   if (selection.kind === "unlocated") {
-    return (
-      segment.sourceRegion === null ||
-      (segment.targetManaged && segment.targetRegion === null)
-    );
+    return segment.sourceRegion === null || segment.targetRegion === null;
   }
 
   return (
     segment.sourceRegion === selection.from &&
-    segment.targetManaged &&
     segment.targetRegion === selection.to
   );
 }

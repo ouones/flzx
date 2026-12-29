@@ -107,6 +107,24 @@ type ForwardPort struct {
 
 func (ForwardPort) TableName() string { return "forward_port" }
 
+// ForwardPortLink stores a manual port-link marker from one configured target
+// of an upstream rule to one concrete entry of a downstream rule. It only
+// completes path display and is never rendered to nodes.
+type ForwardPortLink struct {
+	ID                  int64  `gorm:"primaryKey;autoIncrement"`
+	UpstreamForwardID   int64  `gorm:"column:upstream_forward_id;not null;uniqueIndex:idx_forward_port_link_target;index"`
+	UpstreamTargetIndex int    `gorm:"column:upstream_target_index;not null;uniqueIndex:idx_forward_port_link_target"`
+	UpstreamHost        string `gorm:"column:upstream_host;type:varchar(255);not null"`
+	UpstreamPort        int    `gorm:"column:upstream_port;not null"`
+	DownstreamForwardID int64  `gorm:"column:downstream_forward_id;not null;index"`
+	DownstreamNodeID    int64  `gorm:"column:downstream_node_id;not null"`
+	DownstreamPort      int    `gorm:"column:downstream_port;not null"`
+	CreatedBy           int64  `gorm:"column:created_by;not null;default:0"`
+	CreatedTime         int64  `gorm:"column:created_time;not null;default:0"`
+}
+
+func (ForwardPortLink) TableName() string { return "forward_port_link" }
+
 type ProtocolBlock struct {
 	BlockHTTP  bool `gorm:"column:block_http;not null;default:false"`
 	BlockTLS   bool `gorm:"column:block_tls;not null;default:false"`

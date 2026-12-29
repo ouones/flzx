@@ -282,7 +282,7 @@ export function AdminOverview() {
   const issues: Issue[] = [];
   const reminders: ExpiryReminder[] = [];
 
-  for (const n of nodes) {
+  for (const n of visibleNodes) {
     if (n.status !== 1) {
       issues.push({
         kind: "offline",

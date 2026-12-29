@@ -121,26 +121,26 @@
       "id": 10,
       "status": 1,
       "inFlow": 264,
-      "outFlow": 152,
+      "outFlow": 164,
       "rawInFlow": 264,
-      "rawOutFlow": 152,
+      "rawOutFlow": 164,
       "nftIn": 264,
-      "nftOut": 152,
+      "nftOut": 164,
       "expectIn": 264,
-      "expectOut": 152,
+      "expectOut": 164,
       "ok": true
     },
     "quota": {
       "id": 11,
       "status": 0,
-      "inFlow": 616332,
-      "outFlow": 616436,
-      "rawInFlow": 616332,
-      "rawOutFlow": 616436,
-      "nftIn": 616332,
-      "nftOut": 616436,
-      "expectIn": 616332,
-      "expectOut": 616436,
+      "inFlow": 616384,
+      "outFlow": 616332,
+      "rawInFlow": 616384,
+      "rawOutFlow": 616332,
+      "nftIn": 616384,
+      "nftOut": 616332,
+      "expectIn": 616384,
+      "expectOut": 616332,
       "ok": true
     }
   },
@@ -152,35 +152,35 @@
   },
   "bob_package": {
     "flowMiB": 1,
-    "inFlow": 616332,
-    "outFlow": 616436,
+    "inFlow": 616384,
+    "outFlow": 616332,
     "overQuota": true
   },
   "sink_stats": {
-    "zero": {
-      "connections": 1,
-      "bytes": 1000
-    },
-    "bi": {
-      "connections": 1,
-      "bytes": 1000
-    },
     "ordinary": {
       "connections": 31,
+      "bytes": 1000
+    },
+    "zero": {
+      "connections": 1,
       "bytes": 1000
     },
     "uni": {
       "connections": 2,
       "bytes": 1000
     },
-    "shared": {
-      "connections": 2,
-      "bytes": 1200
+    "bi": {
+      "connections": 1,
+      "bytes": 1000
     },
     "proxy": {
       "connections": 1,
       "bytes": 2039,
-      "header": "PROXY TCP4 10.200.0.1 0.0.0.0 43028 0"
+      "header": "PROXY TCP4 10.200.0.1 0.0.0.0 33630 0"
+    },
+    "shared": {
+      "connections": 2,
+      "bytes": 1200
     },
     "quota": {
       "connections": 1,
@@ -190,28 +190,28 @@
   "closed_chain": {
     "upstream": {
       "status": "ok",
-      "latencyMs": 0.08362299999999999,
-      "checkedAt": 1798477615259,
-      "expiresAt": 1798477975259
+      "latencyMs": 0.078682,
+      "checkedAt": 1798491591161,
+      "expiresAt": 1798491951161
     },
     "downstream": {
       "status": "failed",
       "latencyMs": null,
-      "checkedAt": 1798477615263,
-      "expiresAt": 1798477975263,
+      "checkedAt": 1798491591164,
+      "expiresAt": 1798491951164,
       "message": "所有TCP连接尝试都失败"
     },
     "snapshot_up": {
       "status": "ok",
-      "latencyMs": 0.08362299999999999,
-      "checkedAt": 1798477615259,
-      "expiresAt": 1798477975259
+      "latencyMs": 0.078682,
+      "checkedAt": 1798491591161,
+      "expiresAt": 1798491951161
     },
     "snapshot_down": {
       "status": "failed",
       "latencyMs": null,
-      "checkedAt": 1798477615263,
-      "expiresAt": 1798477975263,
+      "checkedAt": 1798491591164,
+      "expiresAt": 1798491951164,
       "message": "所有TCP连接尝试都失败"
     }
   },
@@ -228,8 +228,8 @@
       "message": "已暂停"
     },
     "nft_before_pause": {
-      "in": 616332,
-      "out": 616436
+      "in": 616384,
+      "out": 616332
     },
     "nft_after_pause": {
       "in": 0,
@@ -271,39 +271,58 @@
   ],
   "manual_refresh_ms": {
     "samples": [
-      5.21,
-      3.27,
-      3.56,
-      4.4,
-      6.04,
-      3.51,
-      5.02,
-      4.22,
-      3.68,
-      5.72,
-      4.87,
-      3.04,
-      4.17,
+      3.36,
+      3.89,
+      4.05,
+      3.75,
+      5.05,
+      3.39,
       3.6,
-      3.35,
-      4.04,
-      3.61,
-      2.71,
-      4.76,
-      8.9,
-      5.81,
-      4.62,
-      3.43,
-      3.15,
-      4.24,
-      4.25,
-      3.48,
-      3.23,
-      4.52,
-      3.23
+      5.49,
+      3.31,
+      2.91,
+      4.09,
+      3.07,
+      2.92,
+      4.43,
+      2.78,
+      3.14,
+      3.73,
+      3.03,
+      3.44,
+      3.27,
+      2.86,
+      3.52,
+      2.83,
+      3.11,
+      3.29,
+      2.8,
+      3.16,
+      3.38,
+      2.72,
+      3.01
     ],
-    "p50": 4.17,
-    "p95": 6.04
+    "p50": 3.31,
+    "p95": 5.05
+  },
+  "port_link": {
+    "ok": true,
+    "marker_id": 1,
+    "downstream_entry": "f2-n1-p31002",
+    "upstream_target": "198.51.100.12:22001",
+    "candidates_ok": true,
+    "manual_link": {
+      "upstreamSegmentId": "f1-n1-p31001-t0-ip:198.51.100.12:22001",
+      "entryId": "f2-n1-p31002",
+      "forwardId": 2,
+      "source": "manual",
+      "markerId": 1,
+      "upstreamForwardId": 1,
+      "upstreamTargetIndex": 0,
+      "upstreamTarget": "198.51.100.12:22001"
+    },
+    "rules_probes_traffic_billing_unchanged": true,
+    "unmark_unchanged": true
   },
   "failures": [],
   "ok": true

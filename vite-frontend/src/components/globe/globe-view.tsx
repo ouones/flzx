@@ -6,9 +6,10 @@ import type {
   GlobeSelection,
 } from "./model.ts";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { geoDistance, geoInterpolate, geoOrthographic } from "d3-geo";
 
+import { layoutFlagNodes } from "./flag-layout.ts";
 import { LAND_DOTS } from "./land-dots.ts";
 import {
   formatGlobeGroupResult,
@@ -20,15 +21,24 @@ import {
   selectionLabel,
 } from "./model.ts";
 
-import { CountryFlag } from "@/components/country";
+import { CountryFlag, countryFlagUrl } from "@/components/country";
 import { useMobileBreakpoint } from "@/hooks/useMobileBreakpoint";
 import { useI18n } from "@/i18n";
-import { regionName } from "@/lib/regions";
+import { countryDisplayName, regionName } from "@/lib/regions";
 import { MAX_GLOBE_DETAIL_MEMBERS } from "@/lib/render-limit";
 import { useThemeContext } from "@/themes/context";
 
 const RAD = Math.PI / 180;
 const DEFAULT_ROTATION = { lon: 161, lat: 21 };
+const FLAG_GAP = 3;
+const FLAG_PADDING = 4;
+const FLAG_TOUCH_SIZE = 44;
+
+function flagDimensions(mobile: boolean, size: "compact" | "large") {
+  const width = mobile ? 28 : size === "large" ? 28 : 24;
+
+  return { width, height: width * 0.75 };
+}
 
 interface Rotation {
   lon: number;
@@ -56,7 +66,8 @@ interface NodeHit {
   regionCode: string;
   x: number;
   y: number;
-  r: number;
+  halfWidth: number;
+  halfHeight: number;
 }
 
 interface LineHit {
@@ -66,7 +77,10 @@ interface LineHit {
 }
 
 interface GeometryState {
-  nodes: Map<string, { x: number; y: number; r: number }>;
+  nodes: Map<
+    string,
+    { x: number; y: number; r: number; halfWidth: number; halfHeight: number }
+  >;
   lines: Map<string, LineGeometry>;
   hitNodes: NodeHit[];
   hitLines: LineHit[];
@@ -252,8 +266,12 @@ export default function GlobeView({
   const { t } = useI18n();
   const { effectiveMode } = useThemeContext();
   const mobile = useMobileBreakpoint();
+  const [hoveredRegionCode, setHoveredRegionCode] = useState<string | null>(
+    null,
+  );
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const skyRef = useRef<HTMLDivElement>(null);
+  const tooltipRef = useRef<HTMLDivElement>(null);
   const regionButtonsRef = useRef(new Map<string, HTMLButtonElement>());
   const lineButtonsRef = useRef(new Map<string, HTMLButtonElement>());
   const rotationRef = useRef<Rotation>({ ...DEFAULT_ROTATION });
@@ -272,6 +290,7 @@ export default function GlobeView({
     hitNodes: [],
     hitLines: [],
   });
+  const hoveredRegionRef = useRef<string | null>(null);
   const dragRef = useRef<{
     pointerId: number;
     startX: number;
@@ -284,6 +303,7 @@ export default function GlobeView({
 
   modelRef.current = model;
   selectionRef.current = selection;
+  hoveredRegionRef.current = hoveredRegionCode;
   onSelectionChangeRef.current = onSelectionChange;
   onFailureRef.current = onFailure;
 
@@ -438,9 +458,44 @@ export default function GlobeView({
         }
       }
 
+      const { width: flagWidth, height: flagHeight } = flagDimensions(
+        mobile,
+        size,
+      );
+      const flagLayout = layoutFlagNodes(
+        currentModel.regions.flatMap((region) => {
+          const point = projectedRegions.get(region.regionCode);
+
+          return point?.visible
+            ? [
+                {
+                  key: region.regionCode,
+                  x: point.x,
+                  y: point.y,
+                  width: flagWidth,
+                  height: flagHeight,
+                },
+              ]
+            : [];
+        }),
+        { width, height, padding: FLAG_PADDING, gap: FLAG_GAP },
+      );
+      const nodeCenter = (regionCode: string): Point | undefined => {
+        const point = projectedRegions.get(regionCode);
+
+        if (!point?.visible) return point;
+
+        return flagLayout.get(regionCode) ?? point;
+      };
       const nodesGeometry = new Map<
         string,
-        { x: number; y: number; r: number }
+        {
+          x: number;
+          y: number;
+          r: number;
+          halfWidth: number;
+          halfHeight: number;
+        }
       >();
       const linesGeometry = new Map<string, LineGeometry>();
       const hitNodes: NodeHit[] = [];
@@ -460,21 +515,22 @@ export default function GlobeView({
           const origin = projectedRegions.get(line.from);
 
           if (origin?.visible) {
-            const loopCx = origin.x;
-            const loopCy = origin.y - 17;
+            const center = nodeCenter(line.from) ?? origin;
+            const loopRadius = Math.max(9, flagHeight * 0.55);
+            const loopCy = center.y - loopRadius;
             const points: Point[] = [];
-            const steps = 22;
+            const steps = 26;
 
             for (let i = 0; i <= steps; i += 1) {
-              const angle = -Math.PI * 0.35 + (i / steps) * Math.PI * 1.64;
+              const angle = Math.PI / 2 + (i / steps) * Math.PI * 2;
 
               points.push({
-                x: loopCx + Math.cos(angle) * 11,
-                y: loopCy + Math.sin(angle) * 11,
+                x: center.x + Math.cos(angle) * loopRadius,
+                y: loopCy + Math.sin(angle) * loopRadius,
               });
             }
             polylines = [points];
-            mid = { x: loopCx, y: loopCy - 11 };
+            mid = { x: center.x, y: loopCy - loopRadius };
           }
         } else {
           const fromPoint = projectedRegions.get(line.from);
@@ -489,6 +545,16 @@ export default function GlobeView({
             )?.coordinates;
 
             if (fromCoord && toCoord) {
+              const fromCenter = nodeCenter(line.from) ?? fromPoint;
+              const toCenter = nodeCenter(line.to) ?? toPoint;
+              const fromOffset = {
+                x: fromCenter.x - fromPoint.x,
+                y: fromCenter.y - fromPoint.y,
+              };
+              const toOffset = {
+                x: toCenter.x - toPoint.x,
+                y: toCenter.y - toPoint.y,
+              };
               const interpolate = geoInterpolate([...fromCoord], [...toCoord]);
               const angular = geoDistance([...fromCoord], [...toCoord]);
               const steps = Math.max(
@@ -532,6 +598,10 @@ export default function GlobeView({
                   x += perpX * offset;
                   y += perpY * offset;
                 }
+                const offsetT = 1 - tt;
+
+                x += fromOffset.x * offsetT + toOffset.x * tt;
+                y += fromOffset.y * offsetT + toOffset.y * tt;
                 if (i === Math.floor(steps / 2)) {
                   midCandidate = { x, y };
                 }
@@ -623,16 +693,8 @@ export default function GlobeView({
         ctx.restore();
       }
 
-      // Region nodes
-      const labels: Array<{
-        text: string;
-        x: number;
-        y: number;
-        r: number;
-        selected: boolean;
-        allOffline: boolean;
-      }> = [];
-
+      // Region flags are rendered in the DOM overlay; keep their hit targets
+      // and collision boxes aligned with the resolved flag centers.
       for (const region of currentModel.regions) {
         const point = projectedRegions.get(region.regionCode);
         const regionButton = regionButtonsRef.current.get(region.regionCode);
@@ -641,179 +703,68 @@ export default function GlobeView({
           setButton(regionButton, 0, 0, false);
           continue;
         }
-        const r = region.servers.length > 1 ? 11 : 7;
-        const allOffline = region.onlineCount === 0;
-        const selected =
-          (currentSelection?.kind === "region" &&
-            currentSelection.regionCode === region.regionCode) ||
-          (currentSelection?.kind === "server" &&
-            region.servers.some(
-              (server) => server.id === currentSelection.serverId,
-            )) ||
-          (currentSelection?.kind === "line" &&
-            (region.regionCode === currentSelection.from ||
-              region.regionCode === currentSelection.to));
+        const center = nodeCenter(region.regionCode) ?? point;
+        const halfWidth = flagWidth / 2;
+        const halfHeight = flagHeight / 2;
+        const r = Math.max(halfWidth, halfHeight);
 
-        nodesGeometry.set(region.regionCode, { x: point.x, y: point.y, r });
+        nodesGeometry.set(region.regionCode, {
+          x: center.x,
+          y: center.y,
+          r,
+          halfWidth,
+          halfHeight,
+        });
         hitNodes.push({
           regionCode: region.regionCode,
-          x: point.x,
-          y: point.y,
-          r,
+          x: center.x,
+          y: center.y,
+          halfWidth,
+          halfHeight,
         });
-        const clearance = r + 8;
-
         nodeBoxes.push({
-          left: point.x - clearance,
-          top: point.y - clearance,
-          right: point.x + clearance,
-          bottom: point.y + clearance,
+          left: center.x - halfWidth - 4,
+          top: center.y - halfHeight - 4,
+          right: center.x + halfWidth + 4,
+          bottom: center.y + halfHeight + 4,
         });
-        setButton(regionButton, point.x, point.y, true);
-
-        ctx.save();
-        if (selected) {
-          ctx.beginPath();
-          ctx.arc(point.x, point.y, r + (mobile ? 2 : 5), 0, Math.PI * 2);
-          ctx.strokeStyle = colors.primary;
-          ctx.lineWidth = mobile ? 1.5 : 2;
-          ctx.stroke();
-        }
-        ctx.beginPath();
-        ctx.arc(point.x, point.y, r, 0, Math.PI * 2);
-        ctx.fillStyle = allOffline ? colors.surface : colors.foreground;
-        ctx.fill();
-        ctx.strokeStyle = allOffline ? colors.danger : colors.surface;
-        ctx.lineWidth = 2;
-        ctx.stroke();
-
-        if (region.hasOffline) {
-          ctx.beginPath();
-          ctx.arc(point.x + r * 0.7, point.y - r * 0.7, 3.4, 0, Math.PI * 2);
-          ctx.fillStyle = colors.danger;
-          ctx.fill();
-          ctx.strokeStyle = colors.surface;
-          ctx.lineWidth = 1.4;
-          ctx.stroke();
-        }
-        if (region.servers.length > 1) {
-          ctx.fillStyle = allOffline ? colors.danger : colors.surface;
-          ctx.font = "600 10px system-ui, -apple-system, sans-serif";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(
-            region.servers.length > 99 ? "99+" : String(region.servers.length),
-            point.x,
-            point.y + 0.5,
-          );
-        }
-        ctx.restore();
-
-        labels.push({
-          text: allOffline ? `${region.name} · ${t("离线")}` : region.name,
-          x: point.x,
-          y: point.y,
-          r,
-          selected,
-          allOffline,
-        });
+        setButton(regionButton, center.x, center.y, true);
       }
 
-      // Region labels with collision avoidance and leader lines
-      const placedBoxes: Box[] = [...nodeBoxes];
+      const tooltip = tooltipRef.current;
+      const activeHoveredRegion = hoveredRegionRef.current;
+      const hoveredNode = activeHoveredRegion
+        ? nodesGeometry.get(activeHoveredRegion)
+        : undefined;
 
-      for (const label of labels) {
-        ctx.font = `${label.selected ? "600 " : "400 "}12px system-ui, -apple-system, sans-serif`;
-        const metrics = ctx.measureText(label.text);
-        const labelWidth = metrics.width + 8;
-        const labelHeight = 18;
-        const candidates: Array<[number, number]> = [
-          [label.x, label.y + label.r + 14],
-          [label.x, label.y - label.r - 12],
-          [label.x + label.r + 10 + labelWidth / 2, label.y],
-          [label.x - label.r - 10 - labelWidth / 2, label.y],
-          [label.x, label.y + label.r + 32],
-          [label.x, label.y - label.r - 30],
-          [label.x + label.r + 14 + labelWidth / 2, label.y + 16],
-          [label.x - label.r - 14 - labelWidth / 2, label.y - 16],
-        ];
-        let chosen: { cx: number; cy: number; box: Box } | null = null;
-
-        for (const [candidateX, candidateY] of candidates) {
-          const lx = Math.max(
-            labelWidth / 2 + 4,
-            Math.min(width - labelWidth / 2 - 4, candidateX),
+      if (tooltip) {
+        if (!hoveredNode) {
+          tooltip.style.visibility = "hidden";
+          tooltip.style.opacity = "0";
+        } else {
+          const tooltipWidth = tooltip.offsetWidth;
+          const tooltipHeight = tooltip.offsetHeight;
+          const margin = 4;
+          const maxX = Math.max(margin, width - tooltipWidth - margin);
+          const left = Math.max(
+            margin,
+            Math.min(maxX, hoveredNode.x - tooltipWidth / 2),
           );
-          const ly = Math.max(
-            labelHeight / 2 + 3,
-            Math.min(height - labelHeight / 2 - 3, candidateY),
-          );
-          const box: Box = {
-            left: lx - labelWidth / 2,
-            top: ly - labelHeight / 2,
-            right: lx + labelWidth / 2,
-            bottom: ly + labelHeight / 2,
-          };
-
-          if (!placedBoxes.some((placed) => boxesOverlap(box, placed))) {
-            chosen = { cx: lx, cy: ly, box };
-            break;
-          }
-        }
-        if (!chosen) {
-          const lx = Math.max(
-            labelWidth / 2 + 4,
-            Math.min(width - labelWidth / 2 - 4, label.x),
-          );
-          const ly = Math.max(
-            labelHeight / 2 + 3,
+          const top = Math.max(
+            margin,
             Math.min(
-              height - labelHeight / 2 - 3,
-              label.y + label.r + 14 + labels.length * 2,
+              Math.max(margin, height - tooltipHeight - margin),
+              hoveredNode.y - hoveredNode.halfHeight - 8 - tooltipHeight,
             ),
           );
 
-          chosen = {
-            cx: lx,
-            cy: ly,
-            box: {
-              left: lx - labelWidth / 2,
-              top: ly - labelHeight / 2,
-              right: lx + labelWidth / 2,
-              bottom: ly + labelHeight / 2,
-            },
-          };
+          tooltip.style.visibility = "visible";
+          tooltip.style.opacity = "1";
+          tooltip.style.transform = `translate(${left.toFixed(1)}px, ${top.toFixed(1)}px)`;
         }
-        placedBoxes.push(chosen.box);
-        if (
-          Math.hypot(chosen.cx - label.x, chosen.cy - label.y) >
-          label.r + 16
-        ) {
-          ctx.save();
-          ctx.strokeStyle = colors.muted;
-          ctx.globalAlpha = 0.5;
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(label.x, label.y);
-          ctx.lineTo(chosen.cx, chosen.cy);
-          ctx.stroke();
-          ctx.restore();
-        }
-        ctx.save();
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        ctx.lineJoin = "round";
-        ctx.lineWidth = 3;
-        ctx.strokeStyle = colors.surface;
-        ctx.strokeText(label.text, chosen.cx, chosen.cy);
-        ctx.fillStyle = label.allOffline
-          ? colors.danger
-          : label.selected
-            ? colors.primary
-            : colors.foreground;
-        ctx.fillText(label.text, chosen.cx, chosen.cy);
-        ctx.restore();
       }
+
+      const placedBoxes: Box[] = [...nodeBoxes];
 
       // Line badges are secondary to the nodes and their hit targets. Keep
       // the arc selectable even when there is no room for a badge.
@@ -864,7 +815,7 @@ export default function GlobeView({
     } catch {
       reportFailure();
     }
-  }, [mobile, reportFailure, setButton, t]);
+  }, [mobile, reportFailure, setButton, size]);
 
   const scheduleDraw = useCallback(() => {
     if (rafRef.current) return;
@@ -876,6 +827,10 @@ export default function GlobeView({
   useEffect(() => {
     scheduleDraw();
   }, [model, selection, effectiveMode, scheduleDraw]);
+
+  useEffect(() => {
+    scheduleDraw();
+  }, [hoveredRegionCode, scheduleDraw]);
 
   useEffect(() => {
     paletteRef.current = readPalette();
@@ -965,23 +920,35 @@ export default function GlobeView({
 
       let nearest: NodeHit | undefined;
       let nearestDistance = Infinity;
+      let onFlag: NodeHit | undefined;
+      let onFlagDistance = Infinity;
 
       for (const node of geometry.hitNodes) {
-        const distance = Math.hypot(x - node.x, y - node.y);
-        const radius = touch ? Math.max(22, node.r + 8) : node.r + 8;
+        const dx = x - node.x;
+        const dy = y - node.y;
+        const distance = Math.hypot(dx, dy);
+        const maxHalf = Math.max(node.halfWidth, node.halfHeight);
+        const radius = touch ? Math.max(22, maxHalf + 8) : maxHalf + 8;
 
         if (distance <= radius && distance < nearestDistance) {
           nearest = node;
           nearestDistance = distance;
         }
-      }
-      const regionSelection = nearest
-        ? { kind: "region" as const, regionCode: nearest.regionCode }
-        : null;
+        const pad = touch ? 1 : 4;
 
-      // Touch padding helps on empty space, but an arc can pass through it.
-      if (nearest && (!touch || nearestDistance <= nearest.r + 1)) {
-        return regionSelection;
+        if (
+          Math.abs(dx) <= node.halfWidth + pad &&
+          Math.abs(dy) <= node.halfHeight + pad &&
+          distance < onFlagDistance
+        ) {
+          onFlag = node;
+          onFlagDistance = distance;
+        }
+      }
+      const directRegion = touch ? onFlag : (onFlag ?? nearest);
+
+      if (directRegion) {
+        return { kind: "region" as const, regionCode: directRegion.regionCode };
       }
       if (targetSelection && (!touch || targetSelection.kind === "line")) {
         return targetSelection;
@@ -1001,7 +968,9 @@ export default function GlobeView({
 
       return closestLine
         ? { kind: "line", from: closestLine.from, to: closestLine.to }
-        : (regionSelection ?? targetSelection);
+        : nearest
+          ? { kind: "region", regionCode: nearest.regionCode }
+          : targetSelection;
     },
     [],
   );
@@ -1155,6 +1124,17 @@ export default function GlobeView({
           (line) => line.from === selection.from && line.to === selection.to,
         )
       : undefined;
+  const flagSize = flagDimensions(mobile, size);
+  const hoveredRegion = hoveredRegionCode
+    ? model.regions.find((region) => region.regionCode === hoveredRegionCode)
+    : undefined;
+  const selectedRegionLines = selectedRegion
+    ? model.lines.filter(
+        (line) =>
+          line.from === selectedRegion.regionCode ||
+          line.to === selectedRegion.regionCode,
+      )
+    : [];
 
   const memberStatusText = (member: (typeof model.segments)[number]) =>
     globeMemberResultLabel(member);
@@ -1172,9 +1152,11 @@ export default function GlobeView({
     members: GlobeLineMember[];
   }> = [];
   let remainingDetailMembers = MAX_GLOBE_DETAIL_MEMBERS;
+
   for (const group of selectedLineSummary?.groups ?? []) {
     if (remainingDetailMembers <= 0) break;
     const members = group.members.slice(0, remainingDetailMembers);
+
     remainingDetailMembers -= members.length;
     if (members.length > 0) detailGroups.push({ group, members });
   }
@@ -1210,6 +1192,39 @@ export default function GlobeView({
     </button>
   );
 
+  const externalNodeItem = (
+    node: (typeof model.externalNodes)[number],
+    showSource = false,
+  ) => {
+    const host = node.host || node.ip || node.id;
+    const address = node.ip && node.ip !== host ? `${host} → ${node.ip}` : host;
+    const portsText =
+      node.ports.length > 0
+        ? t("端口 {ports}", { ports: node.ports.join("、") })
+        : "";
+
+    return (
+      <div
+        key={node.id}
+        className="rounded-lg border border-divider px-2 py-1.5 text-xs"
+        data-globe-external-node={node.id}
+        data-testid="globe-external-node"
+      >
+        <div className="min-w-0 truncate font-medium text-foreground">
+          {address}
+        </div>
+        <div className="mt-0.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[0.65rem] text-muted-data">
+          <span>{portsText}</span>
+          {showSource ? (
+            <span>
+              {countryDisplayName(node.countryCode, node.countrySource)}
+            </span>
+          ) : null}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="grid md:grid-cols-[minmax(0,1.55fr)_minmax(15rem,1fr)]">
       <div
@@ -1237,7 +1252,19 @@ export default function GlobeView({
             const pressed =
               selection?.kind === "region" &&
               selection.regionCode === region.regionCode;
+            const highlighted =
+              pressed ||
+              (selection?.kind === "server" &&
+                region.servers.some(
+                  (server) => server.id === selection.serverId,
+                )) ||
+              (selection?.kind === "line" &&
+                (region.regionCode === selection.from ||
+                  region.regionCode === selection.to));
             const offlineLabel = region.hasOffline ? `，${t("含离线")}` : "";
+            const flagUrl = countryFlagUrl(region.regionCode);
+
+            if (!flagUrl) return null;
 
             return (
               <button
@@ -1246,27 +1273,71 @@ export default function GlobeView({
                   if (el) regionButtonsRef.current.set(region.regionCode, el);
                   else regionButtonsRef.current.delete(region.regionCode);
                 }}
-                aria-label={t("选择地区 {name}，{count} 台服务器{offline}", {
+                aria-label={t("选择地区 {name}，{count} 个节点{offline}", {
                   name: region.name,
-                  count: region.servers.length,
+                  count: region.nodeCount,
                   offline: offlineLabel,
                 })}
                 aria-pressed={pressed}
-                className="pointer-events-none absolute left-0 top-0 h-7 w-7 rounded-full bg-transparent opacity-0 transition-opacity focus-visible:bg-primary/15 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="group pointer-events-none absolute left-0 top-0 flex items-center justify-center rounded-md bg-transparent outline-none"
                 data-globe-button="region"
                 data-globe-region={region.regionCode}
                 style={{
+                  width: mobile
+                    ? FLAG_TOUCH_SIZE
+                    : Math.max(30, flagSize.width + 8),
+                  height: mobile
+                    ? FLAG_TOUCH_SIZE
+                    : Math.max(26, flagSize.height + 8),
                   transform: "translate(-9999px, -9999px)",
                   visibility: "hidden",
                 }}
                 tabIndex={-1}
                 type="button"
+                onBlur={() =>
+                  setHoveredRegionCode((current) =>
+                    current === region.regionCode ? null : current,
+                  )
+                }
                 onClick={(event) => {
                   if (event.detail !== 0) return;
                   event.stopPropagation();
                   select({ kind: "region", regionCode: region.regionCode });
                 }}
-              />
+                onFocus={() => setHoveredRegionCode(region.regionCode)}
+                onMouseEnter={() => setHoveredRegionCode(region.regionCode)}
+                onMouseLeave={() =>
+                  setHoveredRegionCode((current) =>
+                    current === region.regionCode ? null : current,
+                  )
+                }
+              >
+                <span
+                  className={`relative block overflow-hidden rounded-[2px] transition-shadow ${
+                    highlighted
+                      ? "ring-2 ring-primary ring-offset-2 ring-offset-content1"
+                      : "ring-1 ring-black/15 dark:ring-white/20"
+                  } group-focus-visible:ring-2 group-focus-visible:ring-ring group-focus-visible:ring-offset-2 group-focus-visible:ring-offset-content1`}
+                  style={{
+                    width: flagSize.width,
+                    height: flagSize.height,
+                  }}
+                >
+                  <img
+                    alt=""
+                    className="block h-full w-full object-cover"
+                    data-globe-flag-image={region.regionCode}
+                    draggable={false}
+                    src={flagUrl}
+                  />
+                  {region.hasOffline && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute right-0 top-0 h-1.5 w-1.5 -translate-y-1/2 translate-x-1/2 rounded-full bg-danger ring-1 ring-content1"
+                    />
+                  )}
+                </span>
+              </button>
             );
           })}
           {model.lines.map((line) => {
@@ -1332,8 +1403,22 @@ export default function GlobeView({
             );
           })}
         </div>
+        {hoveredRegion && !mobile && (
+          <div
+            ref={tooltipRef}
+            className="pointer-events-none absolute left-0 top-0 z-30 whitespace-nowrap rounded-md border border-divider bg-content1 px-1.5 py-0.5 text-[0.65rem] text-foreground shadow-sm"
+            data-testid="globe-region-tooltip"
+            style={{
+              visibility: "hidden",
+              opacity: 0,
+              transform: "translate(-9999px, -9999px)",
+            }}
+          >
+            {hoveredRegion.name}
+          </div>
+        )}
         <div className="pointer-events-none absolute bottom-2 left-3 z-10 text-[0.65rem] text-muted-data">
-          {t("拖动旋转 · 点击节点或线路筛选")}
+          {t("拖动旋转 · 点击旗帜或线路筛选")}
         </div>
         <button
           aria-label={t("复位视角")}
@@ -1372,12 +1457,16 @@ export default function GlobeView({
                   key={region.regionCode}
                   value={`region:${region.regionCode}`}
                 >
-                  {region.name} ({region.servers.length})
+                  {region.name} ({region.nodeCount})
                 </option>
               ))}
-              {model.unlocatedServers.length > 0 && (
+              {(model.unlocatedServers.length > 0 ||
+                model.unlocatedExternalNodes.length > 0) && (
                 <option value="unlocated">
-                  {t("未定位")} ({model.unlocatedServers.length})
+                  {t("未定位")} (
+                  {model.unlocatedServers.length +
+                    model.unlocatedExternalNodes.length}
+                  )
                 </option>
               )}
             </optgroup>
@@ -1417,19 +1506,78 @@ export default function GlobeView({
 
         {selectedRegion && (
           <div className="space-y-1.5" data-testid="globe-region-details">
-            <div className="flex items-center gap-1.5 font-medium text-foreground">
+            <div className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
               <CountryFlag code={selectedRegion.regionCode} />
               <span>{selectedRegion.name}</span>
               <span className="font-normal text-muted-data">
                 ·{" "}
-                {t("{count} 台服务器", {
-                  count: selectedRegion.servers.length,
-                })}
+                {[
+                  selectedRegion.servers.length > 0
+                    ? t("{count} 台服务器", {
+                        count: selectedRegion.servers.length,
+                      })
+                    : null,
+                  selectedRegion.externalNodes.length > 0
+                    ? t("{count} 个外部节点", {
+                        count: selectedRegion.externalNodes.length,
+                      })
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </span>
             </div>
-            <div className="space-y-1">
-              {selectedRegion.servers.map(serverButton)}
-            </div>
+            {selectedRegionLines.length > 0 && (
+              <div className="space-y-1" data-testid="globe-region-lines">
+                <div className="text-[0.65rem] text-muted-data">
+                  {t("相关线路")}
+                </div>
+                {selectedRegionLines.map((line) => (
+                  <button
+                    key={line.key}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg border border-divider px-2 py-1.5 text-left text-xs transition-colors hover:bg-default-100"
+                    data-globe-region-line={line.key}
+                    type="button"
+                    onClick={() =>
+                      onSelectionChange({
+                        kind: "line",
+                        from: line.from,
+                        to: line.to,
+                      })
+                    }
+                  >
+                    <span className="flex min-w-0 items-center gap-1">
+                      <CountryFlag code={line.from} />
+                      <span>{regionName(line.from)}</span>
+                      <span aria-hidden="true">→</span>
+                      <CountryFlag code={line.to} />
+                      <span className="truncate">{regionName(line.to)}</span>
+                    </span>
+                    <span className="shrink-0 tabular-nums text-muted-data">
+                      {formatGlobeLineSummary(globeLineSummary(line))}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {selectedRegion.servers.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[0.65rem] font-medium text-muted-data">
+                  {t("服务器")}
+                </div>
+                {selectedRegion.servers.map(serverButton)}
+              </div>
+            )}
+            {selectedRegion.externalNodes.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[0.65rem] font-medium text-muted-data">
+                  {t("外部节点")}
+                </div>
+                {selectedRegion.externalNodes.map((node) =>
+                  externalNodeItem(node),
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -1581,13 +1729,39 @@ export default function GlobeView({
           <div className="space-y-1.5" data-testid="globe-unlocated-details">
             <div className="font-medium text-foreground">
               {t("未定位")} ·{" "}
-              {t("{count} 台服务器", {
-                count: model.unlocatedServers.length,
-              })}
+              {[
+                model.unlocatedServers.length > 0
+                  ? t("{count} 台服务器", {
+                      count: model.unlocatedServers.length,
+                    })
+                  : null,
+                model.unlocatedExternalNodes.length > 0
+                  ? t("{count} 个外部节点", {
+                      count: model.unlocatedExternalNodes.length,
+                    })
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             </div>
-            <div className="space-y-1">
-              {model.unlocatedServers.map(serverButton)}
-            </div>
+            {model.unlocatedServers.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[0.65rem] font-medium text-muted-data">
+                  {t("服务器")}
+                </div>
+                {model.unlocatedServers.map(serverButton)}
+              </div>
+            )}
+            {model.unlocatedExternalNodes.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-[0.65rem] font-medium text-muted-data">
+                  {t("外部节点")}
+                </div>
+                {model.unlocatedExternalNodes.map((node) =>
+                  externalNodeItem(node, true),
+                )}
+              </div>
+            )}
           </div>
         )}
       </aside>

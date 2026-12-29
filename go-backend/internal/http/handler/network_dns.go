@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -10,7 +11,22 @@ import (
 	"strings"
 
 	"go-backend/internal/store/model"
+	"go-backend/internal/store/repo"
 )
+
+type networkResolveKey struct {
+	forwardID   int64
+	ownerUserID int64
+	host        string
+	port        int
+}
+
+type networkResolveResult struct {
+	ips []string
+	err error
+}
+
+var errNetworkResolveStale = errors.New("network resolution snapshot stale")
 
 type networkLookupResult struct {
 	ips []string
@@ -25,9 +41,16 @@ type networkResolver struct {
 	disabled      bool
 	adminCache    map[string]networkLookupResult
 	seenByForward map[int64]map[string]struct{}
+	prefetched    map[networkResolveKey]networkResolveResult
+	collected     map[networkResolveKey]networkResolveResult
+	stale         bool
 }
 
 func (h *Handler) newNetworkResolver(forwards []model.NetworkForward) (*networkResolver, error) {
+	return h.newNetworkResolverWithRepo(h.repo, forwards, nil)
+}
+
+func (h *Handler) newNetworkResolverWithRepo(r *repo.Repository, forwards []model.NetworkForward, prefetched map[networkResolveKey]networkResolveResult) (*networkResolver, error) {
 	ids := make([]int64, 0)
 	seenIDs := make(map[int64]struct{})
 	for _, f := range forwards {
@@ -37,21 +60,46 @@ func (h *Handler) newNetworkResolver(forwards []model.NetworkForward) (*networkR
 		seenIDs[f.UserID] = struct{}{}
 		ids = append(ids, f.UserID)
 	}
-	owners, err := h.repo.GetUsersByIDs(ids)
+	owners, err := r.GetUsersByIDs(ids)
 	if err != nil {
 		return nil, err
 	}
-	r := &networkResolver{
+	return &networkResolver{
 		h:             h,
 		owners:        owners,
 		disabled:      DisableSafeRemoteAddrCheckForTesting,
 		adminCache:    make(map[string]networkLookupResult),
 		seenByForward: make(map[int64]map[string]struct{}),
-	}
-	return r, nil
+		prefetched:    prefetched,
+	}, nil
 }
 
 func (r *networkResolver) resolve(ctx context.Context, forwardID, ownerUserID int64, host string, port int) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	key := networkResolveKey{
+		forwardID:   forwardID,
+		ownerUserID: ownerUserID,
+		host:        strings.ToLower(strings.TrimSpace(host)),
+		port:        port,
+	}
+	if r.prefetched != nil {
+		result, ok := r.prefetched[key]
+		if !ok {
+			r.stale = true
+			return nil, errNetworkResolveStale
+		}
+		return append([]string(nil), result.ips...), result.err
+	}
+	ips, err := r.resolveUncached(ctx, forwardID, ownerUserID, host, port)
+	if r.collected != nil {
+		r.collected[key] = networkResolveResult{ips: append([]string(nil), ips...), err: err}
+	}
+	return ips, err
+}
+
+func (r *networkResolver) resolveUncached(ctx context.Context, forwardID, ownerUserID int64, host string, port int) ([]string, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

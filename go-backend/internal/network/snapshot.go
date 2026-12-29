@@ -55,6 +55,49 @@ type entryState struct {
 	paused  bool
 }
 
+type targetKey struct {
+	forwardID int64
+	index     int
+}
+
+type TargetSpec struct {
+	Index int
+	Raw   string
+	Host  string
+	Port  int
+}
+
+// ParseTargetSpecs exposes the same target splitting and parsing rules used by
+// the snapshot builder so write validation and lifecycle cleanup stay aligned.
+func ParseTargetSpecs(raw string) []TargetSpec {
+	raws := splitTargets(raw)
+	out := make([]TargetSpec, 0, len(raws))
+	for i, item := range raws {
+		host, port, err := parseTarget(item)
+		if err != nil || port <= 0 {
+			port = 0
+		}
+		out = append(out, TargetSpec{Index: i, Raw: item, Host: host, Port: port})
+	}
+	return out
+}
+
+func NormalizeTargetHost(host string) string {
+	host = strings.Trim(strings.TrimSpace(host), "[]")
+	if ip, ok := normalizeIP(host); ok {
+		return ip
+	}
+	return strings.ToLower(host)
+}
+
+func FormatHostPort(host string, port int) string {
+	host = strings.Trim(strings.TrimSpace(host), "[]")
+	if host == "" {
+		return ""
+	}
+	return net.JoinHostPort(host, strconv.Itoa(port))
+}
+
 type resolvedTarget struct {
 	index int
 	raw   string
@@ -262,6 +305,42 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 	results := make(map[string]SegmentResult)
 	segments := make([]Segment, 0)
 	var links []Link
+	targetByForward := make(map[int64][]resolvedTarget)
+	segmentsByTarget := make(map[targetKey][]string)
+	autoLinkedSegments := make(map[string]bool)
+	linkAdjacency := make(map[string]map[string]struct{})
+	addLinkEdge := func(from, to string) {
+		if from == "" || to == "" {
+			return
+		}
+		targets := linkAdjacency[from]
+		if targets == nil {
+			targets = make(map[string]struct{})
+			linkAdjacency[from] = targets
+		}
+		targets[to] = struct{}{}
+	}
+	linkReaches := func(start, target string) bool {
+		if start == "" || target == "" {
+			return false
+		}
+		visited := map[string]bool{start: true}
+		queue := []string{start}
+		for len(queue) > 0 {
+			current := queue[0]
+			queue = queue[1:]
+			if current == target {
+				return true
+			}
+			for next := range linkAdjacency[current] {
+				if !visited[next] {
+					visited[next] = true
+					queue = append(queue, next)
+				}
+			}
+		}
+		return false
+	}
 
 	for _, f := range forwards {
 		if err := ctx.Err(); err != nil {
@@ -297,6 +376,7 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 			}
 			parsedTargets = append(parsedTargets, rt)
 		}
+		targetByForward[f.ID] = parsedTargets
 
 		for _, es := range entriesByForward[f.ID] {
 			if es == nil {
@@ -314,6 +394,7 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 					seg := buildSegment(f, tunnelName, es, rt, len(parsedTargets), 0, "unresolved", entry.Protocols, nil, visibleNodes, nodeByAddress, in.ResolveLocation)
 					seg.ID = fmt.Sprintf("%s-t%d-host:%s:%d", entry.ID, rt.index, strings.ToLower(rt.host), rt.port)
 					segments = append(segments, seg)
+					segmentsByTarget[targetKey{f.ID, rt.index}] = append(segmentsByTarget[targetKey{f.ID, rt.index}], seg.ID)
 					continue
 				}
 				for ipIdx, ip := range rt.ips {
@@ -324,25 +405,125 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 						if downstream, ok := entryByID[downstreamID]; ok {
 							seg.Protocols = intersectProtocols(entry.Protocols, downstream.entry.Protocols)
 							seg.TCPSupported = containsProtocol(seg.Protocols, ProtocolTCP)
+							seg.Target.Managed = true
 							// A uniquely matched downstream entry is the preferred
 							// owner for a manual override; automatic location stays
 							// tied to the actual target IP.
 							if downstream.entry.CountrySource == "manual" {
 								seg.Target.CountryCode = downstream.entry.CountryCode
 								seg.Target.CountrySource = downstream.entry.CountrySource
+								if in.ResolveLocation != nil {
+									loc := in.ResolveLocation(ip, downstream.entry.NodeID)
+									if loc.CountryName != "" {
+										seg.Target.CountryName = loc.CountryName
+									}
+								}
 							}
 							links = append(links, Link{
 								UpstreamSegmentID: seg.ID,
 								EntryID:           downstreamID,
 								ForwardID:         downstream.forward.ID,
+								Source:            "auto",
 							})
+							addLinkEdge(seg.Entry.ID, downstreamID)
+							autoLinkedSegments[seg.ID] = true
 						}
 					}
 					segments = append(segments, seg)
+					segmentsByTarget[targetKey{f.ID, rt.index}] = append(segmentsByTarget[targetKey{f.ID, rt.index}], seg.ID)
 				}
 			}
 		}
 	}
+
+	if len(in.PortLinks) > 0 {
+		segmentEntryID := make(map[string]string, len(segments))
+		for _, seg := range segments {
+			segmentEntryID[seg.ID] = seg.Entry.ID
+		}
+		orderedLinks := append([]PortLink(nil), in.PortLinks...)
+		sort.SliceStable(orderedLinks, func(i, j int) bool { return orderedLinks[i].ID < orderedLinks[j].ID })
+		for _, pl := range orderedLinks {
+			if err := ctx.Err(); err != nil {
+				return Snapshot{}, err
+			}
+			if pl.UpstreamTargetIndex < 0 || pl.DownstreamForwardID == pl.UpstreamForwardID {
+				continue
+			}
+			targets := targetByForward[pl.UpstreamForwardID]
+			if pl.UpstreamTargetIndex >= len(targets) {
+				continue
+			}
+			rt := targets[pl.UpstreamTargetIndex]
+			if NormalizeTargetHost(rt.host) != pl.UpstreamHost || rt.port != pl.UpstreamPort {
+				continue
+			}
+			downstreamID := fmt.Sprintf("f%d-n%d-p%d", pl.DownstreamForwardID, pl.DownstreamNodeID, pl.DownstreamPort)
+			downstream, ok := entryByID[downstreamID]
+			if !ok || downstream == nil {
+				continue
+			}
+			for _, segID := range segmentsByTarget[targetKey{pl.UpstreamForwardID, pl.UpstreamTargetIndex}] {
+				if autoLinkedSegments[segID] {
+					continue
+				}
+				sourceEntryID := segmentEntryID[segID]
+				if sourceEntryID == "" || sourceEntryID == downstreamID || linkReaches(downstreamID, sourceEntryID) {
+					continue
+				}
+				index := pl.UpstreamTargetIndex
+				links = append(links, Link{
+					UpstreamSegmentID:   segID,
+					EntryID:             downstreamID,
+					ForwardID:           downstream.forward.ID,
+					Source:              "manual",
+					MarkerID:            pl.ID,
+					UpstreamForwardID:   pl.UpstreamForwardID,
+					UpstreamTargetIndex: &index,
+					UpstreamTarget:      FormatHostPort(rt.host, rt.port),
+				})
+				addLinkEdge(sourceEntryID, downstreamID)
+			}
+		}
+	}
+	externalByID := make(map[string]*ExternalNode)
+	for i := range segments {
+		seg := &segments[i]
+		if seg.Target.Managed {
+			continue
+		}
+		id := externalNodeKey(seg.Target.Host, seg.Target.IP)
+		if id == "" {
+			continue
+		}
+		seg.Target.ExternalNodeID = id
+		node := externalByID[id]
+		if node == nil {
+			host := strings.TrimSpace(seg.Target.Host)
+			if host == "" {
+				host = seg.Target.IP
+			}
+			node = &ExternalNode{
+				ID:            id,
+				Host:          host,
+				IP:            seg.Target.IP,
+				Ports:         []int{},
+				CountryCode:   seg.Target.CountryCode,
+				CountrySource: seg.Target.CountrySource,
+				CountryName:   seg.Target.CountryName,
+			}
+			externalByID[id] = node
+		}
+		if seg.Target.Port > 0 && !containsInt(node.Ports, seg.Target.Port) {
+			node.Ports = append(node.Ports, seg.Target.Port)
+		}
+	}
+	externalNodes := make([]ExternalNode, 0, len(externalByID))
+	for _, node := range externalByID {
+		sort.Ints(node.Ports)
+		externalNodes = append(externalNodes, *node)
+	}
+	sort.Slice(externalNodes, func(i, j int) bool { return externalNodes[i].ID < externalNodes[j].ID })
 
 	// Stable display order: rule order already drives generation; keep it.
 	// Links are sorted for deterministic revision hashing and API output.
@@ -353,7 +534,13 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 		if links[i].EntryID != links[j].EntryID {
 			return links[i].EntryID < links[j].EntryID
 		}
-		return links[i].ForwardID < links[j].ForwardID
+		if links[i].ForwardID != links[j].ForwardID {
+			return links[i].ForwardID < links[j].ForwardID
+		}
+		if links[i].Source != links[j].Source {
+			return links[i].Source < links[j].Source
+		}
+		return links[i].MarkerID < links[j].MarkerID
 	})
 
 	nodes := make([]NodeRef, 0, len(visibleNodes))
@@ -383,13 +570,17 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 	}
 
 	snap := Snapshot{
-		Revision:    computeRevision(scope, in, nodes, segments, links),
-		Scope:       scope,
-		GeneratedAt: now,
-		Nodes:       nodes,
-		Segments:    segments,
-		Links:       links,
-		Results:     results,
+		Revision:      computeRevision(scope, in, nodes, externalNodes, segments, links),
+		Scope:         scope,
+		GeneratedAt:   now,
+		Nodes:         nodes,
+		ExternalNodes: externalNodes,
+		Segments:      segments,
+		Links:         links,
+		Results:       results,
+	}
+	if snap.ExternalNodes == nil {
+		snap.ExternalNodes = []ExternalNode{}
 	}
 	if snap.Links == nil {
 		snap.Links = []Link{}
@@ -424,13 +615,17 @@ func buildSegment(f Forward, tunnelName string, es *entryState, rt resolvedTarge
 		ResolutionSource: "panel",
 	}
 	if ip != "" {
-		if ids := nodeByAddress[ip]; len(ids) == 1 {
-			id := ids[0]
-			if n, ok := visibleNodes[id]; ok {
-				target.NodeID = &id
-				if resolveLocation == nil {
-					target.CountryCode = n.CountryCode
-					target.CountrySource = n.CountrySource
+		if ids := nodeByAddress[ip]; len(ids) > 0 {
+			target.Managed = true
+			if len(ids) == 1 {
+				id := ids[0]
+				if n, ok := visibleNodes[id]; ok {
+					target.NodeID = &id
+					if resolveLocation == nil {
+						target.CountryCode = n.CountryCode
+						target.CountrySource = n.CountrySource
+						target.CountryName = n.CountryName
+					}
 				}
 			}
 		}
@@ -438,6 +633,7 @@ func buildSegment(f Forward, tunnelName string, es *entryState, rt resolvedTarge
 			loc := resolveLocation(ip, 0)
 			target.CountryCode = loc.CountryCode
 			target.CountrySource = loc.CountrySource
+			target.CountryName = loc.CountryName
 		}
 	}
 	tc := containsProtocol(protocolCopy, ProtocolTCP)
@@ -767,18 +963,21 @@ func nodeOffline(nodes map[int64]Node, nodeID int64) bool {
 	return !ok || n.Status != 1
 }
 
-func computeRevision(scope string, in Input, nodes []NodeRef, segments []Segment, links []Link) string {
+func computeRevision(scope string, in Input, nodes []NodeRef, externalNodes []ExternalNode, segments []Segment, links []Link) string {
 	type hashPayload struct {
-		Scope     string    `json:"scope"`
-		ActorID   int64     `json:"actorId"`
-		ActorRole int       `json:"actorRole"`
-		ScopeKey  string    `json:"scopeKey"`
-		Nodes     []NodeRef `json:"nodes"`
-		Segments  []Segment `json:"segments"`
-		Links     []Link    `json:"links"`
+		Scope         string         `json:"scope"`
+		ActorID       int64          `json:"actorId"`
+		ActorRole     int            `json:"actorRole"`
+		ScopeKey      string         `json:"scopeKey"`
+		Nodes         []NodeRef      `json:"nodes"`
+		ExternalNodes []ExternalNode `json:"externalNodes"`
+		Segments      []Segment      `json:"segments"`
+		Links         []Link         `json:"links"`
 	}
 	canonicalNodes := append([]NodeRef(nil), nodes...)
 	sort.Slice(canonicalNodes, func(i, j int) bool { return canonicalNodes[i].ID < canonicalNodes[j].ID })
+	canonicalExternalNodes := append([]ExternalNode(nil), externalNodes...)
+	sort.Slice(canonicalExternalNodes, func(i, j int) bool { return canonicalExternalNodes[i].ID < canonicalExternalNodes[j].ID })
 	canonicalSegments := append([]Segment(nil), segments...)
 	sort.Slice(canonicalSegments, func(i, j int) bool { return canonicalSegments[i].ID < canonicalSegments[j].ID })
 	canonicalLinks := append([]Link(nil), links...)
@@ -786,18 +985,54 @@ func computeRevision(scope string, in Input, nodes []NodeRef, segments []Segment
 		if canonicalLinks[i].UpstreamSegmentID != canonicalLinks[j].UpstreamSegmentID {
 			return canonicalLinks[i].UpstreamSegmentID < canonicalLinks[j].UpstreamSegmentID
 		}
-		return canonicalLinks[i].EntryID < canonicalLinks[j].EntryID
+		if canonicalLinks[i].EntryID != canonicalLinks[j].EntryID {
+			return canonicalLinks[i].EntryID < canonicalLinks[j].EntryID
+		}
+		if canonicalLinks[i].Source != canonicalLinks[j].Source {
+			return canonicalLinks[i].Source < canonicalLinks[j].Source
+		}
+		return canonicalLinks[i].MarkerID < canonicalLinks[j].MarkerID
 	})
 	payload := hashPayload{
-		Scope:     scope,
-		ActorID:   in.ActorID,
-		ActorRole: in.ActorRole,
-		ScopeKey:  in.ScopeKey,
-		Nodes:     canonicalNodes,
-		Segments:  canonicalSegments,
-		Links:     canonicalLinks,
+		Scope:         scope,
+		ActorID:       in.ActorID,
+		ActorRole:     in.ActorRole,
+		ScopeKey:      in.ScopeKey,
+		Nodes:         canonicalNodes,
+		ExternalNodes: canonicalExternalNodes,
+		Segments:      canonicalSegments,
+		Links:         canonicalLinks,
 	}
 	raw, _ := json.Marshal(payload)
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
+}
+
+func externalNodeKey(host, ip string) string {
+	host = strings.TrimSpace(host)
+	if normalized, ok := normalizeIP(host); ok {
+		host = normalized
+	} else {
+		host = strings.ToLower(host)
+	}
+	ip = strings.TrimSpace(ip)
+	if ip != "" {
+		if host == "" || host == ip {
+			return "ext:" + ip
+		}
+		return "ext:" + host + "@" + ip
+	}
+	if host != "" {
+		return "ext:" + host
+	}
+	return ""
+}
+
+func containsInt(list []int, want int) bool {
+	for _, item := range list {
+		if item == want {
+			return true
+		}
+	}
+	return false
 }

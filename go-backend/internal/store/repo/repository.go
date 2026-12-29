@@ -156,6 +156,12 @@ func Open(path string) (*Repository, error) {
 	}
 
 	repo := &Repository{db: db, dbPath: path}
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		return reconcileInvalidForwardPortLinksTx(tx)
+	}); err != nil {
+		_ = sqlDB.Close()
+		return nil, fmt.Errorf("reconcile forward port links: %w", err)
+	}
 	if err := repo.seedData(db); err != nil {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("seed initial data: %w", err)

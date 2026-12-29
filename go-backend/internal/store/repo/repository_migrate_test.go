@@ -133,6 +133,7 @@ func TestOpenCreatesOnlyCoreSQLiteTables(t *testing.T) {
 		"counter_stream",
 		"forward",
 		"forward_port",
+		"forward_port_link",
 		"login_event",
 		"nft_counter_state",
 		"node",

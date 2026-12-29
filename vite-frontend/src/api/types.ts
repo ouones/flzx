@@ -298,6 +298,16 @@ export interface NetworkNodeApiItem {
   countryName?: string;
 }
 
+export interface NetworkExternalNodeApiItem {
+  id: string;
+  host: string;
+  ip: string;
+  ports: number[];
+  countryCode?: string;
+  countrySource?: string;
+  countryName?: string;
+}
+
 export interface NetworkEntryApiItem {
   id: string;
   forwardId: number;
@@ -323,8 +333,11 @@ export interface NetworkTargetApiItem {
   port: number;
   kind: "ip" | "domain";
   nodeId?: number | null;
+  managed?: boolean;
+  externalNodeId?: string;
   countryCode?: string;
   countrySource?: string;
+  countryName?: string;
   resolutionSource?: string;
 }
 
@@ -352,6 +365,37 @@ export interface NetworkLinkApiItem {
   upstreamSegmentId: string;
   entryId: string;
   forwardId: number;
+  source?: "auto" | "manual";
+  markerId?: number;
+  upstreamForwardId?: number;
+  upstreamTargetIndex?: number;
+  upstreamTarget?: string;
+}
+
+export interface NetworkPortLinkTargetApiItem {
+  index: number;
+  raw: string;
+  host: string;
+  port: number;
+}
+
+export interface NetworkPortLinkCandidateApiItem {
+  entryId: string;
+  forwardId: number;
+  forwardName: string;
+  nodeId: number;
+  nodeName: string;
+  ip: string;
+  addresses: string[];
+  port: number;
+  protocols: string[];
+  tcpSupported: boolean;
+  remoteAddr?: string;
+}
+
+export interface NetworkPortLinkCandidatesApiData {
+  targets: NetworkPortLinkTargetApiItem[];
+  candidates: NetworkPortLinkCandidateApiItem[];
 }
 
 export interface NetworkSegmentResultApiItem {
@@ -376,6 +420,7 @@ export interface NetworkSnapshotApiData {
   scope: "full" | "visible";
   generatedAt: number;
   nodes: NetworkNodeApiItem[];
+  externalNodes?: NetworkExternalNodeApiItem[];
   segments: NetworkSegmentApiItem[];
   links: NetworkLinkApiItem[];
   results: Record<string, NetworkSegmentResultApiItem>;

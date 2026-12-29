@@ -134,6 +134,18 @@ function shiftTimes(v: unknown, recordedAt: number, delta: number): unknown {
   return v;
 }
 
+interface DemoPortLink {
+  id: number;
+  upstreamForwardId: number;
+  upstreamTargetIndex: number;
+  downstreamEntryId: string;
+  downstreamForwardId: number;
+  upstreamTarget: string;
+}
+
+let demoPortLinks: DemoPortLink[] = [];
+let demoNextPortLinkId = 9001;
+
 function buildDemoNetworkSnapshot(
   role: DemoRole,
   book: Record<string, Entry[]>,
@@ -179,13 +191,18 @@ function buildDemoNetworkSnapshot(
     if (nodeId) entryNodeByTunnel.set(tunnel.id, nodeId);
   }
   const nodeById = new Map(nodes.map((node) => [node.id, node]));
-  const visibleNodeIds = new Set<number>();
+  const entryNodeIds = new Set<number>();
 
   for (const forward of visibleForwards) {
     const nodeId = entryNodeByTunnel.get(forward.tunnelId);
 
-    if (nodeId) visibleNodeIds.add(nodeId);
+    if (nodeId) entryNodeIds.add(nodeId);
   }
+  // Admins can see every managed server as a real target, including nodes
+  // that are not an entry of any visible rule. Users only see their entry
+  // nodes, matching the panel snapshot scope.
+  const visibleNodeIds =
+    role === "admin" ? new Set(nodes.map((node) => node.id)) : entryNodeIds;
   const segments = visibleForwards.map((forward) => {
     const nodeId = entryNodeByTunnel.get(forward.tunnelId) ?? 0;
     const node = nodeById.get(nodeId);
@@ -289,10 +306,48 @@ function buildDemoNetworkSnapshot(
       upstreamSegmentId: segment.id,
       entryId: downstream,
       forwardId: downstreamForward?.forwardId ?? 0,
+      source: "auto",
     });
 
     return { ...segment, linkState: "linked" };
   });
+  const segmentByEntry = new Map(
+    linkedSegments.map((segment) => [segment.entry.id, segment]),
+  );
+  const autoLinkedSegmentIds = new Set(
+    links.map((link) => link.upstreamSegmentId),
+  );
+  const visibleForwardIds = new Set(visibleForwards.map((item) => item.id));
+
+  for (const marker of demoPortLinks) {
+    if (
+      role === "user" &&
+      (!visibleForwardIds.has(marker.upstreamForwardId) ||
+        !visibleForwardIds.has(marker.downstreamForwardId))
+    ) {
+      continue;
+    }
+    if (!segmentByEntry.has(marker.downstreamEntryId)) continue;
+    for (const segment of linkedSegments) {
+      if (
+        segment.forwardId !== marker.upstreamForwardId ||
+        segment.target.index !== marker.upstreamTargetIndex ||
+        autoLinkedSegmentIds.has(segment.id)
+      ) {
+        continue;
+      }
+      links.push({
+        upstreamSegmentId: segment.id,
+        entryId: marker.downstreamEntryId,
+        forwardId: marker.downstreamForwardId,
+        source: "manual",
+        markerId: marker.id,
+        upstreamForwardId: marker.upstreamForwardId,
+        upstreamTargetIndex: marker.upstreamTargetIndex,
+        upstreamTarget: marker.upstreamTarget,
+      });
+    }
+  }
   const visibleNodes = nodes
     .filter((node) => role === "admin" || visibleNodeIds.has(node.id))
     .map((node) => ({
@@ -309,7 +364,7 @@ function buildDemoNetworkSnapshot(
   }
 
   return {
-    revision: `demo-${role}-${fixtures?.recordedAt ?? 0}`,
+    revision: `demo-${role}-${fixtures?.recordedAt ?? 0}-${demoPortLinks.map((item) => item.id).join(".")}`,
     scope: role === "admin" ? "full" : "visible",
     generatedAt: Date.now(),
     nodes: visibleNodes,
@@ -582,6 +637,111 @@ async function answer(config: InternalAxiosRequestConfig) {
     };
   }
 
+  if (bare === "network/port-link/candidates") {
+    let body: {
+      upstreamForwardId?: number;
+      upstreamTargetIndex?: number;
+    } = {};
+
+    try {
+      body = JSON.parse(key || "{}");
+    } catch {
+      body = {};
+    }
+    const snapshot = buildDemoNetworkSnapshot(role, book);
+    const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
+      id: number;
+      name: string;
+      userId?: number;
+      remoteAddr?: string;
+    }>;
+    const visibleForwards =
+      role === "user" ? forwards.filter((item) => item.userId === 2) : forwards;
+    const upstream = visibleForwards.find(
+      (item) => item.id === body.upstreamForwardId,
+    );
+
+    if (!upstream) {
+      return {
+        code: 403,
+        msg: "无权操作该转发规则",
+        data: null,
+        ts: Date.now(),
+      };
+    }
+    const targetParts = (upstream.remoteAddr || "")
+      .split(/[,\n\r]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    const targets = targetParts.map((raw, index) => {
+      const match = /^\[?([^\]]+)\]?:(\d+)$/.exec(raw);
+
+      return {
+        index,
+        raw,
+        host: match?.[1] ?? raw,
+        port: match ? Number(match[2]) : 0,
+      };
+    });
+    const targetIndex = body.upstreamTargetIndex;
+    const visibleForwardIds = new Set(visibleForwards.map((item) => item.id));
+    const targetLinked =
+      targetIndex != null &&
+      snapshot.segments.some(
+        (segment) =>
+          segment.forwardId === upstream.id &&
+          segment.target.index === targetIndex &&
+          (segment.linkState === "linked" ||
+            demoPortLinks.some(
+              (marker) =>
+                marker.upstreamForwardId === upstream.id &&
+                marker.upstreamTargetIndex === targetIndex &&
+                visibleForwardIds.has(marker.downstreamForwardId),
+            )),
+      );
+    const seen = new Set<string>();
+    const candidates: Array<Record<string, unknown>> = [];
+
+    for (const segment of targetLinked ? [] : snapshot.segments) {
+      const entry = segment.entry as {
+        id: string;
+        nodeId: number;
+        nodeName: string;
+        ip: string;
+        addresses: string[];
+        port: number;
+        protocols: string[];
+        tcpSupported: boolean;
+      };
+
+      if (seen.has(entry.id) || segment.forwardId === upstream.id) continue;
+      seen.add(entry.id);
+      const forward = visibleForwards.find(
+        (item) => item.id === segment.forwardId,
+      );
+
+      candidates.push({
+        entryId: entry.id,
+        forwardId: segment.forwardId,
+        forwardName: segment.forwardName,
+        nodeId: entry.nodeId,
+        nodeName: entry.nodeName,
+        ip: entry.ip,
+        addresses: entry.addresses,
+        port: entry.port,
+        protocols: entry.protocols,
+        tcpSupported: entry.tcpSupported,
+        remoteAddr: forward?.remoteAddr ?? "",
+      });
+    }
+
+    return {
+      code: 0,
+      msg: "操作成功",
+      data: { targets, candidates },
+      ts: Date.now(),
+    };
+  }
   if (entries?.length && !write) {
     const hit = entries.find((e) => e.key === key) ?? entries[0];
     const cloned = structuredClone(hit.res);
@@ -671,6 +831,213 @@ async function answer(config: InternalAxiosRequestConfig) {
       });
     }
     let echo: unknown = null;
+
+    if (bare === "network/port-link/create") {
+      const body = JSON.parse(key || "{}") as {
+        upstreamForwardId?: number;
+        upstreamTargetIndex?: number;
+        downstreamEntryId?: string;
+        upstreamTarget?: string;
+        downstreamEntryAddress?: string;
+      };
+      const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
+        id: number;
+        userId?: number;
+        remoteAddr?: string;
+      }>;
+      const visibleForwards =
+        role === "user"
+          ? forwards.filter((item) => item.userId === 2)
+          : forwards;
+      const upstream = visibleForwards.find(
+        (item) => item.id === body.upstreamForwardId,
+      );
+      const match = /^f(\d+)-n(\d+)-p(\d+)$/.exec(body.downstreamEntryId ?? "");
+      const downstreamForwardId = match ? Number(match[1]) : 0;
+      const downstream = visibleForwards.find(
+        (item) => item.id === downstreamForwardId,
+      );
+
+      if (
+        !upstream ||
+        !downstream ||
+        upstream.id === downstream.id ||
+        body.upstreamTargetIndex == null
+      ) {
+        return {
+          code: -1,
+          msg: "端口互联标记无效",
+          data: null,
+          ts: Date.now(),
+        };
+      }
+      const parts = (upstream.remoteAddr || "")
+        .split(/[,\n\r]+/)
+        .map((item) => item.trim())
+        .filter(Boolean);
+      const upstreamTarget = parts[body.upstreamTargetIndex] ?? "";
+      const hasExpectedIdentity = Boolean(
+        body.upstreamTarget || body.downstreamEntryAddress,
+      );
+
+      if (!upstreamTarget) {
+        return {
+          code: -1,
+          msg: hasExpectedIdentity
+            ? "当前目标端口已变化，请重新选择目标"
+            : "当前目标端口不存在",
+          data: null,
+          ts: Date.now(),
+        };
+      }
+      const normalizeDemoHostPort = (value: string) => {
+        const match = /^\[?([^\]]+)\]?:(\d+)$/.exec(value.trim());
+
+        return match
+          ? `${match[1].toLowerCase()}:${Number(match[2])}`
+          : value.trim().toLowerCase();
+      };
+      const formatDemoHostPort = (host: string, port: number) => {
+        const trimmed = (host || "").trim().replace(/^\[|\]$/g, "");
+
+        if (!trimmed) return "";
+        if (!port) return trimmed;
+
+        return trimmed.includes(":")
+          ? `[${trimmed}]:${port}`
+          : `${trimmed}:${port}`;
+      };
+
+      if (
+        body.upstreamTarget &&
+        normalizeDemoHostPort(body.upstreamTarget) !==
+          normalizeDemoHostPort(upstreamTarget)
+      ) {
+        return {
+          code: -1,
+          msg: "当前目标端口已变化，请重新选择目标",
+          data: null,
+          ts: Date.now(),
+        };
+      }
+      const snapshot = buildDemoNetworkSnapshot(role, book);
+      const targetSegments = snapshot.segments.filter(
+        (segment) =>
+          segment.forwardId === upstream.id &&
+          segment.target.index === body.upstreamTargetIndex,
+      );
+
+      if (
+        targetSegments.length === 0 ||
+        targetSegments.some((segment) => segment.linkState === "linked")
+      ) {
+        return {
+          code: -1,
+          msg: "该目标已有自动衔接，不能覆盖",
+          data: null,
+          ts: Date.now(),
+        };
+      }
+      const downstreamEntry = snapshot.segments.find(
+        (segment) => segment.entry.id === body.downstreamEntryId,
+      );
+
+      if (!downstreamEntry) {
+        return {
+          code: -1,
+          msg: hasExpectedIdentity
+            ? "下游入口端口已变化，请重新选择入口"
+            : "下游入口端口不存在",
+          data: null,
+          ts: Date.now(),
+        };
+      }
+      const currentEntryAddress = formatDemoHostPort(
+        downstreamEntry.entry.ip || downstreamEntry.entry.addresses?.[0] || "",
+        downstreamEntry.entry.port,
+      );
+
+      if (
+        body.downstreamEntryAddress &&
+        normalizeDemoHostPort(body.downstreamEntryAddress) !==
+          normalizeDemoHostPort(currentEntryAddress)
+      ) {
+        return {
+          code: -1,
+          msg: "下游入口地址已变化，请重新选择入口",
+          data: null,
+          ts: Date.now(),
+        };
+      }
+      const existing = demoPortLinks.find(
+        (item) =>
+          item.upstreamForwardId === upstream.id &&
+          item.upstreamTargetIndex === body.upstreamTargetIndex,
+      );
+
+      if (existing) {
+        return {
+          code: -1,
+          msg: "该目标已标记端口互联，每个目标只能指向一个下游入口",
+          data: null,
+          ts: Date.now(),
+        };
+      }
+      const link: DemoPortLink = {
+        id: demoNextPortLinkId++,
+        upstreamForwardId: upstream.id,
+        upstreamTargetIndex: body.upstreamTargetIndex,
+        downstreamEntryId: body.downstreamEntryId ?? "",
+        downstreamForwardId,
+        upstreamTarget,
+      };
+
+      demoPortLinks.push(link);
+
+      return {
+        code: 0,
+        msg: "操作成功",
+        data: { id: link.id },
+        ts: Date.now(),
+      };
+    }
+    if (bare === "network/port-link/delete") {
+      const body = JSON.parse(key || "{}") as { id?: number };
+      const target = demoPortLinks.find((item) => item.id === body.id);
+
+      if (!target) {
+        return {
+          code: -1,
+          msg: "端口互联标记不存在",
+          data: null,
+          ts: Date.now(),
+        };
+      }
+      if (role === "user") {
+        const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
+          id: number;
+          userId?: number;
+        }>;
+        const visibleIds = new Set(
+          forwards.filter((item) => item.userId === 2).map((item) => item.id),
+        );
+
+        if (
+          !visibleIds.has(target.upstreamForwardId) ||
+          !visibleIds.has(target.downstreamForwardId)
+        ) {
+          return {
+            code: -1,
+            msg: "端口互联标记不存在",
+            data: null,
+            ts: Date.now(),
+          };
+        }
+      }
+      demoPortLinks = demoPortLinks.filter((item) => item.id !== body.id);
+
+      return { code: 0, msg: "操作成功", data: null, ts: Date.now() };
+    }
 
     if (bare === "node/delete" || bare === "node/batch-delete") {
       if (role !== "admin")
