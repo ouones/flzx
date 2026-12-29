@@ -192,6 +192,13 @@ def install_api(page: Page, data: dict, requests: list[str] | None = None, error
         page.on("pageerror", lambda err: errors.append(str(err)))
 
 
+
+def show_all_routes(globe):
+    toggle = globe.get_by_test_id("globe-toggle-routes")
+    if toggle.get_attribute("aria-pressed") != "true":
+        toggle.click()
+        expect(toggle).to_have_attribute("aria-pressed", "true")
+
 def common_data(snapshot_data: dict, *, session=None, forwards=None, tunnels=None, nodes=None):
     return {
         "session/current": session or ADMIN_SESSION,
@@ -274,6 +281,7 @@ def test_forward_globe_dedupes_probe_identity_and_never_averages(page: Page, fro
     globe = page.get_by_test_id("network-globe")
     expect(globe).to_be_visible(timeout=10000)
     expect(globe).to_have_attribute("data-globe-size", "compact")
+    show_all_routes(globe)
     line = globe.locator('[data-globe-line="HK>JP"]')
     expect(line).to_be_visible()
     expect(line).to_contain_text("2 条线路")
@@ -371,6 +379,7 @@ def test_globe_shows_untested_and_failed_states(page: Page, frontend_url: str):
     page.goto(f"{frontend_url}/forward")
     globe = page.get_by_test_id("network-globe")
     expect(globe).to_be_visible(timeout=10000)
+    show_all_routes(globe)
     hk_line = globe.locator('[data-globe-line="HK>JP"]')
     sg_line = globe.locator('[data-globe-line="SG>JP"]')
     expect(hk_line).to_be_visible()
@@ -495,6 +504,7 @@ def test_overview_globe_filters_stats_rules_tunnels_and_respects_user_scope(
     expect(page.get_by_test_id("overview-metric-servers")).to_contain_text("4")
     expect(page.get_by_test_id("overview-metric-tunnels")).to_contain_text("4")
     expect(page.get_by_test_id("overview-metric-forwards")).to_contain_text("4")
+    show_all_routes(globe)
 
     globe.locator('[data-globe-line="HK>JP"]').click()
     expect(page.get_by_test_id("globe-filter-chip")).to_be_visible()
@@ -672,6 +682,7 @@ def test_tunnel_page_globe_filters_and_preserves_search(page: Page, frontend_url
     expect(alpha_card).to_have_count(1)
     expect(beta_card).to_have_count(1)
     expect(gamma_card).to_have_count(1)
+    show_all_routes(globe)
 
     globe.locator('[data-globe-line="HK>JP"]').click()
     expect(page.get_by_test_id("globe-filter-chip")).to_be_visible()
@@ -822,6 +833,7 @@ def test_keyboard_globe_selection_escape_and_theme_switch(
     page.goto(f"{frontend_url}/forward")
     globe = page.get_by_test_id("network-globe")
     expect(globe).to_be_visible(timeout=10000)
+    show_all_routes(globe)
     line = globe.locator('[data-globe-line="HK>JP"]')
     expect(line).to_be_visible()
     line.focus()
@@ -892,6 +904,7 @@ def test_server_page_globe_locates_endpoints_and_intersects_search(
     expect(globe).to_have_attribute("data-globe-size", "compact")
     cards = page.get_by_test_id("node-card")
     expect(cards).to_have_count(4)
+    show_all_routes(globe)
 
     globe.locator('[data-globe-line="HK>JP"]').click()
     expect(page.get_by_test_id("globe-filter-chip")).to_be_visible()
@@ -984,6 +997,7 @@ def test_cross_page_refresh_updates_globe_without_extra_probe(
     page.goto(f"{frontend_url}/forward")
     globe = page.get_by_test_id("network-globe")
     expect(globe).to_be_visible(timeout=10000)
+    show_all_routes(globe)
     line = globe.locator('[data-globe-line="HK>JP"]')
     expect(line).to_contain_text("—")
     page.get_by_test_id("segment-latency-refresh").first.click()
@@ -991,10 +1005,12 @@ def test_cross_page_refresh_updates_globe_without_extra_probe(
     assert requests.count("network/refresh") == 1
 
     page.locator("nav button").filter(has_text="概览").click()
-    expect(page.get_by_test_id("network-globe")).to_be_visible(timeout=10000)
+    overview_globe = page.get_by_test_id("network-globe")
+    expect(overview_globe).to_be_visible(timeout=10000)
     expect(page.locator("main")).to_contain_text("Refreshing rule")
+    show_all_routes(overview_globe)
     expect(
-        page.get_by_test_id("network-globe").locator('[data-globe-line="HK>JP"]')
+        overview_globe.locator('[data-globe-line="HK>JP"]')
     ).to_contain_text("33 ms")
     assert requests.count("network/refresh") == 1
 
@@ -1106,6 +1122,7 @@ def test_external_nodes_and_real_lines_render_without_inferred_middle_link(
     choose = globe.get_by_role("combobox", name="选择地区或线路")
     expect(choose.locator('option[value="region:JP"]')).to_have_count(0)
     expect(choose.locator('option[value="region:US"]')).to_have_count(0)
+    show_all_routes(globe)
     expect(globe.locator('[data-globe-line="HK>JP"]')).to_contain_text("31 ms")
     expect(globe.locator('[data-globe-line="SG>US"]')).to_contain_text("57 ms")
     expect(globe.locator('[data-globe-line="JP>SG"]')).to_have_count(0)

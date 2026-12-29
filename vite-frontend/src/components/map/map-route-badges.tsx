@@ -1,4 +1,5 @@
 import type { GlobeModel, GlobeSelection } from "../globe/model.ts";
+import type { MapMarkerLayout } from "./map-marker-layout.ts";
 
 import { useMemo } from "react";
 
@@ -10,6 +11,12 @@ import {
 } from "../globe/model.ts";
 
 import { buildMapRoutes } from "./map-route-geometry.ts";
+import {
+  isMapRouteVisible,
+  MAP_ROUTE_STATUS_LABEL,
+  mapRouteStatus,
+  mapRouteVisibleMembers,
+} from "./map-status.ts";
 import { pointToPercent } from "./projection.ts";
 
 import { useI18n } from "@/i18n";
@@ -19,6 +26,8 @@ export interface MapRouteBadgesProps {
   model: GlobeModel;
   selection: GlobeSelection | null;
   onSelectionChange: (next: GlobeSelection | null) => void;
+  showAllRoutes?: boolean;
+  layout?: MapMarkerLayout;
 }
 
 /**
@@ -29,17 +38,28 @@ export default function MapRouteBadges({
   model,
   selection,
   onSelectionChange,
+  showAllRoutes = false,
+  layout,
 }: MapRouteBadgesProps) {
   const { t } = useI18n();
   const routes = useMemo(
-    () => new Map(buildMapRoutes(model).map((route) => [route.key, route])),
-    [model],
+    () =>
+      new Map(
+        buildMapRoutes(model, {
+          layout,
+          routeMembers: (line) => mapRouteVisibleMembers(line, selection),
+        }).map((route) => [route.key, route]),
+      ),
+    [model, layout, selection],
   );
 
   return (
     <div className="pointer-events-none absolute inset-0 z-20 hidden md:block">
       {model.lines
-        .filter((line) => !line.isLoop)
+        .filter(
+          (line) =>
+            !line.isLoop && isMapRouteVisible(line, selection, showAllRoutes),
+        )
         .map((line) => {
           const route = routes.get(line.key);
 
@@ -52,6 +72,13 @@ export default function MapRouteBadges({
             selection.to === line.to;
           const summary = globeLineSummary(line, selection);
           const summaryText = formatGlobeLineSummary(summary);
+          const status = mapRouteStatus(
+            mapRouteVisibleMembers(line, selection),
+          );
+          const statusLabel = MAP_ROUTE_STATUS_LABEL[status];
+          const forwardNames = mapRouteVisibleMembers(line, selection)
+            .map((member) => member.forwardName.trim())
+            .filter(Boolean);
           const active =
             !selection ||
             pressed ||
@@ -70,11 +97,12 @@ export default function MapRouteBadges({
             <button
               key={line.key}
               aria-label={t(
-                "选择线路 {from} 到 {to}，{summary}，{count} 条规则{paused}{offline}",
+                "选择线路 {from} 到 {to}，{summary}，{status}，{count} 条规则{paused}{offline}",
                 {
                   from: fromName,
                   to: toName,
                   summary: summaryText,
+                  status: t(statusLabel),
                   count: line.members.length,
                   paused: line.paused ? `，${t("暂停")}` : "",
                   offline: line.offline ? `，${t("离线")}` : "",
@@ -91,7 +119,13 @@ export default function MapRouteBadges({
               data-globe-line-latency={summaryText}
               data-globe-line-results={summary.independentCount}
               data-globe-line-rules={line.members.length}
+              data-globe-line-status={status}
               style={position}
+              title={`${fromName} → ${toName} · ${t(statusLabel)}${
+                forwardNames.length > 0
+                  ? ` · ${Array.from(new Set(forwardNames)).slice(0, 6).join("、")}`
+                  : ""
+              }`}
               type="button"
               onClick={(event) => {
                 event.stopPropagation();

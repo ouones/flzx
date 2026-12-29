@@ -4,6 +4,8 @@ from copy import deepcopy
 
 from playwright.sync_api import Page, expect
 
+from test_network_globe import show_all_routes
+
 
 def _entry(entry_id, forward_id, node_id, node_name, ip, port):
     return {
@@ -366,6 +368,7 @@ def test_complete_ix_scenario_desktop_mark_unmark_and_globe_unchanged(
     choose = globe.get_by_role("combobox", name="选择地区或线路")
     expect(choose.locator('option[value="region:JP"]')).to_have_count(0)
     expect(choose.locator('option[value="region:US"]')).to_have_count(0)
+    show_all_routes(globe)
     line_hk_jp = globe.locator('[data-globe-line="HK>JP"]')
     line_sg_us = globe.locator('[data-globe-line="SG>US"]')
     expect(line_hk_jp).to_contain_text("31 ms")
@@ -491,6 +494,7 @@ def test_complete_ix_scenario_mobile_flags_mark_and_vertical_path(
             expect(button.locator("[data-globe-marker-dot]")).to_be_visible()
         expect(sky.locator('[data-globe-region="JP"]')).to_have_count(0)
         expect(sky.locator('[data-globe-region="US"]')).to_have_count(0)
+        show_all_routes(globe)
         expect(globe.locator('[data-globe-line="HK>JP"]')).to_contain_text("31 ms")
         expect(globe.locator('[data-globe-line="SG>US"]')).to_contain_text("57 ms")
         expect(globe.locator('[data-globe-line="JP>SG"]')).to_have_count(0)

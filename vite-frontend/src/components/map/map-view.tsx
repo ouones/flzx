@@ -1,11 +1,14 @@
 import type { GlobeModel, GlobeSelection } from "../globe/model.ts";
 
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 
 import { toggleGlobeSelection } from "../globe/model.ts";
 
 import MapBaseLayer from "./map-base-layer.tsx";
-import { mapMarkerSelection } from "./map-marker-layout.ts";
+import {
+  computeMapMarkerLayout,
+  mapMarkerSelection,
+} from "./map-marker-layout.ts";
 import MapMarkersLayer from "./map-markers-layer.tsx";
 import MapRouteBadges from "./map-route-badges.tsx";
 import MapRoutesLayer from "./map-routes-layer.tsx";
@@ -20,6 +23,7 @@ export interface MapViewProps {
   selection: GlobeSelection | null;
   onSelectionChange: (selection: GlobeSelection | null) => void;
   size?: "compact" | "large";
+  showAllRoutes?: boolean;
 }
 
 /**
@@ -37,10 +41,12 @@ export default function MapView({
   selection,
   onSelectionChange,
   size = "compact",
+  showAllRoutes = false,
 }: MapViewProps) {
   const { t } = useI18n();
   const { view, transform, reset, stageRef, stageHandlers, touchAction } =
     useMapViewport();
+  const markerLayout = useMemo(() => computeMapMarkerLayout(model), [model]);
 
   const select = useCallback(
     (next: GlobeSelection) => {
@@ -145,17 +151,22 @@ export default function MapView({
           >
             <MapBaseLayer />
             <MapRoutesLayer
+              layout={markerLayout}
               model={model}
               selection={selection}
+              showAllRoutes={showAllRoutes}
               onSelectionChange={onSelectionChange}
             />
           </svg>
           <MapRouteBadges
+            layout={markerLayout}
             model={model}
             selection={selection}
+            showAllRoutes={showAllRoutes}
             onSelectionChange={onSelectionChange}
           />
           <MapMarkersLayer
+            layout={markerLayout}
             model={model}
             selection={selection}
             zoom={view.zoom}

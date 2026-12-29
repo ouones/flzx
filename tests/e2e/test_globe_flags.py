@@ -3,6 +3,7 @@
 from playwright.sync_api import Page, expect
 
 from test_network_external_details import external_dot_clusters
+from test_network_globe import show_all_routes
 
 
 ADMIN_SESSION = {
@@ -568,6 +569,7 @@ def test_same_region_and_cross_region_rule_lines_and_filters_work_together(
     expect(globe).to_be_visible(timeout=10000)
     sky = globe.get_by_role("application")
     expect(globe.locator('[data-globe-button="region"]')).to_have_count(2)
+    show_all_routes(globe)
     cross_line = sky.locator('[data-globe-line="HK>JP"]')
     expect(cross_line).to_be_visible()
     expect(cross_line).to_contain_text("42 ms")

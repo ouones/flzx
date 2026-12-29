@@ -14,6 +14,7 @@ from test_network_globe import (
     install_api,
     node,
     segment,
+    show_all_routes,
     snapshot,
     target,
     tunnel_item,
@@ -348,6 +349,7 @@ def test_admin_four_page_filters_external_scenario_without_extra_probe(
     expect(page.get_by_test_id("overview-metric-forwards")).to_contain_text("2")
 
     snapshots_before = requests.count("network/snapshot")
+    show_all_routes(globe)
     globe.locator('[data-globe-line="HK>JP"]').click()
     expect(page.get_by_test_id("globe-filter-chip")).to_be_visible()
     expect_ratio(page.get_by_test_id("overview-metric-servers"), 1, 1)
@@ -817,6 +819,7 @@ def test_issue20_desktop_flags_lines_and_four_page_filters(
     expect(choose.locator('option[value="region:US"]')).to_have_count(0)
     region_options = choose.locator('optgroup[label="地区"] option').all_inner_texts()
     assert not any("美国" in text for text in region_options)
+    show_all_routes(globe)
     expect(globe.locator('[data-globe-line="JP>US"]')).to_be_visible()
     expect(globe.locator('[data-globe-line="JP>US"]')).to_contain_text("57 ms")
 
@@ -949,6 +952,7 @@ def test_issue20_aggregates_managed_and_external_targets_with_labels(
     expect(globe).to_contain_text("2 台服务器 · 2 个地区 · 1 个外部节点")
     expect(globe.locator('[data-globe-region="US"]')).to_have_count(1)
     expect(globe.locator('[data-globe-region="JP"]')).to_have_count(1)
+    show_all_routes(globe)
     line = globe.locator('[data-globe-line="JP>US"]')
     expect(line).to_have_count(1)
     expect(line).to_have_attribute("data-globe-line-rules", "2")
@@ -1546,6 +1550,7 @@ def test_issue22_globe_external_dots_legend_aggregation_and_mixed_region(
     expect(choose.locator('option[value="region:JP"]')).to_have_count(0)
     expect(choose.locator('option[value="region:HK"]')).to_have_count(1)
     expect(choose.locator('option[value="region:US"]')).to_have_count(1)
+    show_all_routes(globe)
     expect(globe.locator('[data-globe-line="HK>JP"]')).to_have_count(1)
     expect(globe.locator('[data-globe-line="HK>JP"]')).to_have_attribute(
         "data-globe-line-rules", "2"

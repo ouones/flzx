@@ -1,7 +1,13 @@
 import type { GlobeModel, GlobeSelection } from "./model.ts";
 import type { ReactNode } from "react";
 
-import { Component, lazy, Suspense, useMemo } from "react";
+import { Component, lazy, Suspense, useMemo, useState } from "react";
+
+import {
+  MAP_ROUTE_STATUS_COLOR,
+  MAP_ROUTE_STATUS_LABEL,
+  type MapRouteStatus,
+} from "../map/map-status.ts";
 
 import {
   formatGlobeLineSummary,
@@ -195,6 +201,7 @@ export function NetworkGlobe({
 }: NetworkGlobeProps) {
   const { t } = useI18n();
   const [collapsed, setCollapsed] = useGlobeCollapsed(pageKey);
+  const [showAllRoutes, setShowAllRoutes] = useState(false);
   const label = useMemo(
     () => selectionLabel(model, selection),
     [model, selection],
@@ -238,6 +245,19 @@ export function NetworkGlobe({
           </span>
         </div>
         <div className="ml-auto flex items-center gap-1.5">
+          <button
+            aria-pressed={showAllRoutes}
+            className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 text-xs transition-colors ${
+              showAllRoutes
+                ? "border-primary bg-primary/10 font-medium text-foreground"
+                : "border-divider text-default-700 hover:bg-default-100"
+            }`}
+            data-testid="globe-toggle-routes"
+            type="button"
+            onClick={() => setShowAllRoutes((value) => !value)}
+          >
+            {t("显示全部线路")}
+          </button>
           {unlocatedCount > 0 && (
             <button
               aria-pressed={selection?.kind === "unlocated"}
@@ -339,6 +359,36 @@ export function NetworkGlobe({
               />
               <span>{t("外部节点")}</span>
             </span>
+            <span
+              className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5"
+              data-testid="globe-route-legend"
+            >
+              {(
+                [
+                  "success",
+                  "failure",
+                  "idle",
+                  "paused",
+                  "mixed",
+                ] as MapRouteStatus[]
+              ).map((status) => (
+                <span
+                  key={status}
+                  className="inline-flex items-center gap-1"
+                  data-globe-route-legend={status}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="inline-block w-4 border-t-2"
+                    style={{
+                      borderTopColor: MAP_ROUTE_STATUS_COLOR[status],
+                      borderTopStyle: status === "paused" ? "dashed" : "solid",
+                    }}
+                  />
+                  <span>{t(MAP_ROUTE_STATUS_LABEL[status])}</span>
+                </span>
+              ))}
+            </span>
           </div>
           <GlobeErrorBoundary
             fallback={
@@ -360,6 +410,7 @@ export function NetworkGlobe({
               <MapView
                 model={model}
                 selection={selection}
+                showAllRoutes={showAllRoutes}
                 size={size}
                 onSelectionChange={onSelectionChange}
               />

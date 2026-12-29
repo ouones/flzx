@@ -6,7 +6,7 @@ import type {
   GlobeSelection,
 } from "../globe/model.ts";
 import type { MapPoint } from "./projection.ts";
-import type { MapMarker } from "./map-marker-layout.ts";
+import type { MapMarker, MapMarkerLayout } from "./map-marker-layout.ts";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -37,6 +37,7 @@ export interface MapMarkersLayerProps {
   model: GlobeModel;
   selection: GlobeSelection | null;
   zoom?: number;
+  layout?: MapMarkerLayout;
   onSelectionChange: (next: GlobeSelection) => void;
 }
 
@@ -80,10 +81,12 @@ export default function MapMarkersLayer({
   model,
   selection,
   zoom = 1,
+  layout: sharedLayout,
   onSelectionChange,
 }: MapMarkersLayerProps) {
   const { t } = useI18n();
-  const layout = useMemo(() => computeMapMarkerLayout(model), [model]);
+  const computedLayout = useMemo(() => computeMapMarkerLayout(model), [model]);
+  const layout = sharedLayout ?? computedLayout;
   const managedRegions = useMemo(
     () => new Map(model.regions.map((region) => [region.regionCode, region])),
     [model.regions],

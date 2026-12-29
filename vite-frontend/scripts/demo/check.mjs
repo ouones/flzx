@@ -141,9 +141,23 @@ for (const r of ADMIN_PAGES) {
         const nodes = details?.querySelectorAll('[data-testid="globe-external-node"]') || [];
         externalOk = nodes.length === 1 && (details?.innerText || '').includes('203.0.113.50') &&
           (details?.innerText || '').includes('8080');
-        [...document.querySelectorAll('button')].find(b => b.innerText.trim() === '清除地图筛选')?.click();
+        globe.querySelector('button[aria-label="清除地图筛选"]')?.click();
+        await new Promise(resolve => setTimeout(resolve, 150));
       }
-      return { text, markers, mapOk: !!map, externalOk, legend };
+      const routeToggle = globe?.querySelector('[data-testid="globe-toggle-routes"]');
+      const routeLegend = globe?.querySelector('[data-testid="globe-route-legend"]')?.innerText || '';
+      const routesBefore = globe?.querySelectorAll('[data-globe-route]').length || 0;
+      let routesShown = 0;
+      let routesClosed = 0;
+      if (routeToggle) {
+        routeToggle.click();
+        await new Promise(resolve => setTimeout(resolve, 150));
+        routesShown = globe.querySelectorAll('[data-globe-route]').length;
+        routeToggle.click();
+        await new Promise(resolve => setTimeout(resolve, 150));
+        routesClosed = globe.querySelectorAll('[data-globe-route]').length;
+      }
+      return { text, markers, mapOk: !!map, externalOk, legend, routeLegend, routesBefore, routesShown, routesClosed };
     })()`);
     if (!globeState.text.includes("6 台服务器 · 5 个地区 · 2 个外部节点")) {
       problems.push(`${current}: expected 6 managed servers, 5 regions and 2 external nodes`);
@@ -158,6 +172,15 @@ for (const r of ADMIN_PAGES) {
       problems.push(`${current}: region status markers missing or not rendered`);
     }
     if (!globeState.externalOk) problems.push(`${current}: external node details missing in region panel`);
+    if (globeState.routesBefore !== 0 || globeState.routesShown === 0 || globeState.routesClosed !== 0) {
+      problems.push(`${current}: route toggle default/off/on/off mismatch (${globeState.routesBefore}/${globeState.routesShown}/${globeState.routesClosed})`);
+    }
+    for (const label of ["成功", "失败", "无有效结果", "暂停", "混合"]) {
+      if (!globeState.routeLegend.includes(label)) {
+        problems.push(`${current}: route status legend missing ${label}`);
+        break;
+      }
+    }
   }
   if (r === "forward") {
     const pathReady = await evaluate(`!!document.querySelector('[data-testid="network-path-view"]')`);
@@ -474,7 +497,7 @@ await page("Page.reload");
 await sleep(SETTLE_MS);
 for (const r of USER_PAGES) await visit("user", r);
 await visit("user", "dashboard");
-const userGlobeState = await evaluate(`(() => {
+const userGlobeState = await evaluate(`(async () => {
   const globe = document.querySelector('[data-testid="network-globe"]');
   if (!globe) return { text: "", markers: [], regionOptions: [], hasLine: false, legend: "" };
   const markers = [...globe.querySelectorAll('[data-globe-region]')]
@@ -482,11 +505,17 @@ const userGlobeState = await evaluate(`(() => {
     .map(btn => btn.dataset.globeRegion);
   const regionOptions = [...globe.querySelectorAll('select optgroup[label="地区"] option')]
     .map(option => option.textContent || '');
+  const routeToggle = globe.querySelector('[data-testid="globe-toggle-routes"]');
+  const routesBefore = globe.querySelectorAll('[data-globe-line]').length;
+  routeToggle?.click();
+  await new Promise(resolve => setTimeout(resolve, 150));
+  const hasLine = !!globe.querySelector('[data-globe-line="CN>HK"]');
   return {
     text: globe.innerText || '',
     markers,
     regionOptions,
-    hasLine: !!globe.querySelector('[data-globe-line="CN>HK"]'),
+    routesBefore,
+    hasLine,
     legend: globe.querySelector('[data-testid="globe-legend"]')?.innerText || '',
   };
 })()`);
@@ -502,8 +531,8 @@ if (userGlobeState.markers.join(",") !== "CN") {
 if (userGlobeState.regionOptions.some(text => text.includes("香港"))) {
   problems.push("user dashboard: external-only region should not be a region option");
 }
-if (!userGlobeState.hasLine) {
-  problems.push("user dashboard: expected CN>HK external destination line");
+if (userGlobeState.routesBefore !== 0 || !userGlobeState.hasLine) {
+  problems.push("user dashboard: expected CN>HK external destination line hidden by default and shown by route toggle");
 }
 await visit("user", "forward");
 const userForwardText = await evaluate(`document.querySelector('main')?.innerText || ''`);

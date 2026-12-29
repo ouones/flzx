@@ -112,6 +112,7 @@
   --map-grid: #e3e8ef;
   --map-grid-label: #6f7a89;
   --map-route: #4b7f7a;
+  --map-route-idle: #6b7280;
 }
 
 .dark {
@@ -182,6 +183,7 @@
   --map-grid: #2a2f37;
   --map-grid-label: #9aa3b2;
   --map-route: #6fa8a1;
+  --map-route-idle: #9aa3b2;
 }
 
 .map-land-path,
