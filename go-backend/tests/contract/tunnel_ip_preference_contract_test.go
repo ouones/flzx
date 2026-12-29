@@ -206,8 +206,8 @@ func TestIPPreferenceCoalesceNullSafety(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(items) != 1 || items[0]["inIp"] != "entry.example:31000" {
-		t.Fatalf("expected default ingress without a tunnel preference, got %v", items)
+	if len(items) != 1 || items[0]["inIp"] != "192.0.2.1:31000" {
+		t.Fatalf("expected IPv4 default ingress without a tunnel preference, got %v", items)
 	}
 }
 

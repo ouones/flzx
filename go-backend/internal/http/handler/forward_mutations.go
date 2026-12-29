@@ -160,16 +160,14 @@ func (h *Handler) forwardCreate(w http.ResponseWriter, r *http.Request) {
 		writeForwardError(w, "forward.create.entries", err)
 		return
 	}
-	inIp := strings.TrimSpace(asString(req["inIp"]))
-	if err := validateListenIP(inIp); err != nil {
+	inIp, err := normalizeListenIP(asString(req["inIp"]))
+	if err != nil {
 		response.WriteJSON(w, response.ErrDefault(err.Error()))
 		return
 	}
-	if roleID != 0 {
-		if err := h.validateUserListenIP(tunnelID, inIp, nil); err != nil {
-			writeForwardError(w, "forward.create.address", err)
-			return
-		}
+	if err := h.validateUserListenIP(tunnelID, inIp, nil); err != nil {
+		writeForwardError(w, "forward.create.address", err)
+		return
 	}
 	if inIp != "" && len(entryNodes) > 1 {
 		response.WriteJSON(w, response.ErrDefault("多入口隧道的转发不支持自定义监听IP"))
@@ -681,15 +679,16 @@ func checkForwardPortAvailability(r *repo.Repository, node *nodeRecord, port int
 // set to an address no server can bind. The forward's current listen IP,
 // which an admin may have set, is kept as is.
 func (h *Handler) validateUserListenIP(tunnelID int64, inIp string, current []forwardPortRecord) error {
-	inIp = strings.TrimSpace(inIp)
-	if err := validateListenIP(inIp); err != nil {
+	normalized, err := normalizeListenIP(inIp)
+	if err != nil {
 		return err
 	}
+	inIp = normalized
 	if inIp == "" {
 		return nil
 	}
 	for _, fp := range current {
-		if strings.TrimSpace(fp.InIP) == inIp {
+		if cur, err := normalizeListenIP(fp.InIP); err == nil && cur == inIp {
 			return nil
 		}
 	}
@@ -698,7 +697,7 @@ func (h *Handler) validateUserListenIP(tunnelID int64, inIp string, current []fo
 		return err
 	}
 	for _, ip := range opts[tunnelID].IPs {
-		if ip == inIp {
+		if normalized, err := normalizeListenIP(ip); err == nil && normalized == inIp {
 			return nil
 		}
 	}

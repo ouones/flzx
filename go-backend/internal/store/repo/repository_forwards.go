@@ -137,16 +137,22 @@ func resolveForwardIngress(fpRows []forwardIngressRow, ipPref string) (string, s
 			inPort = row.Port
 		}
 		var ip string
-		if row.InIP.Valid && strings.TrimSpace(row.InIP.String) != "" {
-			ip = strings.TrimSpace(row.InIP.String)
-		} else {
+		if row.InIP.Valid {
+			if normalized, ok := normalizeEntryIP(row.InIP.String); ok {
+				ip = normalized
+			}
+		}
+		if ip == "" {
+			v4, _ := normalizeEntryIP(row.ServerIPV4.String)
+			v6, _ := normalizeEntryIP(row.ServerIPV6.String)
+			generic, _ := normalizeEntryIP(row.ServerIP.String)
 			switch ipPref {
 			case "v6":
-				ip = firstNonEmpty(row.ServerIPV6.String, row.ServerIP.String, row.ServerIPV4.String)
+				ip = firstNonEmpty(v6, generic, v4)
 			case "v4":
-				ip = firstNonEmpty(row.ServerIPV4.String, row.ServerIP.String, row.ServerIPV6.String)
+				ip = firstNonEmpty(v4, generic, v6)
 			default:
-				ip = firstNonEmpty(row.ServerIP.String, row.ServerIPV4.String, row.ServerIPV6.String)
+				ip = firstNonEmpty(v4, generic, v6)
 			}
 		}
 

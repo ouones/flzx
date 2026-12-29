@@ -35,8 +35,10 @@ func realmIPHash(strategy string) bool { return strings.TrimSpace(strategy) == "
 
 func realmListenAddrs(node *nodeRecord, port int, bindIP string) (tcpListen, udpListen string) {
 	if bindIP = strings.TrimSpace(bindIP); bindIP != "" {
-		addr := forwardListenAddr(bindIP, port)
-		return addr, addr
+		if normalized, err := normalizeListenIP(bindIP); err == nil && normalized != "" {
+			addr := forwardListenAddr(normalized, port)
+			return addr, addr
+		}
 	}
 	tcpHost := "[::]"
 	udpHost := ""

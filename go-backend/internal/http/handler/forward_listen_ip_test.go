@@ -2,7 +2,6 @@ package handler
 
 import (
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -60,8 +59,11 @@ func TestTunnelListenOptions(t *testing.T) {
 	if got := opts[withNodes]; got.EntryCount != 1 || !reflect.DeepEqual(got.IPs, []string{"198.51.100.1", "2001:db8::1", "10.0.0.5", "10.0.0.6"}) {
 		t.Fatalf("entry server addresses, without the tunnel's own entry address: %+v", got)
 	}
-	if got := opts[fallback]; !reflect.DeepEqual(got.IPs, []string{"203.0.113.50"}) {
-		t.Fatalf("tunnel entry address is the fallback when servers have none: %+v", got)
+	if got := opts[fallback]; len(got.IPs) != 0 {
+		t.Fatalf("tunnel entry domain/IP fallback is not a managed server address: %+v", got)
+	}
+	if got := opts[withNodes]; len(got.IPs) != 4 {
+		t.Fatalf("entry server only exposes IPv4/IPv6 addresses: %+v", got)
 	}
 	if got := opts[multi]; got.EntryCount != 2 {
 		t.Fatalf("multi-entry count: %+v", got)
@@ -70,8 +72,10 @@ func TestTunnelListenOptions(t *testing.T) {
 	if err := h.validateUserListenIP(withNodes, "2001:db8::1", nil); err != nil {
 		t.Fatalf("an entry server address must be accepted: %v", err)
 	}
-	if err := h.validateUserListenIP(withNodes, "nat.example.com", nil); err == nil || !strings.Contains(err.Error(), "nat.example.com") {
-		t.Fatalf("an address no entry server has must be rejected: %v", err)
+	for _, rejected := range []string{"nat.example.com", "203.0.113.50", "0.0.0.0", "::", "192.0.2.9"} {
+		if err := h.validateUserListenIP(withNodes, rejected, nil); err == nil {
+			t.Fatalf("an address no entry server has must be rejected: %q", rejected)
+		}
 	}
 	if err := h.validateUserListenIP(withNodes, "192.0.2.9", []forwardPortRecord{{InIP: "192.0.2.9"}}); err != nil {
 		t.Fatalf("the forward's current listen IP must stay accepted: %v", err)

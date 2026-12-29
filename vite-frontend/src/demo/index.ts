@@ -289,32 +289,35 @@ function buildDemoNetworkSnapshot(book: Record<string, Entry[]>) {
     countrySource?: string;
   }>;
   const visibleForwards = forwards;
-  const entryNodeByTunnel = new Map<number, number>();
+  const entryNodesByTunnel = new Map<number, number[]>();
 
   for (const tunnel of tunnels) {
-    const nodeId = tunnel.inNodeId?.[0]?.nodeId;
+    const ids = (tunnel.inNodeId || [])
+      .map((entry) => entry.nodeId)
+      .filter((id) => Number.isFinite(id));
 
-    if (nodeId) entryNodeByTunnel.set(tunnel.id, nodeId);
+    entryNodesByTunnel.set(tunnel.id, ids);
   }
   const nodeById = new Map(nodes.map((node) => [node.id, node]));
   const entryNodeIds = new Set<number>();
 
   for (const forward of visibleForwards) {
-    const nodeId = entryNodeByTunnel.get(forward.tunnelId);
-
-    if (nodeId) entryNodeIds.add(nodeId);
+    for (const nodeId of entryNodesByTunnel.get(forward.tunnelId) || []) {
+      entryNodeIds.add(nodeId);
+    }
   }
   // The administrator sees every managed server as a real target, including
   // nodes that are not an entry of any visible rule.
   const visibleNodeIds = new Set(nodes.map((node) => node.id));
   const segments = visibleForwards.map((forward) => {
-    const nodeId = entryNodeByTunnel.get(forward.tunnelId) ?? 0;
+    const entryNodeIDs = entryNodesByTunnel.get(forward.tunnelId) || [];
+    const nodeId = entryNodeIDs[0] ?? 0;
     const node = nodeById.get(nodeId);
     const port = forward.inPort ?? 0;
-    const entryIp =
-      (forward.inIp || "").split(",")[0]?.replace(/:\d+$/, "").trim() ||
-      node?.serverIp ||
-      "";
+    const firstEntry = (forward.inIp || "").split(",")[0]?.trim() || "";
+    const bracketed = /^\[([^\]]+)\]:(\d+)$/.exec(firstEntry);
+    const plain = /^([^:]+):(\d+)$/.exec(firstEntry);
+    const entryIp = bracketed?.[1] || plain?.[1] || node?.serverIp || "";
     const entryId = `f${forward.id}-n${nodeId}-p${port}`;
     const rawTarget = (forward.remoteAddr || "").split(",")[0]?.trim() || "";
     const match = /^\[?([^\]]+)\]?:(\d+)$/.exec(rawTarget);
@@ -338,6 +341,36 @@ function buildDemoNetworkSnapshot(book: Record<string, Entry[]>) {
     );
     const entryGeo = forward.addressGeo?.[entryIp];
     const targetGeo = forward.addressGeo?.[targetIp];
+
+    const entries = (entryNodeIDs.length > 0 ? entryNodeIDs : [0]).map(
+      (entryNodeId, index) => {
+        const entryNode = nodeById.get(entryNodeId);
+        const entryAddress =
+          (forward.inIp || "").split(",")[index]?.trim() || "";
+        const b = /^\[([^\]]+)\]:(\d+)$/.exec(entryAddress);
+        const p = /^([^:]+):(\d+)$/.exec(entryAddress);
+        const ip = b?.[1] || p?.[1] || entryNode?.serverIp || "";
+        const entryPort = b?.[2] ? Number(b[2]) : p?.[2] ? Number(p[2]) : port;
+
+        return {
+          id: `f${forward.id}-n${entryNodeId}-p${entryPort}`,
+          forwardId: forward.id,
+          nodeId: entryNodeId,
+          nodeName: entryNode?.name || `node_${entryNodeId}`,
+          ip,
+          addresses: ip ? [ip] : [],
+          port: entryPort,
+          bindIp: forward.listenIp || "",
+          wildcard: !forward.listenIp,
+          protocols: ["tcp", "udp"],
+          tcpSupported: true,
+          countryCode: (forward.addressGeo?.[ip]?.countryCode ||
+            entryNode?.countryCode) as string | undefined,
+          countrySource: (forward.addressGeo?.[ip]?.countrySource ||
+            entryNode?.countrySource) as string | undefined,
+        };
+      },
+    );
 
     return {
       id: segmentId,
@@ -365,6 +398,7 @@ function buildDemoNetworkSnapshot(book: Record<string, Entry[]>) {
         countryCode: entryGeo?.countryCode || entryNode?.countryCode,
         countrySource: entryGeo?.countrySource || entryNode?.countrySource,
       },
+      entries,
       target: {
         index: 0,
         count: 1,

@@ -50,7 +50,11 @@ func (h *Handler) tunnelCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status := asInt(req["status"], 1)
-	inIP := asString(req["inIp"])
+	inIP, err := normalizeTunnelInIP(asString(req["inIp"]))
+	if err != nil {
+		response.WriteJSON(w, response.ErrDefault(err.Error()))
+		return
+	}
 	ipPreference := asString(req["ipPreference"])
 	now := time.Now().UnixMilli()
 	inx := h.repo.NextIndex("tunnel")
@@ -130,6 +134,10 @@ func (h *Handler) tunnelUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ipPreference := asString(req["ipPreference"])
+	if _, err := normalizeTunnelInIP(asString(req["inIp"])); err != nil {
+		response.WriteJSON(w, response.ErrDefault(err.Error()))
+		return
+	}
 	oldEntryNodeIDs, err := h.tunnelEntryNodeIDs(id)
 	if err != nil {
 		response.WriteJSON(w, response.ErrDefault(err.Error()))
@@ -777,6 +785,28 @@ func (h *Handler) deleteTunnelByID(id int64, version string) error {
 	}
 	h.retryForwardCleanups()
 	return nil
+}
+
+func normalizeTunnelInIP(raw string) (string, error) {
+	raw = strings.ReplaceAll(raw, "\r", ",")
+	raw = strings.ReplaceAll(raw, "\n", ",")
+	out := make([]string, 0)
+	seen := make(map[string]bool)
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		ip, err := normalizeListenIP(part)
+		if err != nil || ip == "" {
+			return "", fmt.Errorf("隧道入口IP %q 必须是 IPv4 或 IPv6 地址，不支持域名", part)
+		}
+		if !seen[ip] {
+			seen[ip] = true
+			out = append(out, ip)
+		}
+	}
+	return strings.Join(out, ","), nil
 }
 
 func (h *Handler) tunnelEntryNodeIDs(tunnelID int64) ([]int64, error) {

@@ -122,20 +122,19 @@ func (h *Handler) forwardUpdate(w http.ResponseWriter, r *http.Request) {
 	inIp := ""
 	if rawInIP, ok := req["inIp"]; ok {
 		hasInIP = true
-		inIp = strings.TrimSpace(asString(rawInIP))
-		if err := validateListenIP(inIp); err != nil {
+		normalized, err := normalizeListenIP(asString(rawInIP))
+		if err != nil {
 			response.WriteJSON(w, response.ErrDefault(err.Error()))
 			return
 		}
-		if actorRole != 0 {
-			var current []forwardPortRecord
-			if tunnelID == forward.TunnelID {
-				current = oldPorts
-			}
-			if err := h.validateUserListenIP(tunnelID, inIp, current); err != nil {
-				writeForwardError(w, "forward.update.address", err)
-				return
-			}
+		inIp = normalized
+		var current []forwardPortRecord
+		if tunnelID == forward.TunnelID {
+			current = oldPorts
+		}
+		if err := h.validateUserListenIP(tunnelID, inIp, current); err != nil {
+			writeForwardError(w, "forward.update.address", err)
+			return
 		}
 	}
 	fwdEntryNodes, err := h.tunnelEntryNodeIDs(tunnelID)
