@@ -82,7 +82,7 @@ docker compose -f docker-compose-v4.yml exec backend cat /app/data/initial-admin
 
 ## 界面预览
 
-打开[在线演示](https://shanyang242.github.io/flzx/demo/)，可在管理员和普通用户之间切换。演示站使用模拟数据，刷新后还原，不会连接真实节点。
+打开[在线演示](https://shanyang242.github.io/flzx/demo/)，演示站以唯一管理员身份直接进入面板，使用模拟数据，刷新后还原，不会连接真实节点。
 
 每组截图展示同一页面，**左侧为浅色，右侧为深色**。点击图片可查看原图，也可在面板的「设置 → 外观」中切换主题或选择跟随系统。
 

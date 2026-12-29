@@ -59,7 +59,7 @@ func (r *Repository) BrowserClaims(hash string) (auth.Claims, bool) {
 	err := r.db.Table("browser_session AS s").
 		Select("s.*, u.user AS name").
 		Joins("JOIN user AS u ON s.user_id = u.id AND s.version = u.password_changed_at AND s.role_id = u.role_id").
-		Where("s.hash = ? AND u.status = 1 AND s.expires_at_ms > ? AND (s.role_id <> 0 OR s.active_at_ms > ?)", hash, time.Now().UnixMilli(), time.Now().Add(-auth.AdminIdle).UnixMilli()).
+		Where("s.hash = ? AND u.status = 1 AND s.role_id = 0 AND u.role_id = 0 AND s.expires_at_ms > ? AND s.active_at_ms > ?", hash, time.Now().UnixMilli(), time.Now().Add(-auth.AdminIdle).UnixMilli()).
 		Take(&row).Error
 	if err != nil {
 		return auth.Claims{}, false

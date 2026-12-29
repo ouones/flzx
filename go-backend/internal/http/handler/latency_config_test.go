@@ -69,7 +69,7 @@ func TestLatencyConfigDefaultsValidationAndPersistence(t *testing.T) {
 		authtest.Browser(req, userToken)
 		resp = httptest.NewRecorder()
 		router.ServeHTTP(resp, req)
-		assertHandlerCodeMsg(t, resp, 403, "禁止访问敏感配置")
+		assertHandlerCodeMsg(t, resp, 401, "未登录或token已过期")
 	})
 
 	t.Run("single update validates range and integer format", func(t *testing.T) {

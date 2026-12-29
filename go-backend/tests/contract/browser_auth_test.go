@@ -104,9 +104,11 @@ func TestBrowserSessionsAndCSRF(t *testing.T) {
 	a.post("session/current", nil, 0)
 	b := browserClient{t: t, router: h}
 	b.login("session-admin")
-	u := browserClient{t: t, router: h}
-	u.login("session-user")
-	u.post("node/list", nil, 403)
+	rejected := browserClient{t: t, router: h}
+	rejected.post("user/login", map[string]string{"username": "session-user", "password": browserPassword}, -1)
+	if rejected.cookie != nil {
+		t.Fatal("ordinary user login created a session")
+	}
 	devices := a.post("session/list", nil, 0).([]any)
 	if len(devices) != 2 {
 		t.Fatalf("device count %d", len(devices))
@@ -127,8 +129,6 @@ func TestBrowserSessionsAndCSRF(t *testing.T) {
 	if peer == "" {
 		t.Fatal("missing other device")
 	}
-	u.post("session/revoke", map[string]string{"deviceId": peer}, 0)
-	b.post("session/current", nil, 0)
 	a.post("session/revoke", map[string]string{"deviceId": peer}, 0)
 	b.post("session/current", nil, 401)
 	a.post("session/current", nil, 0)
@@ -148,11 +148,10 @@ func TestBrowserSessionsAndCSRF(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.post("session/activity", nil, 401)
-	u.post("session/current", nil, 0)
 	if err := r.DB().Exec("UPDATE browser_session SET expires_at_ms = ?", now.UnixMilli()).Error; err != nil {
 		t.Fatal(err)
 	}
-	u.post("session/activity", nil, 401)
+	b.post("session/activity", nil, 401)
 	a.login("session-admin")
 	b.login("session-admin")
 	copyA := a
@@ -165,9 +164,6 @@ func TestVoluntaryFactorRequiresBrowser(t *testing.T) {
 	h, r := setupContractRouter(t, "contract-factors")
 	seedBcryptUserWithStatus(t, r, 710, "alice-totp", browserPassword, 1)
 	seedBcryptUserWithStatus(t, r, 711, "bob-totp", browserPassword, 1)
-	if err := r.DB().Exec("UPDATE user SET role_id=1 WHERE id=710").Error; err != nil {
-		t.Fatal(err)
-	}
 	a, b, peer, api := browserClient{t: t, router: h}, browserClient{t: t, router: h}, browserClient{t: t, router: h}, browserClient{t: t, router: h, api: true}
 	a.login("alice-totp")
 	b.login("bob-totp")

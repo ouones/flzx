@@ -15,7 +15,7 @@ import (
 
 func TestNetworkSnapshotContractsCrossAccountAndSharedMerge(t *testing.T) {
 	secret := "contract-jwt-secret"
-	router, r := setupContractRouter(t, secret)
+	router, r := setupLegacyContractRouter(t, secret)
 	now := time.Now().UnixMilli()
 
 	insertUser := func(id int64, name string, roleID int) {

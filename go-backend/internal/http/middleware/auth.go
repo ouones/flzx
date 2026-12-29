@@ -75,7 +75,7 @@ func BrowserSession(opts AuthOptions) func(http.Handler) http.Handler {
 					return
 				}
 				state, err := opts.GetUserAuthState(userID)
-				if err != nil || state == nil || state.Status != 1 || state.RoleID != claims.RoleID || !claims.MatchesCredentialVersion(state.PasswordChangedAt) {
+				if err != nil || state == nil || state.Status != 1 || state.RoleID != claims.RoleID || state.RoleID != 0 || claims.RoleID != 0 || !claims.MatchesCredentialVersion(state.PasswordChangedAt) {
 					if allowsOptionalAuth(r.URL.Path) {
 						next.ServeHTTP(w, r)
 						return
@@ -89,49 +89,18 @@ func BrowserSession(opts AuthOptions) func(http.Handler) http.Handler {
 				}
 			}
 
-			if claims.RoleID != 0 && !allowsNonAdmin(r.URL.Path) {
-				response.WriteJSON(w, response.Err(403, "权限不足"))
+			if claims.RoleID != 0 {
+				if allowsOptionalAuth(r.URL.Path) {
+					next.ServeHTTP(w, r)
+					return
+				}
+				response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
 				return
 			}
 
 			ctx := context.WithValue(r.Context(), ClaimsContextKey, claims)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
-	}
-}
-
-func allowsNonAdmin(path string) bool {
-	switch path {
-	case "/api/v1/totp/status", "/api/v1/totp/begin", "/api/v1/totp/confirm", "/api/v1/totp/cancel", "/api/v1/totp/disable",
-		"/api/v1/session/current", "/api/v1/session/list", "/api/v1/session/activity", "/api/v1/session/revoke", "/api/v1/session/logout", "/api/v1/session/logout-all",
-		"/api/v1/config/get",
-		"/api/v1/user/updatePassword",
-		"/api/v1/user/package",
-		"/api/v1/tunnel/user/tunnel",
-		"/api/v1/forward/list",
-		"/api/v1/forward/create",
-		"/api/v1/forward/update",
-		"/api/v1/forward/delete",
-		"/api/v1/forward/force-delete",
-		"/api/v1/forward/pause",
-		"/api/v1/forward/resume",
-		"/api/v1/forward/diagnose",
-		"/api/v1/forward/diagnose/stream",
-		"/api/v1/forward/update-order",
-		"/api/v1/forward/batch-delete",
-		"/api/v1/forward/batch-pause",
-		"/api/v1/forward/batch-resume",
-		"/api/v1/forward/batch-redeploy",
-		"/api/v1/forward/batch-change-tunnel",
-		"/api/v1/network/snapshot",
-		"/api/v1/network/refresh",
-		"/api/v1/network/port-link/candidates",
-		"/api/v1/network/port-link/create",
-		"/api/v1/network/port-link/delete",
-		"/api/v1/forward/target-label/set":
-		return true
-	default:
-		return false
 	}
 }
 

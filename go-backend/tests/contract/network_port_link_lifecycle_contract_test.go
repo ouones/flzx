@@ -5,9 +5,6 @@ import (
 	"time"
 
 	"go-backend/internal/authtest"
-	httpserver "go-backend/internal/http"
-	"go-backend/internal/http/handler"
-	"go-backend/internal/http/middleware"
 	"go-backend/internal/store/repo"
 )
 
@@ -238,7 +235,7 @@ func TestNetworkPortLinkCleanupPersistsAndStartupCleansStaleContract(t *testing.
 	if len(rows) != 1 || rows[0].ID != keepID || rows[0].ID == staleID {
 		t.Fatalf("expected only valid marker %d after restart, got %+v", keepID, rows)
 	}
-	router := httpserver.NewRouter(handler.New(reopened, f.secret), f.secret, middleware.OriginPolicy{})
+	router := legacyNewRouter(reopened, f.secret)
 	adminToken, err := authtest.Session(reopened, 1, f.secret)
 	if err != nil {
 		t.Fatalf("admin session after restart: %v", err)

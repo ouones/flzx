@@ -19,7 +19,7 @@ import (
 func TestNetworkPortLinkAcceptanceNoRuleProbeTrafficOrBillingChanges(t *testing.T) {
 	t.Setenv("FLZX_GEO_DB_PATH", geoContractFixture(t))
 	secret := "contract-jwt-secret"
-	router, r := setupContractRouter(t, secret)
+	router, r := setupLegacyContractRouter(t, secret)
 	server := httptest.NewServer(router)
 	controller := newLatencyMockController()
 	now := time.Now().UnixMilli()

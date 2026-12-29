@@ -1,5 +1,5 @@
-import { purgePrivateConfigCache } from "@/config/public-cache";
-import { clearPageCache } from "@/hooks/use-cached-state";
+import { purgePrivateConfigCache } from "../config/public-cache.ts";
+import { clearPageCache } from "../hooks/use-cached-state.ts";
 
 export interface LoginSessionPayload {
   userId: number;
@@ -12,8 +12,9 @@ export interface LoginSessionPayload {
 export const SESSION_UPDATED_EVENT = "sessionUpdated";
 let current: LoginSessionPayload | null = null;
 const changes =
+  typeof window === "undefined" ||
   typeof BroadcastChannel === "undefined" ||
-  import.meta.env.VITE_DEMO === "true"
+  import.meta.env?.VITE_DEMO === "true"
     ? null
     : new BroadcastChannel("flzx-session");
 
@@ -45,7 +46,9 @@ export function writeLoginSession(payload: LoginSessionPayload, notify = true) {
   clearPageCache();
   purgePrivateConfigCache();
   current = payload;
-  window.dispatchEvent(new Event(SESSION_UPDATED_EVENT));
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(SESSION_UPDATED_EVENT));
+  }
   if (notify) changes?.postMessage("login");
 }
 
@@ -53,6 +56,8 @@ export function clearSession(notify = false) {
   clearPageCache();
   purgePrivateConfigCache();
   current = null;
-  window.dispatchEvent(new Event(SESSION_UPDATED_EVENT));
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(SESSION_UPDATED_EVENT));
+  }
   if (notify) changes?.postMessage("logout");
 }

@@ -155,7 +155,7 @@ func TestPasswordPolicyUnifiedAcrossUserEndpoints(t *testing.T) {
 	if err := r.DB().Create(&model.User{
 		User:        "legacy_hanzi_user",
 		Pwd:         legacyHash,
-		RoleID:      1,
+		RoleID:      0,
 		Status:      1,
 		CreatedTime: now,
 	}).Error; err != nil {
