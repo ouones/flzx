@@ -5,6 +5,7 @@ import { useCallback } from "react";
 import { toggleGlobeSelection } from "../globe/model.ts";
 
 import MapBaseLayer from "./map-base-layer.tsx";
+import { mapMarkerSelection } from "./map-marker-layout.ts";
 import MapMarkersLayer from "./map-markers-layer.tsx";
 import MapRouteBadges from "./map-route-badges.tsx";
 import MapRoutesLayer from "./map-routes-layer.tsx";
@@ -48,13 +49,24 @@ export default function MapView({
     [onSelectionChange, selection],
   );
 
-  const pickNearestRegion = (stage: HTMLDivElement, x: number, y: number) => {
-    let nearest: string | null = null;
+  const pickNearestMarker = (
+    stage: HTMLDivElement,
+    x: number,
+    y: number,
+  ): GlobeSelection | null => {
+    let nearest: GlobeSelection | null = null;
     let best = Infinity;
 
     for (const button of stage.querySelectorAll<HTMLElement>(
-      "[data-globe-region]",
+      "[data-globe-marker-type]",
     )) {
+      const regionCode =
+        button.dataset.globeRegion ?? button.dataset.globeExternalMarker;
+      const marker = button.dataset.globeMarkerType;
+
+      if (!regionCode || (marker !== "managed" && marker !== "external")) {
+        continue;
+      }
       const rect = button.getBoundingClientRect();
       const distance = Math.hypot(
         x - (rect.left + rect.width / 2),
@@ -63,7 +75,7 @@ export default function MapView({
 
       if (distance < best) {
         best = distance;
-        nearest = button.dataset.globeRegion ?? null;
+        nearest = mapMarkerSelection(marker, regionCode);
       }
     }
 
@@ -105,17 +117,17 @@ export default function MapView({
           if (event.defaultPrevented || event.detail === 0) return;
           const target = event.target as Element | null;
 
-          if (!target?.closest("[data-globe-region]")) return;
-          const regionCode = pickNearestRegion(
+          if (!target?.closest("[data-globe-marker-type]")) return;
+          const next = pickNearestMarker(
             event.currentTarget,
             event.clientX,
             event.clientY,
           );
 
-          if (!regionCode) return;
+          if (!next) return;
           event.preventDefault();
           event.stopPropagation();
-          select({ kind: "region", regionCode });
+          select(next);
         }}
         onKeyDown={handleKeyDown}
       >

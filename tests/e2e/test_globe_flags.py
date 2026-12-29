@@ -512,7 +512,18 @@ def test_same_region_external_target_hides_loop_and_keeps_rule_entry(
     expect(sky.locator('[data-globe-line]')).to_have_count(0)
     expect(globe.locator('[data-globe-region="HK"]')).to_be_visible()
     page.wait_for_timeout(150)
-    assert external_dot_clusters(page) == []
+    external_markers = external_dot_clusters(page)
+    assert len(external_markers) == 1
+    assert external_markers[0]["region"] == "HK"
+    assert external_markers[0]["type"] == "external"
+    assert external_markers[0]["diamond"] is True
+    hk_box = sky.locator('[data-globe-region="HK"]').bounding_box()
+    assert hk_box
+    hk_center = (
+        hk_box["x"] + hk_box["width"] / 2,
+        hk_box["y"] + hk_box["height"] / 2,
+    )
+    assert (external_markers[0]["x"], external_markers[0]["y"]) != hk_center
 
     sky.locator('[data-globe-region="HK"]').click()
     region_details = globe.get_by_test_id("globe-region-details")

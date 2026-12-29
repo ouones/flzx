@@ -533,10 +533,26 @@ test("only managed server regions are selectable while external targets stay on 
   ]);
   assert.equal(
     isGlobeSelectionValid(model, { kind: "region", regionCode: "JP" }),
-    false,
+    true,
   );
   assert.equal(
     isGlobeSelectionValid(model, { kind: "region", regionCode: "US" }),
+    true,
+  );
+  assert.equal(
+    isGlobeSelectionValid(model, {
+      kind: "region",
+      regionCode: "JP",
+      marker: "external",
+    }),
+    true,
+  );
+  assert.equal(
+    isGlobeSelectionValid(model, {
+      kind: "region",
+      regionCode: "JP",
+      marker: "managed",
+    }),
     false,
   );
   assert.equal(

@@ -5,11 +5,14 @@ import type {
   GlobeSelection,
 } from "../globe/model.ts";
 
+import { useState } from "react";
+
 import {
   formatGlobeGroupResult,
   formatGlobeLineSummary,
   globeLineSummary,
   globeMemberResultLabel,
+  segmentMatchesSelection,
   selectionLabel,
 } from "../globe/model.ts";
 
@@ -39,6 +42,15 @@ function parseSelectValue(value: string): GlobeSelection | null {
 
     return regionCode ? { kind: "region", regionCode } : null;
   }
+  if (value.startsWith("marker:")) {
+    const [marker, regionCode] = value.slice("marker:".length).split(":");
+
+    if ((marker === "managed" || marker === "external") && regionCode) {
+      return { kind: "region", regionCode, marker };
+    }
+
+    return null;
+  }
   if (value.startsWith("server:")) {
     const serverId = Number(value.slice("server:".length));
 
@@ -56,7 +68,11 @@ function parseSelectValue(value: string): GlobeSelection | null {
 function selectionSelectValue(selection: GlobeSelection | null): string {
   if (!selection) return "";
   if (selection.kind === "unlocated") return "unlocated";
-  if (selection.kind === "region") return `region:${selection.regionCode}`;
+  if (selection.kind === "region") {
+    return selection.marker
+      ? `marker:${selection.marker}:${selection.regionCode}`
+      : `region:${selection.regionCode}`;
+  }
   if (selection.kind === "server") return `server:${selection.serverId}`;
 
   return `line:${selection.from}>${selection.to}`;
@@ -73,12 +89,32 @@ export default function MapSidePanel({
   size = "compact",
 }: MapSidePanelProps) {
   const { t } = useI18n();
-  const selectedRegion =
-    selection?.kind === "region"
-      ? model.regions.find(
-          (region) => region.regionCode === selection.regionCode,
-        )
-      : undefined;
+  const [managedGroupOpen, setManagedGroupOpen] = useState(true);
+  const [externalGroupOpen, setExternalGroupOpen] = useState(true);
+  const selectedRegionCode =
+    selection?.kind === "region" ? selection.regionCode : undefined;
+  const selectedMarker =
+    selection?.kind === "region" ? selection.marker : undefined;
+  const selectedManagedRegion = selectedRegionCode
+    ? model.regions.find((region) => region.regionCode === selectedRegionCode)
+    : undefined;
+  const selectedExternalRegion = selectedRegionCode
+    ? model.externalRegions.find(
+        (region) => region.regionCode === selectedRegionCode,
+      )
+    : undefined;
+  const selectedRegionExists = Boolean(
+    selectedManagedRegion || selectedExternalRegion,
+  );
+  const selectedRegionName =
+    selectedManagedRegion?.name ??
+    selectedExternalRegion?.name ??
+    (selectedRegionCode ? regionName(selectedRegionCode) : "");
+  const selectedRegionServers = selectedManagedRegion?.servers ?? [];
+  const selectedRegionExternalNodes =
+    selectedExternalRegion?.externalNodes ??
+    selectedManagedRegion?.externalNodes ??
+    [];
   const selectedServer =
     selection?.kind === "server"
       ? model.servers.find((server) => server.id === selection.serverId)
@@ -94,13 +130,14 @@ export default function MapSidePanel({
           (line) => line.from === selection.from && line.to === selection.to,
         )
       : undefined;
-  const selectedRegionLines = selectedRegion
-    ? model.lines.filter(
-        (line) =>
-          line.from === selectedRegion.regionCode ||
-          line.to === selectedRegion.regionCode,
-      )
-    : [];
+  const selectedRegionLines =
+    selection?.kind === "region"
+      ? model.lines.filter((line) =>
+          line.members.some((member) =>
+            segmentMatchesSelection(member, selection),
+          ),
+        )
+      : [];
   const selectedLineSummary = selectedLine
     ? globeLineSummary(selectedLine)
     : null;
@@ -260,8 +297,149 @@ export default function MapSidePanel({
               ))}
             </optgroup>
           )}
+          {selection?.kind === "region" && selection.marker && (
+            <option
+              value={`marker:${selection.marker}:${selection.regionCode}`}
+            >
+              {regionName(selection.regionCode)} ·{" "}
+              {selection.marker === "managed" ? t("服务器") : t("外部节点")}
+            </option>
+          )}
         </select>
       </label>
+
+      <section
+        aria-label={t("地区分组")}
+        className="space-y-1"
+        data-testid="globe-region-groups"
+      >
+        <div
+          className="rounded-lg border border-divider"
+          data-globe-region-group="managed"
+          data-testid="globe-region-group-managed"
+        >
+          <button
+            aria-expanded={managedGroupOpen}
+            className="flex w-full items-center gap-1 px-2 py-1.5 text-left text-xs font-medium text-foreground"
+            data-testid="globe-region-group-toggle-managed"
+            type="button"
+            onClick={() => setManagedGroupOpen((open) => !open)}
+          >
+            <span aria-hidden="true">{managedGroupOpen ? "▾" : "▸"}</span>
+            <span>{t("服务器地区")}</span>
+            <span className="ml-auto tabular-nums text-muted-data">
+              {model.regions.length}
+            </span>
+          </button>
+          {managedGroupOpen && (
+            <ul className="space-y-0.5 border-t border-divider p-1">
+              {model.regions.map((region) => {
+                const active =
+                  selection?.kind === "region" &&
+                  selection.regionCode === region.regionCode &&
+                  !selection.marker;
+
+                return (
+                  <li key={region.regionCode}>
+                    <button
+                      aria-pressed={active}
+                      className={`flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs transition-colors ${
+                        active
+                          ? "bg-primary/10 font-medium text-foreground"
+                          : "text-default-700 hover:bg-default-100"
+                      }`}
+                      data-globe-group-region={region.regionCode}
+                      data-globe-group-type="managed"
+                      data-globe-region-online-count={region.onlineCount}
+                      data-globe-region-total-count={region.servers.length}
+                      data-testid="globe-region-group-item"
+                      type="button"
+                      onClick={() =>
+                        onSelectionChange({
+                          kind: "region",
+                          regionCode: region.regionCode,
+                        })
+                      }
+                    >
+                      <CountryFlag code={region.regionCode} />
+                      <span className="min-w-0 flex-1 truncate">
+                        {region.name}
+                      </span>
+                      <span className="shrink-0 tabular-nums text-muted-data">
+                        {t("在线 {online}/{total}", {
+                          online: region.onlineCount,
+                          total: region.servers.length,
+                        })}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+        <div
+          className="rounded-lg border border-divider"
+          data-globe-region-group="external"
+          data-testid="globe-region-group-external"
+        >
+          <button
+            aria-expanded={externalGroupOpen}
+            className="flex w-full items-center gap-1 px-2 py-1.5 text-left text-xs font-medium text-foreground"
+            data-testid="globe-region-group-toggle-external"
+            type="button"
+            onClick={() => setExternalGroupOpen((open) => !open)}
+          >
+            <span aria-hidden="true">{externalGroupOpen ? "▾" : "▸"}</span>
+            <span>{t("外部节点地区")}</span>
+            <span className="ml-auto tabular-nums text-muted-data">
+              {model.externalRegions.length}
+            </span>
+          </button>
+          {externalGroupOpen && (
+            <ul className="space-y-0.5 border-t border-divider p-1">
+              {model.externalRegions.map((region) => {
+                const active =
+                  selection?.kind === "region" &&
+                  selection.regionCode === region.regionCode &&
+                  !selection.marker;
+
+                return (
+                  <li key={region.regionCode}>
+                    <button
+                      aria-pressed={active}
+                      className={`flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs transition-colors ${
+                        active
+                          ? "bg-primary/10 font-medium text-foreground"
+                          : "text-default-700 hover:bg-default-100"
+                      }`}
+                      data-globe-external-host-count={region.hostCount}
+                      data-globe-group-region={region.regionCode}
+                      data-globe-group-type="external"
+                      data-testid="globe-region-group-item"
+                      type="button"
+                      onClick={() =>
+                        onSelectionChange({
+                          kind: "region",
+                          regionCode: region.regionCode,
+                        })
+                      }
+                    >
+                      <CountryFlag code={region.regionCode} />
+                      <span className="min-w-0 flex-1 truncate">
+                        {region.name}
+                      </span>
+                      <span className="shrink-0 tabular-nums text-muted-data">
+                        {t("{count} 个主机", { count: region.hostCount })}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      </section>
 
       {!selection && (
         <p className="text-muted-data">
@@ -269,29 +447,46 @@ export default function MapSidePanel({
         </p>
       )}
 
-      {selectedRegion && (
+      {selectedRegionExists && selectedRegionCode && (
         <div className="space-y-1.5" data-testid="globe-region-details">
           <div className="flex flex-wrap items-center gap-1.5 font-medium text-foreground">
-            <CountryFlag code={selectedRegion.regionCode} />
-            <span>{selectedRegion.name}</span>
+            <CountryFlag code={selectedRegionCode} />
+            <span>{selectedRegionName}</span>
             <span
               className="text-[0.65rem] font-normal text-muted-data"
-              data-testid="globe-region-status"
+              data-testid="globe-region-selection-type"
             >
               ·{" "}
-              {MANAGED_REGION_STATUS_LABEL[managedRegionStatus(selectedRegion)]}
+              {selectedMarker === "managed"
+                ? t("服务器标记")
+                : selectedMarker === "external"
+                  ? t("外部节点标记")
+                  : t("全部关联")}
             </span>
+            {selectedManagedRegion && selectedMarker !== "external" && (
+              <span
+                className="text-[0.65rem] font-normal text-muted-data"
+                data-testid="globe-region-status"
+              >
+                ·{" "}
+                {
+                  MANAGED_REGION_STATUS_LABEL[
+                    managedRegionStatus(selectedManagedRegion)
+                  ]
+                }
+              </span>
+            )}
             <span className="font-normal text-muted-data">
               ·{" "}
               {[
-                selectedRegion.servers.length > 0
+                selectedRegionServers.length > 0
                   ? t("{count} 台服务器", {
-                      count: selectedRegion.servers.length,
+                      count: selectedRegionServers.length,
                     })
                   : null,
-                selectedRegion.externalNodes.length > 0
+                selectedRegionExternalNodes.length > 0
                   ? t("{count} 个外部节点", {
-                      count: selectedRegion.externalNodes.length,
+                      count: selectedRegionExternalNodes.length,
                     })
                   : null,
               ]
@@ -332,20 +527,20 @@ export default function MapSidePanel({
               ))}
             </div>
           )}
-          {selectedRegion.servers.length > 0 && (
+          {selectedRegionServers.length > 0 && (
             <div className="space-y-1">
               <div className="text-[0.65rem] font-medium text-muted-data">
                 {t("服务器")}
               </div>
-              {selectedRegion.servers.map(serverButton)}
+              {selectedRegionServers.map(serverButton)}
             </div>
           )}
-          {selectedRegion.externalNodes.length > 0 && (
+          {selectedRegionExternalNodes.length > 0 && (
             <div className="space-y-1">
               <div className="text-[0.65rem] font-medium text-muted-data">
                 {t("外部节点")}
               </div>
-              {selectedRegion.externalNodes.map((node) =>
+              {selectedRegionExternalNodes.map((node) =>
                 externalNodeItem(node),
               )}
             </div>

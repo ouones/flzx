@@ -8,6 +8,7 @@ import {
   globeLineSummary,
   selectionLabel,
   toggleGlobeSelection,
+  uniqueExternalHosts,
   unlocatedNodeCount,
 } from "./model.ts";
 import { useGlobeCollapsed } from "./use-globe-collapsed";
@@ -199,7 +200,7 @@ export function NetworkGlobe({
     [model, selection],
   );
   const unlocatedCount = unlocatedNodeCount(model);
-  const externalCount = model.externalNodes.length;
+  const externalCount = uniqueExternalHosts(model.externalNodes).length;
   const heading = title ?? t("全球链路");
 
   const clearFilter = () => onSelectionChange(null);

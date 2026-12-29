@@ -121,21 +121,24 @@ def expect_ratio(locator: Locator, online: int, total: int):
 
 
 def external_dot_clusters(page: Page):
-    """Return visible external-node markers in the shared 2D map overlay."""
+    """Return visible external-node diamond markers in the shared 2D map."""
     return page.evaluate(
         """() => {
           const markers = [...document.querySelectorAll(
-            '[data-testid="network-globe"] [data-globe-external-dot]'
+            '[data-testid="network-globe"] [data-globe-external-marker]'
           )];
           return markers.map((el) => {
-            const rect = el.getBoundingClientRect();
-            const style = getComputedStyle(el);
+            const shape = el.querySelector('[data-globe-external-diamond]');
+            const rect = (shape || el).getBoundingClientRect();
+            const style = getComputedStyle(shape || el);
             const rgb = style.backgroundColor.match(/[\\d.]+/g)?.map(Number) || [0, 0, 0];
             return {
               x: rect.left + rect.width / 2,
               y: rect.top + rect.height / 2,
-              count: Math.max(10, Math.round(rect.width * rect.height)),
               color: rgb.slice(0, 3),
+              region: el.getAttribute('data-globe-external-marker'),
+              type: el.getAttribute('data-globe-marker'),
+              diamond: Boolean(shape),
             };
           });
         }"""
@@ -1553,7 +1556,7 @@ def test_issue22_globe_external_dots_legend_aggregation_and_mixed_region(
     )
     expect(globe.locator('[data-globe-line="HK>HK"]')).to_have_count(0)
 
-    clusters = wait_dot_count(page, 2)
+    clusters = wait_dot_count(page, 3)
     legend_dot_color = legend.get_by_test_id("globe-legend-external").evaluate(
         "(el) => getComputedStyle(el).backgroundColor"
     )
@@ -1562,8 +1565,10 @@ def test_issue22_globe_external_dots_legend_aggregation_and_mixed_region(
     )
     assert color_match, legend_dot_color
     legend_rgb = [int(color_match.group(i)) for i in (1, 2, 3)]
+    assert {cluster["region"] for cluster in clusters} == {"HK", "JP", "US"}
     for cluster in clusters:
-        assert cluster["count"] >= 10
+        assert cluster["type"] == "external"
+        assert cluster["diamond"] is True
         assert all(
             abs(cluster["color"][i] - legend_rgb[i]) <= 5 for i in range(3)
         )

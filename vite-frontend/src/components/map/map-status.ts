@@ -24,3 +24,10 @@ export function managedRegionStatus(
 
   return "partial";
 }
+
+/** Text status for a single managed server in the marker preview card. */
+export function managedServerStatusLabel(
+  server: Pick<{ offline: boolean }, "offline">,
+): string {
+  return server.offline ? "离线" : "在线";
+}
