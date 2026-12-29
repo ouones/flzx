@@ -55,13 +55,9 @@ export function SegmentLatencyControl({
   const { segment, display, result } = item;
   const refreshing = latency?.refreshingIds.has(segment.id) ?? false;
   const error = latency?.refreshErrors[segment.id];
-  const targetForLabel =
-    item.isDomain && item.targetAddress !== item.targetLabel
-      ? `${item.targetLabel} (${item.targetAddress})`
-      : item.targetLabel;
   const refreshLabel = tr("刷新延迟 {entry} → {target}", {
     entry: item.entryLabel,
-    target: targetForLabel,
+    target: item.targetLabel,
   });
   const statusTitle = result?.message || display.label;
 
@@ -171,11 +167,6 @@ export function ForwardLatencyDetails({ forwardId }: { forwardId: number }) {
                 <span className="break-all font-mono text-[0.7rem]">
                   {item.targetLabel}
                 </span>
-                {item.isDomain && item.targetAddress !== item.targetLabel && (
-                  <span className="break-all font-mono text-[0.7rem]">
-                    → {item.targetAddress}
-                  </span>
-                )}
               </div>
             </div>
             <SegmentLatencyControl compact item={item} />
@@ -239,11 +230,6 @@ export function ForwardLatencySummary({
           <span className="min-w-0 break-all font-mono">
             {item.targetLabel}
           </span>
-          {item.isDomain && item.targetAddress !== item.targetLabel && (
-            <span className="min-w-0 break-all font-mono">
-              → {item.targetAddress}
-            </span>
-          )}
           <SegmentLatencyControl compact item={item} />
         </div>
       ))}

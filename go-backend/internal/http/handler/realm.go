@@ -57,7 +57,7 @@ func realmListenAddrs(node *nodeRecord, port int, bindIP string) (tcpListen, udp
 func boolPtr(v bool) *bool { return &v }
 
 // realmNodeEndpoints lists the realm forwards to run on a node in a single
-// batched pass (tunnels, owners, ports, and per-render DNS cache).
+// batched pass (tunnels, owners and ports).
 func (h *Handler) realmNodeEndpoints(nodeID int64, opts realmRenderOptions) ([]kernel.RealmEndpoint, []map[string]interface{}, error) {
 	node, err := h.getNodeRecord(nodeID)
 	if err != nil {
@@ -143,7 +143,6 @@ func (h *Handler) realmNodeEndpoints(nodeID int64, opts realmRenderOptions) ([]k
 		}
 	}
 
-	dns := h.realmDNS.forRender(h.lookupForwardIPs)
 	var endpoints []kernel.RealmEndpoint
 	var ports []map[string]interface{}
 	for _, idx := range activeIndices {
@@ -156,11 +155,7 @@ func (h *Handler) realmNodeEndpoints(nodeID int64, opts realmRenderOptions) ([]k
 			}
 			continue
 		}
-		lookup := dns.lookup
-		if f.ID == opts.requiredForwardID {
-			lookup = dns.fresh
-		}
-		prepared, prepErr := prepareForwardForRuntimeWithOwner(f, owner, lookup)
+		prepared, prepErr := prepareForwardForRuntimeWithOwner(f, owner)
 		if prepErr != nil {
 			if f.ID == opts.requiredForwardID {
 				return nil, nil, prepErr

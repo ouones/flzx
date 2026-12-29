@@ -107,13 +107,12 @@ func FormatHostPort(host string, port int) string {
 	return net.JoinHostPort(host, strconv.Itoa(port))
 }
 
-type resolvedTarget struct {
+type parsedTarget struct {
 	index   int
 	raw     string
 	host    string
 	port    int
-	kind    string
-	ips     []string
+	valid   bool
 	ixEntry bool
 }
 
@@ -126,7 +125,7 @@ func BuildSnapshot(in Input) Snapshot {
 }
 
 // BuildSnapshotContext builds a snapshot while honoring cancellation during
-// graph composition and DNS resolution.
+// graph composition.
 func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 	if ctx == nil {
 		ctx = in.Context
@@ -294,7 +293,7 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 	results := make(map[string]SegmentResult)
 	segments := make([]Segment, 0)
 	var links []Link
-	targetByForward := make(map[int64][]resolvedTarget)
+	targetByForward := make(map[int64][]parsedTarget)
 	segmentsByTarget := make(map[targetKey][]string)
 	autoLinkedSegments := make(map[string]bool)
 	linkAdjacency := make(map[string]map[string]struct{})
@@ -341,18 +340,18 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 			tunnelName = strings.TrimSpace(tunnel.Name)
 		}
 		rawTargets := splitTargets(f.RemoteAddr)
-		parsedTargets := make([]resolvedTarget, 0, len(rawTargets))
+		parsedTargets := make([]parsedTarget, 0, len(rawTargets))
 		for i, raw := range rawTargets {
 			if err := ctx.Err(); err != nil {
 				return Snapshot{}, err
 			}
 			parsed, parseErr := ParseTargetAddress(raw)
-			rt := resolvedTarget{index: i, raw: raw, host: raw, port: 0, kind: "ip"}
+			rt := parsedTarget{index: i, raw: raw, host: raw, port: 0}
 			if parseErr == nil {
 				rt.raw = parsed.Normalized
 				rt.host = parsed.Host
 				rt.port = parsed.Port
-				rt.ips = []string{parsed.Host}
+				rt.valid = true
 				_, rt.ixEntry = targetLabels[targetLabelKey{forwardID: f.ID, host: NormalizeTargetHost(parsed.Host), port: parsed.Port}]
 			}
 			parsedTargets = append(parsedTargets, rt)
@@ -368,51 +367,47 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 				if err := ctx.Err(); err != nil {
 					return Snapshot{}, err
 				}
-				linkState, downstreamEntryIDs := matchTarget(entry, rt, index)
-				// matchTarget returns one entry id per resolved IP when linked;
-				// otherwise a single state applies to all segments of this target.
-				if len(rt.ips) == 0 {
-					seg := buildSegment(f, tunnelName, es, rt, len(parsedTargets), 0, "unresolved", entry.Protocols, nil, visibleNodes, nodeByAddress, in.ResolveLocation)
+				if !rt.valid {
+					seg := buildSegment(f, tunnelName, es, rt, len(parsedTargets), LinkUnresolved, entry.Protocols, nil, visibleNodes, nodeByAddress, in.ResolveLocation)
 					seg.ID = fmt.Sprintf("%s-t%d-host:%s:%d", entry.ID, rt.index, strings.ToLower(rt.host), rt.port)
 					segments = append(segments, seg)
 					segmentsByTarget[targetKey{f.ID, rt.index}] = append(segmentsByTarget[targetKey{f.ID, rt.index}], seg.ID)
 					continue
 				}
-				for ipIdx, ip := range rt.ips {
-					seg := buildSegment(f, tunnelName, es, rt, len(parsedTargets), ipIdx, linkState, entry.Protocols, &ip, visibleNodes, nodeByAddress, in.ResolveLocation)
-					seg.ID = fmt.Sprintf("%s-t%d-ip:%s:%d", entry.ID, rt.index, ip, rt.port)
-					if linkState == LinkLinked && ipIdx < len(downstreamEntryIDs) {
-						downstreamID := downstreamEntryIDs[ipIdx]
-						if downstream, ok := entryByID[downstreamID]; ok {
-							seg.Protocols = intersectProtocols(entry.Protocols, downstream.entry.Protocols)
-							seg.TCPSupported = containsProtocol(seg.Protocols, ProtocolTCP)
-							seg.Target.Managed = true
-							// A uniquely matched downstream entry is the preferred
-							// owner for a manual override; automatic location stays
-							// tied to the actual target IP.
-							if downstream.entry.CountrySource == "manual" {
-								seg.Target.CountryCode = downstream.entry.CountryCode
-								seg.Target.CountrySource = downstream.entry.CountrySource
-								if in.ResolveLocation != nil {
-									loc := in.ResolveLocation(ip, downstream.entry.NodeID)
-									if loc.CountryName != "" {
-										seg.Target.CountryName = loc.CountryName
-									}
+				linkState, downstreamEntryID := matchTarget(entry, rt, index)
+				ip := rt.host
+				seg := buildSegment(f, tunnelName, es, rt, len(parsedTargets), linkState, entry.Protocols, &ip, visibleNodes, nodeByAddress, in.ResolveLocation)
+				seg.ID = fmt.Sprintf("%s-t%d-ip:%s:%d", entry.ID, rt.index, ip, rt.port)
+				if linkState == LinkLinked && downstreamEntryID != "" {
+					if downstream, ok := entryByID[downstreamEntryID]; ok {
+						seg.Protocols = intersectProtocols(entry.Protocols, downstream.entry.Protocols)
+						seg.TCPSupported = containsProtocol(seg.Protocols, ProtocolTCP)
+						seg.Target.Managed = true
+						// A uniquely matched downstream entry is the preferred
+						// owner for a manual override; automatic location stays
+						// tied to the actual target IP.
+						if downstream.entry.CountrySource == "manual" {
+							seg.Target.CountryCode = downstream.entry.CountryCode
+							seg.Target.CountrySource = downstream.entry.CountrySource
+							if in.ResolveLocation != nil {
+								loc := in.ResolveLocation(ip, downstream.entry.NodeID)
+								if loc.CountryName != "" {
+									seg.Target.CountryName = loc.CountryName
 								}
 							}
-							links = append(links, Link{
-								UpstreamSegmentID: seg.ID,
-								EntryID:           downstreamID,
-								ForwardID:         downstream.forward.ID,
-								Source:            "auto",
-							})
-							addLinkEdge(seg.Entry.ID, downstreamID)
-							autoLinkedSegments[seg.ID] = true
 						}
+						links = append(links, Link{
+							UpstreamSegmentID: seg.ID,
+							EntryID:           downstreamEntryID,
+							ForwardID:         downstream.forward.ID,
+							Source:            "auto",
+						})
+						addLinkEdge(seg.Entry.ID, downstreamEntryID)
+						autoLinkedSegments[seg.ID] = true
 					}
-					segments = append(segments, seg)
-					segmentsByTarget[targetKey{f.ID, rt.index}] = append(segmentsByTarget[targetKey{f.ID, rt.index}], seg.ID)
 				}
+				segments = append(segments, seg)
+				segmentsByTarget[targetKey{f.ID, rt.index}] = append(segmentsByTarget[targetKey{f.ID, rt.index}], seg.ID)
 			}
 		}
 	}
@@ -578,7 +573,7 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 	return snap, nil
 }
 
-func buildSegment(f Forward, tunnelName string, es *entryState, rt resolvedTarget, targetCount, ipIdx int, state string, protocols []string, actualIP *string, visibleNodes map[int64]Node, nodeByAddress map[string][]int64, resolveLocation func(string, int64) GeoLocation) Segment {
+func buildSegment(f Forward, tunnelName string, es *entryState, rt parsedTarget, targetCount int, state string, protocols []string, actualIP *string, visibleNodes map[int64]Node, nodeByAddress map[string][]int64, resolveLocation func(string, int64) GeoLocation) Segment {
 	entry := es.entry
 	protocolCopy := append([]string(nil), protocols...)
 	ip := ""
@@ -586,15 +581,14 @@ func buildSegment(f Forward, tunnelName string, es *entryState, rt resolvedTarge
 		ip = *actualIP
 	}
 	target := Target{
-		Index:            rt.index,
-		Count:            targetCount,
-		Host:             rt.host,
-		Raw:              rt.raw,
-		IP:               ip,
-		Port:             rt.port,
-		Kind:             rt.kind,
-		ResolutionSource: "panel",
-		IXEntry:          rt.ixEntry,
+		Index:   rt.index,
+		Count:   targetCount,
+		Host:    rt.host,
+		Raw:     rt.raw,
+		IP:      ip,
+		Port:    rt.port,
+		Kind:    "ip",
+		IXEntry: rt.ixEntry,
 	}
 	if ip != "" {
 		if ids := nodeByAddress[ip]; len(ids) > 0 {
@@ -620,23 +614,22 @@ func buildSegment(f Forward, tunnelName string, es *entryState, rt resolvedTarge
 	}
 	tc := containsProtocol(protocolCopy, ProtocolTCP)
 	return Segment{
-		ID:            "",
-		ForwardID:     f.ID,
-		ForwardName:   f.Name,
-		TunnelID:      f.TunnelID,
-		TunnelName:    tunnelName,
-		UserID:        f.UserID,
-		UserName:      f.UserName,
-		Strategy:      f.Strategy,
-		Status:        f.Status,
-		Paused:        es.paused,
-		SavePending:   f.SavePending,
-		Entry:         entry,
-		Target:        target,
-		LinkState:     state,
-		ResolvedCount: len(rt.ips),
-		Protocols:     protocolCopy,
-		TCPSupported:  tc,
+		ID:           "",
+		ForwardID:    f.ID,
+		ForwardName:  f.Name,
+		TunnelID:     f.TunnelID,
+		TunnelName:   tunnelName,
+		UserID:       f.UserID,
+		UserName:     f.UserName,
+		Strategy:     f.Strategy,
+		Status:       f.Status,
+		Paused:       es.paused,
+		SavePending:  f.SavePending,
+		Entry:        entry,
+		Target:       target,
+		LinkState:    state,
+		Protocols:    protocolCopy,
+		TCPSupported: tc,
 	}
 }
 
@@ -646,58 +639,19 @@ func splitTargets(raw string) []string {
 	return SplitTargets(raw)
 }
 
-func matchTarget(entry Entry, rt resolvedTarget, index map[entryKey][]entryCandidate) (string, []string) {
-	if len(rt.ips) == 0 {
-		return LinkUnresolved, nil
+func matchTarget(entry Entry, rt parsedTarget, index map[entryKey][]entryCandidate) (string, string) {
+	if !rt.valid {
+		return LinkUnresolved, ""
 	}
-	if rt.kind == "ip" {
-		candidates := compatibleCandidates(index[entryKey{addr: rt.ips[0], port: rt.port}], entry.Protocols)
-		switch len(candidates) {
-		case 0:
-			return LinkTerminal, nil
-		case 1:
-			return LinkLinked, []string{candidates[0].entryID}
-		default:
-			return LinkAmbiguous, nil
-		}
+	candidates := compatibleCandidates(index[entryKey{addr: rt.host, port: rt.port}], entry.Protocols)
+	switch len(candidates) {
+	case 0:
+		return LinkTerminal, ""
+	case 1:
+		return LinkLinked, candidates[0].entryID
+	default:
+		return LinkAmbiguous, ""
 	}
-	// Legacy invalid rows (formerly domains) are never resolved or linked.
-	// Domain: every valid resolved IP must uniquely point to the same entry.
-	linked := make([]string, len(rt.ips))
-	var common string
-	anyMatched := false
-	for i, ip := range rt.ips {
-		candidates := compatibleCandidates(index[entryKey{addr: ip, port: rt.port}], entry.Protocols)
-		switch len(candidates) {
-		case 0:
-			// One IP unmatched while another matches is partial: the caller turns this into ambiguous.
-			linked[i] = ""
-		case 1:
-			anyMatched = true
-			linked[i] = candidates[0].entryID
-			if common == "" {
-				common = candidates[0].entryID
-			} else if common != candidates[0].entryID {
-				return LinkAmbiguous, nil
-			}
-		default:
-			return LinkAmbiguous, nil
-		}
-	}
-	if !anyMatched {
-		return LinkTerminal, nil
-	}
-	for _, id := range linked {
-		if id == "" || id != common {
-			return LinkAmbiguous, nil
-		}
-	}
-	// For linked domain all ip segments share the same downstream entry.
-	out := make([]string, len(rt.ips))
-	for i := range out {
-		out[i] = common
-	}
-	return LinkLinked, out
 }
 
 func compatibleCandidates(candidates []entryCandidate, protocols []string) []entryCandidate {

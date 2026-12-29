@@ -1,7 +1,6 @@
 package network
 
 import (
-	"context"
 	"testing"
 )
 
@@ -32,7 +31,6 @@ func baseInput() Input {
 			102: {{ForwardID: 102, NodeID: 2, Port: 31002}},
 			103: {{ForwardID: 103, NodeID: 3, Port: 22001}},
 		},
-		Resolve: func(context.Context, string, int) ([]string, error) { return nil, nil },
 	}
 }
 
@@ -286,15 +284,7 @@ func TestBuildSnapshotInvalidTargetsStayVisibleWithoutResolution(t *testing.T) {
 		1: {{ForwardID: 1, NodeID: 1, Port: 31001}},
 		2: {{ForwardID: 2, NodeID: 3, Port: 22001}},
 	}
-	called := false
-	in.Resolve = func(context.Context, string, int) ([]string, error) {
-		called = true
-		return []string{"198.51.100.8"}, nil
-	}
 	s := BuildSnapshot(in)
-	if called {
-		t.Fatal("snapshot must not resolve invalid targets")
-	}
 	seg := filterSegmentsByForward(s.Segments, 1)
 	if len(seg) != 1 || seg[0].LinkState != LinkUnresolved || seg[0].Target.Host != "relay.example:22001" {
 		t.Fatalf("invalid stored target must remain visible as unresolved: %+v links=%+v", seg, s.Links)
@@ -625,10 +615,6 @@ func TestBuildSnapshotExternalNodesMultiPortPrivateAndInvalidTargets(t *testing.
 			1: {{ForwardID: 1, NodeID: 1, Port: 31001}},
 			2: {{ForwardID: 2, NodeID: 1, Port: 31002}},
 			3: {{ForwardID: 3, NodeID: 1, Port: 31003}},
-		},
-		Resolve: func(_ context.Context, host string, _ int) ([]string, error) {
-			t.Fatalf("snapshot must not resolve target %q", host)
-			return nil, nil
 		},
 		ResolveLocation: func(host string, ownerNodeID int64) GeoLocation {
 			switch host {

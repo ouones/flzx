@@ -576,7 +576,7 @@ func (s *latencyService) manualRefreshRateLimited(userID int64, now time.Time) b
 	return len(kept) >= latencyManualRefreshBurst
 }
 
-// beginManualRequest bounds expensive refresh work (graph/DNS composition) with
+// beginManualRequest bounds expensive refresh work (graph composition) with
 // a separate resource budget from the per-user probe count window.
 func (s *latencyService) beginManualRequest() (release func(), busy bool) {
 	if s == nil {
@@ -1139,7 +1139,7 @@ func (h *Handler) latencySegmentTargetCurrentContext(ctx context.Context, seg la
 	if err != nil || owner == nil {
 		return false, newForwardActionDeniedError("转发所属账号已停用或不存在")
 	}
-	if _, err := prepareForwardForRuntimeWithOwner(forward, owner, nil); err != nil {
+	if _, err := prepareForwardForRuntimeWithOwner(forward, owner); err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}

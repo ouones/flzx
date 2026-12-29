@@ -309,14 +309,13 @@ export interface NetworkTargetApiItem {
   raw: string;
   ip: string;
   port: number;
-  kind: "ip" | "domain";
+  kind: "ip";
   nodeId?: number | null;
   managed?: boolean;
   externalNodeId?: string;
   countryCode?: string;
   countrySource?: string;
   countryName?: string;
-  resolutionSource?: string;
   ixEntry?: boolean;
 }
 
@@ -335,7 +334,6 @@ export interface NetworkSegmentApiItem {
   entry: NetworkEntryApiItem;
   target: NetworkTargetApiItem;
   linkState: "linked" | "terminal" | "ambiguous" | "unresolved";
-  resolvedCount: number;
   protocols: string[];
   tcpSupported: boolean;
 }

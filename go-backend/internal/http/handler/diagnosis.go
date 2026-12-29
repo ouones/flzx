@@ -117,6 +117,8 @@ const (
 	maxConcurrentDiagnosisAdmin      = 4
 	defaultTunnelDiagnosisTargetHost = "www.bing.com"
 	defaultTunnelDiagnosisTargetPort = 443
+	// diagnosisMaxTargets bounds parsed forward targets for diagnosis.
+	diagnosisMaxTargets = 64
 )
 
 func (h *Handler) acquireDiagnosisSlot(userID int64, roleID int) bool {
@@ -341,8 +343,8 @@ func resolveDiagnosisTargets(remoteAddr string) ([]diagnosisTarget, error) {
 	if len(rawTargets) == 0 {
 		return nil, newDiagnosisClientError("目标地址不能为空")
 	}
-	if len(rawTargets) > maxForwardResolvedIPs {
-		return nil, newDiagnosisClientError(fmt.Sprintf("目标地址数量超过上限 (%d)", maxForwardResolvedIPs))
+	if len(rawTargets) > diagnosisMaxTargets {
+		return nil, newDiagnosisClientError(fmt.Sprintf("目标地址数量超过上限 (%d)", diagnosisMaxTargets))
 	}
 
 	targets := make([]diagnosisTarget, 0, len(rawTargets))

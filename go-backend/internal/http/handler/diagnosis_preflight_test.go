@@ -180,8 +180,8 @@ func TestDiagnosisNormalAndStreamReturnIdenticalAuthAndValidationErrors(t *testi
 	}
 
 	// Admin forward with >64 targets (hits resolveDiagnosisTargets upper bound).
-	manyTargets := make([]string, 0, maxForwardResolvedIPs+1)
-	for i := 0; i <= maxForwardResolvedIPs; i++ {
+	manyTargets := make([]string, 0, diagnosisMaxTargets+1)
+	for i := 0; i <= diagnosisMaxTargets; i++ {
 		manyTargets = append(manyTargets, "192.0.2.10:"+strconv.Itoa(1000+i))
 	}
 	adminTooManyTargetsFwd, err := r.CreateForwardTx(1, "admin_user", "admin-many", activeTunnelID, strings.Join(manyTargets, ","), "round", now, 1, []int64{nodeID}, 30005, "", 0, 0, 0)

@@ -490,9 +490,6 @@ func TestNetworkRefreshProtectsExpensiveWorkBeforeGraphAndDNS(t *testing.T) {
 func TestNetworkSnapshotContextCancellationStopsWithoutTouchingStoredTargets(t *testing.T) {
 	f := newNetworkDomainFixture(t)
 	forwardID := f.addForward(2, "alice_domain", "cancel ip", f.tunnelHK, "198.51.100.8:22001", f.nodeHK, 34001)
-	lookup := &controlledLookup{}
-	f.setLookup(lookup.lookup)
-
 	// An already-canceled context stops immediately and still leaves stored targets untouched.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

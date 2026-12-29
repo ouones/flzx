@@ -3,12 +3,10 @@ package handler
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"net/http"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -16,28 +14,6 @@ import (
 	"go-backend/internal/authtest"
 	"go-backend/internal/network"
 )
-
-type controlledLookup struct {
-	mu  sync.Mutex
-	ips []net.IP
-	err error
-}
-
-func (c *controlledLookup) set(ips []net.IP, err error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.ips = ips
-	c.err = err
-}
-
-func (c *controlledLookup) lookup(string) ([]net.IP, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.err != nil {
-		return nil, c.err
-	}
-	return c.ips, nil
-}
 
 type networkDomainFixture struct {
 	t          *testing.T
@@ -83,11 +59,6 @@ func (f *networkDomainFixture) addForward(userID int64, userName, name string, t
 	id := f.lastID()
 	f.exec(`INSERT INTO forward_port(forward_id, node_id, port) VALUES(?, ?, ?)`, id, nodeID, port)
 	return id
-}
-
-func (f *networkDomainFixture) setLookup(lookup func(string) ([]net.IP, error)) {
-	f.t.Helper()
-	f.h.forwardLookup = lookup
 }
 
 func (f *networkDomainFixture) segment(snapshot network.Snapshot, forwardID int64) []network.Segment {
@@ -183,18 +154,9 @@ func TestNetworkSnapshotNeverResolvesTargetsAndKeepsStoredRules(t *testing.T) {
 	userPrivate := f.addForward(2, "alice_domain", "user private ip", f.tunnelHK, "10.0.0.8:443", f.nodeHK, 31002)
 	userIPv6 := f.addForward(2, "alice_domain", "user ipv6", f.tunnelHK, "[2001:DB8::77]:443", f.nodeHK, 31003)
 
-	lookupCalled := false
-	f.setLookup(func(host string) ([]net.IP, error) {
-		lookupCalled = true
-		return []net.IP{net.ParseIP("198.51.100.40")}, nil
-	})
-
 	adminSnapshot, err := f.h.buildNetworkSnapshot(1, 0, nil)
 	if err != nil {
 		t.Fatalf("admin snapshot: %v", err)
-	}
-	if lookupCalled {
-		t.Fatal("snapshot must not resolve forwarding targets")
 	}
 	legacy := f.segment(adminSnapshot, adminLegacy)
 	if len(legacy) != 1 || legacy[0].Target.IP != "" || legacy[0].LinkState != network.LinkUnresolved {
