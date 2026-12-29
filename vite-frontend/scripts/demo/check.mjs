@@ -129,6 +129,23 @@ for (const r of ADMIN_PAGES) {
           status: btn.dataset.globeMarkerStatus,
           dot: !!btn.querySelector('[data-globe-marker-dot]'),
         }));
+      const externalMarkers = [...(map?.querySelectorAll('[data-globe-marker-type="external"]') || [])]
+        .filter(btn => getComputedStyle(btn).visibility === 'visible')
+        .map(btn => ({
+          code: btn.dataset.globeExternalMarker,
+          diamond: !!btn.querySelector('[data-globe-external-diamond]'),
+        }));
+      const markerCenter = selector => {
+        const box = map?.querySelector(selector)?.getBoundingClientRect();
+        return box ? [box.x + box.width / 2, box.y + box.height / 2] : null;
+      };
+      const dualSeparated = ['HK', 'US'].every(code => {
+        const managed = markerCenter('[data-globe-region="' + code + '"]');
+        const external = markerCenter('[data-globe-marker-type="external"][data-globe-external-marker="' + code + '"]');
+        return managed && external && Math.hypot(managed[0] - external[0], managed[1] - external[1]) >= 8;
+      });
+      const mapCenter = map?.dataset.mapCenter;
+      const hasCanvas = !!globe?.querySelector('canvas');
       const text = globe?.innerText || '';
       const legend = globe?.querySelector('[data-testid="globe-legend"]')?.innerText || '';
       const select = globe?.querySelector('select');
@@ -149,15 +166,23 @@ for (const r of ADMIN_PAGES) {
       const routesBefore = globe?.querySelectorAll('[data-globe-route]').length || 0;
       let routesShown = 0;
       let routesClosed = 0;
+      let routeKeys = [];
+      let pacificOk = false;
       if (routeToggle) {
         routeToggle.click();
         await new Promise(resolve => setTimeout(resolve, 150));
-        routesShown = globe.querySelectorAll('[data-globe-route]').length;
+        const routes = [...globe.querySelectorAll('[data-globe-route]')];
+        routesShown = routes.length;
+        routeKeys = routes.map(el => el.dataset.globeRoute).sort();
+        const path = globe.querySelector('[data-globe-route-path="CN>US"]')?.getAttribute('d') || '';
+        const xs = (path.match(/-?[0-9]+(?:[.][0-9]+)?/g) || []).map(Number).filter((_, index) => index % 2 === 0);
+        pacificOk = path.length > 50 && !path.includes('NaN') && xs.length > 10 &&
+          xs.every(x => x >= 0 && x <= 1000) && Math.min(...xs) < 450 && Math.max(...xs) > 500;
         routeToggle.click();
         await new Promise(resolve => setTimeout(resolve, 150));
         routesClosed = globe.querySelectorAll('[data-globe-route]').length;
       }
-      return { text, markers, mapOk: !!map, externalOk, legend, routeLegend, routesBefore, routesShown, routesClosed };
+      return { text, markers, externalMarkers, dualSeparated, mapCenter, hasCanvas, mapOk: !!map, externalOk, legend, routeLegend, routesBefore, routesShown, routesClosed, routeKeys, pacificOk };
     })()`);
     if (!globeState.text.includes("6 台服务器 · 5 个地区 · 2 个外部节点")) {
       problems.push(`${current}: expected 6 managed servers, 5 regions and 2 external nodes`);
@@ -167,13 +192,23 @@ for (const r of ADMIN_PAGES) {
         !globeState.legend.includes("外部节点")) {
       problems.push(`${current}: map legend missing`);
     }
-    if (!globeState.mapOk || globeState.markers.length !== 5 ||
+    if (!globeState.mapOk || globeState.mapCenter !== "160" || globeState.hasCanvas ||
+        globeState.markers.length !== 5 ||
         !globeState.markers.every(marker => marker.dot && marker.status)) {
       problems.push(`${current}: region status markers missing or not rendered`);
     }
+    if (globeState.externalMarkers.length !== 2 ||
+        !globeState.externalMarkers.every(marker => marker.diamond) ||
+        !["HK", "US"].every(code => globeState.externalMarkers.some(marker => marker.code === code)) ||
+        !globeState.dualSeparated) {
+      problems.push(`${current}: external node markers missing or overlapping managed markers`);
+    }
     if (!globeState.externalOk) problems.push(`${current}: external node details missing in region panel`);
-    if (globeState.routesBefore !== 0 || globeState.routesShown === 0 || globeState.routesClosed !== 0) {
-      problems.push(`${current}: route toggle default/off/on/off mismatch (${globeState.routesBefore}/${globeState.routesShown}/${globeState.routesClosed})`);
+    if (globeState.routesBefore !== 0 || globeState.routesShown !== 5 ||
+        globeState.routesClosed !== 0 ||
+        globeState.routeKeys.join(",") !== "CN>HK,CN>JP,CN>SG,CN>US,HK>US" ||
+        !globeState.pacificOk) {
+      problems.push(`${current}: route toggle or Pacific arc mismatch (${globeState.routesBefore}/${globeState.routesShown}/${globeState.routesClosed}; ${globeState.routeKeys.join(",")})`);
     }
     for (const label of ["成功", "失败", "无有效结果", "暂停", "混合"]) {
       if (!globeState.routeLegend.includes(label)) {

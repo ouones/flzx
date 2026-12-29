@@ -1,6 +1,69 @@
 # 验收报告
 
-本页记录 FLZX 1.1.1 综合验收（#18，父规格 #12）以及 1.1.0 转发网络可视化与延迟验收（#9）的历史基线。
+本页记录 FLZX 1.1.1 2D 全球链路验收（#24 / #31）、1.1.1 综合验收（#18，父规格 #12）以及 1.1.0 转发网络可视化与延迟验收（#9）的历史基线与实测。
+
+## 2D 全球链路综合验收（#24 / #31）
+
+执行日期：2026-12-29。验收基线为本地集成 `feat/pacific-world-map-24` 提交 `bc0c3972a55c2e48e050ebe4466f0b6ef0697d45`，交付分支 `feat/pacific-map-31-closeout`。受控浏览器数据、生产前端构建、临时数据库和日志均在 `/home/agent/.tmp/flzx-map-31` 与独立端口（前端 `13131`、后端 `16331`）运行；工作树清理后，四态截图保存在 `doc/screenshots/`，本报告保存在 `doc/guide/acceptance.md`。
+
+### 结论
+
+需求范围内的四页、明暗主题、触控与键盘、密集／无数据、跨太平洋线路、权限与搜索、原管理流程和无额外探测均通过，**通过验收**，未发现需要修改业务代码的阻断项。本轮只移除了 3D 页面遗留且生产代码已无引用的 `components/globe/flag-layout.ts` 及其单测，并同步使用指南、版本说明、演示检查与版本号；没有新增接口、数据库字段或独立小样／场景切换器。存在真实限制见文末。
+
+### 四态截图与对照基准
+
+四张截图均由成品前端生产构建（`vite build` 后的 `dist/`）配合受控浏览器接口数据实际渲染，视口 `1440×635`，示例数据为 7 台受管服务器、6 个地区、1 个外部节点（美国）、10 条跨地区线路；页面无异常，默认 0 条线路、7 个标记，选中香港仅显示 4 条关联线路（`HK>JP`、`HK>SG`、`HK>US`、`US>HK`），全部线路显示 10 条且 `HK>US` 路径无 `NaN`、几何连续。
+
+| 状态 | 实际成品截图 | 产品确认基准图 |
+| --- | --- | --- |
+| 默认 | [`doc/screenshots/pacific-map-default.png`](../screenshots/pacific-map-default.png) | `/home/agent/flzx-shots/overview.png` |
+| 悬停香港 | [`doc/screenshots/pacific-map-hover-hk.png`](../screenshots/pacific-map-hover-hk.png) | `/home/agent/flzx-shots/hongkong.png` |
+| 选中香港 | [`doc/screenshots/pacific-map-selected-hk.png`](../screenshots/pacific-map-selected-hk.png) | `/home/agent/flzx-shots/routes.png` |
+| 显示全部线路 | [`doc/screenshots/pacific-map-all-routes.png`](../screenshots/pacific-map-all-routes.png) | `/home/agent/flzx-shots/all.png` |
+
+实际界面与基准图的偏差及原因（基准图尺寸同为 1440×635，均为独立卡片；正式名称、分组和状态按 #24 为准）：
+
+| 项目 | 基准图 | 实际成品 | 说明 |
+| --- | --- | --- | --- |
+| 页面外壳 | 只有居中地图卡片（约 1320×584） | 保留左侧导航、页面标题、刷新／设置按钮、DB-IP 署名，地图卡片约 1102×471 | 实际页面是管理台内嵌组件，不与基准独立小样布局一致 |
+| 卡片标题栏 | 图标 + 18px「全球链路」+ 次行统计；复位、显示全部线路、收起地图在标题栏 | 单行「全球链路 7 台服务器 · 6 个地区 · 1 个外部节点」；标题栏有显示全部线路、收起地图，复位为地图右上角「↺ 复位」按钮 | 信息一致，排版与复位位置不同 |
+| 图例 | 地图左下角两项：服务器地区、外部节点 | 地图上方独立状态栏：服务器地区（全部在线／部分离线／全部离线）、外部节点、成功／失败／无有效结果／暂停／混合 | 按 #24 增补在线与线路状态文字，位置由画布内移至画布上方 |
+| 地区命名与计数 | 城市名：香港、东京、新加坡、洛杉矶、法兰克福、悉尼；计数「2/2」「1/1」 | 正式国家／地区名：香港、日本、新加坡、美国、德国、澳大利亚；计数「在线 2/2」「在线 1/1」 | 按 #24 使用国家或地区级定位与名称，服务器原名仍在浮卡与列表 |
+| 右侧列表结构 | 单一「地区列表 6」 | 「选择地区或线路」+ 可折叠「服务器地区 6」与「外部节点地区 1」（美国 · 1 个主机） | 按 #24 区分受管与外部节点两组；美国同时出现在两组 |
+| 悬停浮卡 | 「香港 HK · 共 2 台」，两行服务器带绿点在线 | 「香港 · 2 台服务器 · 全部在线」，两行服务器「香港 · BGP／香港 · CMI」+ 文字「在线」 | 状态同时提供文字；不显示「HK」代码行 |
+| 选中状态 | 顶部开关旁无筛选条，右侧列表保留并高亮香港，底部「已筛选香港 · 4 条线路 · 点击空白恢复」，弧线无延迟标签 | 增加「地图筛选 香港 · 清除地图筛选 ×」条；右栏两组列表下追加可滚动地区详情与相关线路；弧线显示「61 ms」「2 条线路」「35 ms」标签，无关节点与线路弱化 | 交互信息等价且提供逐级明细；4 条线路数量一致 |
+| 全部线路 | 10 条无标签弧线，底部「显示全部线路 · 10 条 · 悬停查看入口出口」 | 10 条线路在弧线中点显示延迟／线路数标签，状态栏显示图例，底部提示「点击地区圆点或线路筛选」 | 线路条目与数量一致；标签便于直接读值，悬停仍提供名称与起止点 |
+| 标记与底图 | 浅灰陆地、细海岸线、淡经纬网、绿色圆点与琥珀菱形 | 同一配色、投影与太平洋中心（`data-map-center=160`），标记带水波纹 | 地图容器更窄使标记相对画布占比略大；香港圆点与浮卡位置按实际投影一致 |
+| 选中时右栏高度 | 列表完整显示 | 1440×635 下右栏在分组下方显示地区详情，需要栏内滚动查看全部 4 条线路和服务器 | 面板 `max-height` 与地图等高并支持滚动，较大视口更宽裕 |
+
+### 综合验证与实测结果
+
+以下结果均为本轮实际执行：
+
+- 后端：`gofmt -l .` 无输出，`go vet ./...` 通过，`go test ./...` 全部包通过（总耗时约 3 分 41 秒，含契约测试与 200 段／万段相关既有测试）。本轮未改后端逻辑，未重新执行隔离 Realm 计费与真实 1.1.0 升级脚本，沿用 1.1.1 基线结果。
+- 前端：`tsc --noEmit` 通过，`vite build` 通过（5.20 秒，产物含 `map-view-*.js`），ESLint 0 error（保留 5 条既有测试文件 warning）。Node 单元测试 `98/98` 通过（含地图投影、弧线几何、模型、路径与选择测试；移除了随旧 3D 旗帜布局删除的 4 项测试）。
+- 在线演示：`VITE_DEMO=true VITE_BASE=/flzx/demo/ vite build` 通过，`node scripts/demo/check.mjs dist-demo` 输出 `demo ok: 7 admin + 3 user pages`。检查新增断言：管理端地图中心 160 且无 canvas、5 个受管圆点与 HK／US 两个同地区外部菱形均可见且不重叠、5 条线路精确为 `CN>HK,CN>JP,CN>SG,CN>US,HK>US`、`CN>US` 弧线穿过太平洋中心且坐标有效。
+- 浏览器端到端（成品生产构建静态服务 + 真实后端，端口 `13131`／`16331`）：常规组 **105/105** 通过（447.60 秒），包括 API 与导航、完整路径、外部节点与无额外探测、同地区无小环、权限、大快照、IX、目标标签，以及本轮地图 31 项：`test_pacific_map.py` 6 项、`test_pacific_map_routes.py` 4 项、`test_pacific_map_selection_29.py` 3 项、`test_pacific_map_touch.py` 4 项、`test_map_markers_26.py` 4 项、`test_pacific_map_filtering_30.py` 4 项、`test_pacific_map_24_closeout.py` 6 项。首次强制改密组 **13/13** 通过（75.40 秒）。
+- 重点复跑（生产预览数据上）：拖动／缩放／相邻地区点按 4 项通过；过期、失败、暂停、混合、共享探测和独立同值结果由线路状态与选择用例覆盖通过；清选开关恢复及管理列表保存／排序与可见刷新交错的 6 项全部通过，覆盖 `forward/update`、`tunnel/update`、`node/update-order`、`tunnel/update-order`、`forward/update-order` 旧响应晚到不覆盖新名称或新顺序。
+- 无额外探测：`test_admin_four_page_filters_external_scenario_without_extra_probe` 在概览、服务器、隧道、转发四页筛选和切换后断言 `network/refresh` 与 `network/snapshot` 计数不变；`test_issue29_keyboard_equivalence_probe_identity_and_parent_members` 与 `test_route_toggle_defaults_refresh_and_preserves_search_and_selection` 验证地图操作、复位、保留搜索及探测身份去重。
+- 文档：`doc && npm run build`（VitePress，最终树 42.90 秒）通过，四态截图已加入 `doc/guide/preview.md`，指南与更新日志已更新。
+
+### 验收条件对应
+
+- 四态与地区命名／分组／状态：四张实际截图、上表偏差说明和受控数据指标；地区名、在线／外部两组、纯外部地区点选与同地区双标记避让由 `test_map_markers_26.py`、`test_pacific_map_selection_29.py`、`test_pacific_map_routes.py` 验证。
+- 明暗主题、键盘、手机缩放点按：`test_map_theme_readability_and_reduced_motion` 检查浅色／深色对比度与减少动态效果；`test_issue29_keyboard_equivalence_probe_identity_and_parent_members`、`test_globe_flags.py::test_keyboard_same_region_region_flag_related_line_and_escape` 覆盖聚焦、确认、Esc 与逐级返回；`test_pacific_map_touch.py` 4 项覆盖 320／390 宽手机双指缩放、单指拖动、滚动页面、拖动结束不误选、香港／台湾／日本／韩国相邻标记点按、复位与列表替代操作。
+- 线路与返回：`test_pacific_bidirectional_routes_arrows_endpoints_and_hover`、`test_route_status_styles_legend_and_aggregation`、`test_route_endpoints_follow_actual_managed_and_external_markers` 验证跨太平洋连续弧线、双向错开、箭头、端点与标记中心一致、悬停转发名和状态样式；`test_issue29_selection_priority_blank_reset_back_same_region_and_search` 验证空白清选、复位、恢复开关与逐级返回。
+- 密集、无数据、未定位、同地区、混合与去重：`test_issue26_dense_us_dual_markers_long_scroll_and_groups`（3 台受管 + 20 个外部节点只画两个标记、浮卡滚动、两组计数、同主机多端口去重与最后引用移除）、`test_issue26_pure_external_domain_addresses_and_last_reference`、`test_map_remains_usable_without_locatable_nodes`、`test_unlocated_external_nodes_stay_in_details_and_filter`、`test_issue29_filter_first_aggregation_marker_colors_and_details`（共享探测、独立同值结果、暂停、过期、失败、离线、同地区不画环、端口互联不增线路）。
+- 权限、搜索与管理回归：`test_map_counts_respect_visible_permissions_on_four_pages`、`test_issue26_visible_scope_and_revocation_hide_members`、`test_issue30_admin_four_pages_intersection_path_and_unlocated`、`test_issue30_detail_jumps_respect_role_and_external_boundary`、`test_issue30_line_parent_selection_invalidates_after_member_removal`、`test_issue30_normal_user_revocation_and_path_context_sync`，以及完整路径、计费、转发配置、端口互联、IX 入口标签和用户权限既有用例全部通过。
+
+### 真实限制与未覆盖项
+
+- 地图浏览器用例使用受控 API 数据驱动真实成品页面；完整路径、权限与主控真实接口另由同轮 `test_api.py`、`test_dashboard.py` 和 Go 契约测试覆盖，但未在多台真实公网节点集群上重复截图。
+- 演示站数据仍为 6 台服务器／5 个地区／2 个外部节点，与四态截图的 7／6／1 受控数据不同，但两者都覆盖同地区受管圆点与外部菱形避让、跨太平洋线路和纯外部目标；演示检查已锁定其精确线路与几何。
+- 手机、触控与键盘验证运行在 headless Chromium 的 320／390 宽触摸上下文和桌面键盘事件，未覆盖真实低端手机、Safari／Firefox 内核与长时间运行；`doc/guide/preview.md` 原有 1.1.0 桌面／手机界面截图未重拍，只新增本轮地图四态截图。
+- 拖拽排序与陈旧刷新交错通过受控延迟响应复现并通过，未在真实慢网络上重复压力测试；超大规则集仍受既有单次 200 条渲染上限和快照建模开销约束，本轮未重跑 100／1,000／10,000 段负载测量。
+
+---
 
 ## 1.1.1 综合验收（#12 / #18）
 
