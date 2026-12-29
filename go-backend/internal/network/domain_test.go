@@ -1,7 +1,6 @@
 package network
 
 import (
-	"context"
 	"testing"
 )
 
@@ -70,19 +69,7 @@ func TestBuildSnapshotIPMultiTargetBranchesPreserveOrder(t *testing.T) {
 func TestBuildSnapshotLegacyDomainTargetsAreNeverResolved(t *testing.T) {
 	in := domainBaseInput()
 	in.Forwards[0].RemoteAddr = "relay.example:22001"
-	called := false
-	in.Resolve = func(context.Context, string, int) ([]string, error) {
-		called = true
-		return []string{"198.51.100.8"}, nil
-	}
-	in.ResolveFor = func(context.Context, int64, int64, string, int) ([]string, error) {
-		called = true
-		return []string{"198.51.100.8"}, nil
-	}
 	s := BuildSnapshot(in)
-	if called {
-		t.Fatal("snapshot must not resolve forwarding targets")
-	}
 	segs := filterSegmentsByForward(s.Segments, 1)
 	if len(segs) != 1 || segs[0].LinkState != LinkUnresolved || segs[0].Target.Host != "relay.example:22001" || segs[0].Target.Port != 0 {
 		t.Fatalf("invalid legacy target must stay visible unresolved without resolution: %+v", segs)

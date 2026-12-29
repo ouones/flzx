@@ -323,11 +323,8 @@ function buildDemoNetworkSnapshot(book: Record<string, Entry[]>) {
     const match = /^\[?([^\]]+)\]?:(\d+)$/.exec(rawTarget);
     const host = match?.[1] ?? rawTarget;
     const targetPort = match ? Number(match[2]) : 0;
-    const ipv6 = host.includes(":");
-    const isIp = /^[\d.:a-fA-F]+$/.test(host) && (ipv6 || host.includes("."));
-    const targetIp = isIp ? host : "";
-    const segmentId = `${entryId}-t0-${targetIp ? `ip:${targetIp}:${targetPort}` : `host:${host.toLowerCase()}:${targetPort}`}`;
-    const targetNodeId = nodes.find((item) => item.serverIp === targetIp)?.id;
+    const segmentId = `${entryId}-t0-ip:${host}:${targetPort}`;
+    const targetNodeId = nodes.find((item) => item.serverIp === host)?.id;
     const entryNode = node;
     const targetHost = host
       .trim()
@@ -340,7 +337,7 @@ function buildDemoNetworkSnapshot(book: Record<string, Entry[]>) {
         label.port === targetPort,
     );
     const entryGeo = forward.addressGeo?.[entryIp];
-    const targetGeo = forward.addressGeo?.[targetIp];
+    const targetGeo = forward.addressGeo?.[host];
 
     const entries = (entryNodeIDs.length > 0 ? entryNodeIDs : [0]).map(
       (entryNodeId, index) => {
@@ -404,20 +401,18 @@ function buildDemoNetworkSnapshot(book: Record<string, Entry[]>) {
         count: 1,
         host,
         raw: rawTarget,
-        ip: targetIp,
+        ip: host,
         port: targetPort,
-        kind: isIp ? "ip" : "domain",
+        kind: "ip",
         nodeId:
           targetNodeId && visibleNodeIds.has(targetNodeId)
             ? targetNodeId
             : null,
-        resolutionSource: "panel",
         ...(targetIxEntry ? { ixEntry: true } : {}),
         countryCode: targetGeo?.countryCode,
         countrySource: targetGeo?.countrySource,
       },
       linkState: "terminal",
-      resolvedCount: isIp ? 1 : 0,
       protocols: ["tcp", "udp"],
       tcpSupported: true,
     };

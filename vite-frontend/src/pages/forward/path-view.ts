@@ -63,7 +63,6 @@ export interface PathRuleEntry {
   strategy: string;
   strategyLabel: string;
   isBranching: boolean;
-  isDNSMulti: boolean;
   paused: boolean;
   offline: boolean;
   branches: PathBranch[];
@@ -450,7 +449,6 @@ function buildRuleEntry(
     strategy,
     strategyLabel: strategy === "hash" ? "IP 哈希" : "轮询",
     isBranching: configuredTargetCount > 1,
-    isDNSMulti: segments.some((s) => (s.resolvedCount ?? 1) > 1),
     paused: segments.length > 0 && segments.every((s) => s.paused),
     offline: sourceNode !== undefined && sourceNode.status !== 1,
     branches,

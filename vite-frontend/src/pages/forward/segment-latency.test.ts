@@ -49,7 +49,6 @@ function segment(
     status: 1,
     paused: false,
     linkState: "terminal",
-    resolvedCount: 1,
     protocols: ["tcp", "udp"],
     tcpSupported: true,
     ...overrides,
@@ -75,7 +74,7 @@ function snapshot(
   };
 }
 
-test("segmentsForForward includes every entry, target branch and DNS address in snapshot order", () => {
+test("segmentsForForward includes every entry and target branch in snapshot order", () => {
   const firstEntry = entry("f1-n1-p3000", 1, 1, "HK-01", "192.0.2.1", 3000);
   const secondEntry = entry("f1-n2-p3001", 1, 2, "HK-02", "192.0.2.2", 3001);
   const segments = [
@@ -113,15 +112,14 @@ test("segmentsForForward includes every entry, target branch and DNS address in 
       id: "seg-c",
       forwardId: 1,
       entry: firstEntry,
-      resolvedCount: 2,
       target: {
         index: 1,
         count: 2,
-        host: "relay.example",
-        raw: "relay.example:443",
+        host: "203.0.113.9",
+        raw: "203.0.113.9:443",
         ip: "203.0.113.9",
         port: 443,
-        kind: "domain",
+        kind: "ip",
         nodeId: null,
         countryCode: "US",
         countrySource: "auto",
@@ -152,26 +150,25 @@ test("segmentsForForward includes every entry, target branch and DNS address in 
   );
 });
 
-test("segment labels keep the original domain and each resolved address", () => {
+test("segment labels format IPv4 target host and port", () => {
   const item = segment({
     id: "seg-dns",
     forwardId: 3,
     entry: entry("f3-n1-p3000", 3, 1, "HK-01", "192.0.2.1", 3000),
-    resolvedCount: 2,
     target: {
       index: 0,
       count: 1,
-      host: "relay.example",
-      raw: "relay.example:443",
+      host: "203.0.113.9",
+      raw: "203.0.113.9:443",
       ip: "203.0.113.9",
       port: 443,
-      kind: "domain",
+      kind: "ip",
       nodeId: null,
     },
   });
 
   assert.equal(segmentEntryLabel(item), "HK-01 192.0.2.1:3000");
-  assert.equal(segmentTargetLabel(item), "relay.example:443");
+  assert.equal(segmentTargetLabel(item), "203.0.113.9:443");
 });
 
 test("buildSegmentLatencyItems reads results without dropping failures or inventing values", () => {
@@ -266,11 +263,11 @@ test("segmentProbeKey shares one key across entry ports for the same source targ
   const baseTarget = {
     index: 0,
     count: 1,
-    host: "relay.example",
-    raw: "relay.example:443",
+    host: "203.0.113.9",
+    raw: "203.0.113.9:443",
     ip: "[::ffff:203.0.113.9]",
     port: 443,
-    kind: "domain" as const,
+    kind: "ip" as const,
     nodeId: null,
   };
   const first = segment({

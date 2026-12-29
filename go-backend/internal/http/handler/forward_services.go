@@ -58,7 +58,7 @@ func (h *Handler) syncForwardServicesWithWarnings(forward *forwardRecord) ([]str
 		if err := checkForwardRuntimeAccess(owner, grant); err != nil {
 			return nil, err
 		}
-		if _, err := prepareForwardForRuntimeWithOwner(forward, owner, h.lookupForwardIPs); err != nil {
+		if _, err := prepareForwardForRuntimeWithOwner(forward, owner); err != nil {
 			return nil, err
 		}
 	}
