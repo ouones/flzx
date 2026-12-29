@@ -1,0 +1,83 @@
+=== geo.log ===
+ALL 7190/8841 (81.33%), unknown=0
+v4 4228/5643 (74.92%), unknown=0
+v6 2962/3198 (92.62%), unknown=0
+HK 110/125 (88.00%), unknown=0
+JP 331/422 (78.44%), unknown=0
+SG 339/434 (78.11%), unknown=0
+US 2630/3056 (86.06%), unknown=0
+DE 416/521 (79.85%), unknown=0
+GB 216/294 (73.47%), unknown=0
+TW 71/85 (83.53%), unknown=0
+warm pass median 2.166216ms p95 2.978291ms
+=== probe2.log ===
+=== RUN   TestNetworkValidation
+=== RUN   TestNetworkValidation/direct
+direct OK=100/100 accepted=100 applicationBytes=0 duration=1.046828609s
+=== RUN   TestNetworkValidation/one
+one OK=100/100 accepted=100 applicationBytes=0 duration=1.045545235s
+=== RUN   TestNetworkValidation/two
+two OK=100/100 accepted=100 applicationBytes=0 duration=1.050997765s
+=== RUN   TestNetworkValidation/proxy-v1
+proxy-v1 OK=100/100 accepted=100 applicationBytes=3800 duration=1.104562307s
+=== RUN   TestNetworkValidation/closed-downstream
+closed-downstream OK=100/100 accepted=0 applicationBytes=0 duration=1.027512144s
+--- PASS: TestNetworkValidation (9.28s)
+    --- PASS: TestNetworkValidation/direct (1.55s)
+    --- PASS: TestNetworkValidation/one (1.85s)
+    --- PASS: TestNetworkValidation/two (2.15s)
+    --- PASS: TestNetworkValidation/proxy-v1 (1.91s)
+    --- PASS: TestNetworkValidation/closed-downstream (1.83s)
+PASS
+=== meter.log ===
+=== RUN   TestNetworkValidation
+=== RUN   TestNetworkValidation/two
+two OK=100/100 accepted=100 applicationBytes=0 duration=1.057597157s
+--- PASS: TestNetworkValidation (2.16s)
+    --- PASS: TestNetworkValidation/two (2.16s)
+PASS
+table inet flzx_kernel {
+	chain input {
+		type filter hook input priority mangle; policy accept;
+		tcp dport 21001 counter packets 400 bytes 21600
+		tcp dport 21002 counter packets 400 bytes 21600
+		tcp dport 21003 counter packets 400 bytes 21600
+	}
+
+	chain output {
+		type filter hook output priority mangle; policy accept;
+		tcp sport 21001 counter packets 205 bytes 11460
+		tcp sport 21002 counter packets 202 bytes 11304
+		tcp sport 21003 counter packets 203 bytes 11356
+	}
+}
+=== globe.log ===
+159.0.8154.112 6930
+{"n":100,"concentrated":false,"limit":0,"pairs":99,"meanDrawn":33,"groupMs":0,"p50":16.7,"p95":17,"drawP95":2.3}
+{"n":100,"concentrated":true,"limit":0,"pairs":58,"meanDrawn":28,"groupMs":0,"p50":16.7,"p95":16.8,"drawP95":1}
+{"n":1000,"concentrated":false,"limit":0,"pairs":927,"meanDrawn":251,"groupMs":0.4,"p50":16.7,"p95":18.2,"drawP95":2.9}
+{"n":1000,"concentrated":false,"limit":64,"pairs":927,"meanDrawn":64,"groupMs":0.2,"p50":16.7,"p95":17.2,"drawP95":1.7}
+{"n":1000,"concentrated":true,"limit":0,"pairs":80,"meanDrawn":41,"groupMs":0.1,"p50":16.6,"p95":28.2,"drawP95":8.2}
+{"n":10000,"concentrated":false,"limit":0,"pairs":5028,"meanDrawn":1302,"groupMs":1.9,"p50":16.7,"p95":16.8,"drawP95":1.5}
+{"n":10000,"concentrated":false,"limit":64,"pairs":5028,"meanDrawn":64,"groupMs":1.4,"p50":16.7,"p95":16.8,"drawP95":1}
+{"n":10000,"concentrated":true,"limit":0,"pairs":80,"meanDrawn":41,"groupMs":0.4,"p50":16.7,"p95":16.8,"drawP95":1}
+=== globe2.log ===
+159.0.8154.112 6930
+{"n":100,"concentrated":false,"limit":0,"pairs":99,"meanDrawn":33,"groupMs":0,"p50":16.7,"p95":16.9,"drawP95":1.7}
+{"n":100,"concentrated":true,"limit":0,"pairs":58,"meanDrawn":28,"groupMs":0,"p50":16.7,"p95":16.8,"drawP95":1}
+{"n":1000,"concentrated":false,"limit":0,"pairs":927,"meanDrawn":251,"groupMs":0.5,"p50":16.7,"p95":16.9,"drawP95":0.9}
+{"n":1000,"concentrated":false,"limit":64,"pairs":927,"meanDrawn":64,"groupMs":0.1,"p50":16.7,"p95":16.8,"drawP95":1}
+{"n":1000,"concentrated":true,"limit":0,"pairs":80,"meanDrawn":41,"groupMs":0.1,"p50":16.7,"p95":16.8,"drawP95":0.9}
+{"n":10000,"concentrated":false,"limit":0,"pairs":5028,"meanDrawn":1302,"groupMs":2.3,"p50":16.7,"p95":16.8,"drawP95":1.7}
+{"n":10000,"concentrated":false,"limit":64,"pairs":5028,"meanDrawn":64,"groupMs":1.5,"p50":16.7,"p95":16.8,"drawP95":0.9}
+{"n":10000,"concentrated":true,"limit":0,"pairs":80,"meanDrawn":41,"groupMs":0.4,"p50":16.7,"p95":18.4,"drawP95":1.7}
+=== globe3.log ===
+159.0.8154.112 6930
+{"n":100,"concentrated":false,"limit":0,"pairs":99,"meanDrawn":33,"groupMs":0,"p50":16.7,"p95":17.8,"drawP95":1}
+{"n":100,"concentrated":true,"limit":0,"pairs":58,"meanDrawn":28,"groupMs":0,"p50":16.7,"p95":16.8,"drawP95":1.2}
+{"n":1000,"concentrated":false,"limit":0,"pairs":927,"meanDrawn":251,"groupMs":0.2,"p50":16.7,"p95":17.3,"drawP95":1.2}
+{"n":1000,"concentrated":false,"limit":64,"pairs":927,"meanDrawn":64,"groupMs":0.2,"p50":16.7,"p95":16.8,"drawP95":0.9}
+{"n":1000,"concentrated":true,"limit":0,"pairs":80,"meanDrawn":41,"groupMs":0.1,"p50":16.7,"p95":16.8,"drawP95":1}
+{"n":10000,"concentrated":false,"limit":0,"pairs":5028,"meanDrawn":1302,"groupMs":1.4,"p50":16.7,"p95":16.8,"drawP95":1.8}
+{"n":10000,"concentrated":false,"limit":64,"pairs":5028,"meanDrawn":64,"groupMs":1.4,"p50":16.7,"p95":16.8,"drawP95":1}
+{"n":10000,"concentrated":true,"limit":0,"pairs":80,"meanDrawn":41,"groupMs":0.4,"p50":16.7,"p95":16.8,"drawP95":1.2}
