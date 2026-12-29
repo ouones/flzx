@@ -6,7 +6,7 @@ export type TrafficScope = "global" | "node" | "tunnel" | "forward";
 
 /** Upload is bytes entering the entry port toward the target; download is the target's return bytes. */
 export const REAL_TRAFFIC_NOTE =
-  "↑ 上传：进入入口端口并发往目标；↓ 下载：目标返回。按节点采集的原始字节统计，不乘计费倍率，也不依赖用户结算。";
+  "↑ 上传：进入入口端口并发往目标；↓ 下载：目标返回。按节点采集的原始字节统计。";
 
 const SCOPE_NOTES: Record<TrafficScope, string> = {
   global: "全局范围：全部节点入口收发的真实上传与下载，不受地图筛选影响",

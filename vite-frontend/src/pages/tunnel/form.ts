@@ -5,8 +5,6 @@ export const createTunnelFormDefaults = (): TunnelForm => {
     name: "",
     type: 1,
     inNodeId: [],
-    flow: 1,
-    trafficRatio: 1.0,
     inIp: "",
     ipPreference: "",
     status: 1,
@@ -40,18 +38,6 @@ export const validateTunnelForm = (
     if (offlineInNodes.length > 0) {
       errors.inNodeId = "所有入口服务器必须在线";
     }
-  }
-
-  if (form.flow !== undefined && form.flow !== 1 && form.flow !== 2) {
-    errors.flow = "请选择有效的流量计算方式";
-  }
-
-  if (
-    !Number.isFinite(form.trafficRatio) ||
-    form.trafficRatio < 0 ||
-    form.trafficRatio > 100
-  ) {
-    errors.trafficRatio = "流量倍率应在 0-100 之间";
   }
 
   return errors;

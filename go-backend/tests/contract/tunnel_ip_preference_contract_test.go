@@ -87,9 +87,7 @@ func TestTunnelUpdateIPPreferenceContract(t *testing.T) {
 	entryID := mustLastInsertID(t, repo, "upd-entry")
 
 	if err := repo.DB().Exec(`
-		INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx, ip_preference)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, "update-ip-pref-tunnel", 1.0, 1, 1, now, now, 1, nil, 0, "").Error; err != nil {
+		INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx,ip_preference) VALUES (?,?,?,?,?,?,?,?)`, "update-ip-pref-tunnel", 1, now, now, 1, nil, 0, "").Error; err != nil {
 		t.Fatalf("insert tunnel: %v", err)
 	}
 	tunnelID := mustLastInsertID(t, repo, "update-ip-pref-tunnel")
@@ -119,9 +117,7 @@ func TestTunnelListReturnsIPPreferenceContract(t *testing.T) {
 	}
 
 	err = repo.DB().Exec(`
-		INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx, ip_preference)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, "list-ip-pref-tunnel", 1.0, 1, 1, now, now, 1, nil, 0, "v6").Error
+		INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx,ip_preference) VALUES (?,?,?,?,?,?,?,?)`, "list-ip-pref-tunnel", 1, now, now, 1, nil, 0, "v6").Error
 	if err != nil {
 		t.Fatalf("insert tunnel: %v", err)
 	}
@@ -169,9 +165,7 @@ func TestIPPreferenceColumnDefaultContract(t *testing.T) {
 	now := time.Now().UnixMilli()
 
 	if err := repo.DB().Exec(`
-		INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, "no-pref-tunnel", 1.0, 1, 1, now, now, 1, nil, 0).Error; err != nil {
+		INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,?,?,?,?,?,?)`, "no-pref-tunnel", 1, now, now, 1, nil, 0).Error; err != nil {
 		t.Fatalf("insert tunnel without ip_preference: %v", err)
 	}
 
@@ -247,9 +241,7 @@ func TestIPPreferenceValidValuesContract(t *testing.T) {
 			name = "valid-pref-empty"
 		}
 		if err := repo.DB().Exec(`
-			INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx, ip_preference)
-			VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`, name, 1.0, 1, 1, now, now, 1, nil, 0, pref).Error; err != nil {
+			INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx,ip_preference) VALUES (?,?,?,?,?,?,?,?)`, name, 1, now, now, 1, nil, 0, pref).Error; err != nil {
 			t.Fatalf("insert tunnel with ip_preference=%q: %v", pref, err)
 		}
 

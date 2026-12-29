@@ -280,9 +280,7 @@ func newLatencyContractFixture(t *testing.T) *latencyContractFixture {
 
 	insertUser := func(id int64, name string) {
 		if err := r.DB().Exec(`
-			INSERT INTO user(id, user, pwd, role_id, exp_time, flow, flow_mib, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-			VALUES(?, ?, '3c85cdebade1c51cf64ca9f3c09d182d', 1, 2727251700000, 99999, 0, 0, 0, 1, 99999, ?, ?, 1)
-		`, id, name, now, now).Error; err != nil {
+			INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (?,?,'3c85cdebade1c51cf64ca9f3c09d182d',1,0,0,?,?,1)`, id, name, now, now).Error; err != nil {
 			t.Fatalf("insert user %s: %v", name, err)
 		}
 	}
@@ -304,9 +302,7 @@ func newLatencyContractFixture(t *testing.T) *latencyContractFixture {
 
 	insertTunnel := func(name string, entryNodeID int64, protocol string) int64 {
 		if err := r.DB().Exec(`
-			INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-			VALUES(?, 1.0, 1, 99999, ?, ?, 1, NULL, 0)
-		`, name, now, now).Error; err != nil {
+			INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,1,?,?,1,NULL,0)`, name, now, now).Error; err != nil {
 			t.Fatalf("insert tunnel %s: %v", name, err)
 		}
 		id := mustLastInsertID(t, r, name)
@@ -323,9 +319,7 @@ func newLatencyContractFixture(t *testing.T) *latencyContractFixture {
 
 	insertGrant := func(userID, tunnelID int64) {
 		if err := r.DB().Exec(`
-			INSERT INTO user_tunnel(user_id, tunnel_id, num, flow, in_flow, out_flow, flow_reset_time, exp_time, status)
-			VALUES(?, ?, 10, 99999, 0, 0, 1, 2727251700000, 1)
-		`, userID, tunnelID).Error; err != nil {
+			INSERT INTO user_tunnel(user_id,tunnel_id,status) VALUES (?,?,1)`, userID, tunnelID).Error; err != nil {
 			t.Fatalf("insert grant user=%d tunnel=%d: %v", userID, tunnelID, err)
 		}
 	}
@@ -623,7 +617,7 @@ func TestForwardNetworkLatencyRefreshUsesAuthorizedSnapshotAndSharedResults(t *t
 	}
 }
 
-func TestForwardNetworkLatencyPauseResumeRevokeQuotaAndProtocol(t *testing.T) {
+func TestForwardNetworkLatencyPauseResumeRevokeAndProtocol(t *testing.T) {
 	f := newLatencyContractFixture(t)
 	f.controller.set(f.secrets[f.nodeA], "198.51.100.8:22001", latencyMockBehavior{mode: "ok", latency: 5})
 
@@ -689,32 +683,22 @@ func TestForwardNetworkLatencyPauseResumeRevokeQuotaAndProtocol(t *testing.T) {
 		t.Fatalf("restored grant must wait for fresh value, got %v", got)
 	}
 
-	// Exhaust user quota, verify no dispatch, then restore.
+	// Refresh after grant restore produces a fresh result.
 	code, payload = f.refresh(t, f.aliceToken, f.aliceFwd, f.aliceSegID, restoredSnapshot["revision"].(string))
-	if code != 0 || payload["result"].(map[string]interface{})["status"] != "ok" {
+	if code != 0 || payload == nil || payload["result"].(map[string]interface{})["status"] != "ok" {
 		t.Fatalf("refresh after restore failed: code=%d payload=%v", code, payload)
 	}
-	if err := f.repo.DB().Exec(`UPDATE user SET flow = 0, flow_mib = 1, in_flow = 1048576 WHERE id = 2`).Error; err != nil {
-		t.Fatalf("exhaust user quota: %v", err)
+	beforeTraffic := f.snapshot(t, f.aliceToken)
+	// Traffic totals no longer pause latency eligibility or invalidate the snapshot.
+	if err := f.repo.DB().Exec(`UPDATE user SET in_flow = 1048576 WHERE id = 2`).Error; err != nil {
+		t.Fatalf("update legacy traffic: %v", err)
 	}
-	quotaSnapshot := f.snapshot(t, f.aliceToken)
-	if got := snapshotResult(quotaSnapshot, f.aliceSegID); got == nil || got["status"] != "paused" || got["latencyMs"] != nil {
-		t.Fatalf("quota exhausted must hide old value, got %v", got)
+	afterTraffic := f.snapshot(t, f.aliceToken)
+	if got := snapshotResult(afterTraffic, f.aliceSegID); got == nil || got["status"] != "ok" {
+		t.Fatalf("traffic totals must not hide latency result, got %v", got)
 	}
-	before = len(f.controller.pingCommands(f.secrets[f.nodeA]))
-	code, payload = f.refresh(t, f.aliceToken, f.aliceFwd, f.aliceSegID, quotaSnapshot["revision"].(string))
-	if code != 0 || payload == nil || payload["result"].(map[string]interface{})["status"] != "paused" {
-		t.Fatalf("quota exhausted refresh should not dispatch, code=%d payload=%v", code, payload)
-	}
-	if got := len(f.controller.pingCommands(f.secrets[f.nodeA])); got != before {
-		t.Fatalf("quota exhausted refresh dispatched a probe")
-	}
-	if err := f.repo.DB().Exec(`UPDATE user SET flow = 99999, flow_mib = 0, in_flow = 0 WHERE id = 2`).Error; err != nil {
-		t.Fatalf("restore user quota: %v", err)
-	}
-	restoredQuota := f.snapshot(t, f.aliceToken)
-	if got := snapshotResult(restoredQuota, f.aliceSegID); got == nil || got["status"] != "untested" {
-		t.Fatalf("restored quota must wait for fresh value, got %v", got)
+	if afterTraffic["revision"] != beforeTraffic["revision"] {
+		t.Fatalf("traffic totals changed snapshot revision")
 	}
 
 	// UDP-only segment never sends a TCP probe even when it is the only forward.
@@ -827,9 +811,7 @@ func TestLatencyConfigContractsAndAdminOnlyWrites(t *testing.T) {
 	router, r := setupContractRouter(t, "contract-jwt-secret")
 	now := time.Now().UnixMilli()
 	if err := r.DB().Exec(`
-		INSERT INTO user(id, user, pwd, role_id, exp_time, flow, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-		VALUES(2, 'cfg_user', '3c85cdebade1c51cf64ca9f3c09d182d', 1, 2727251700000, 99999, 0, 0, 1, 99999, ?, ?, 1)
-	`, now, now).Error; err != nil {
+		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'cfg_user','3c85cdebade1c51cf64ca9f3c09d182d',1,0,0,?,?,1)`, now, now).Error; err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
 	adminToken, _ := authtest.Session(r, 1, "contract-jwt-secret")

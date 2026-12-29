@@ -276,9 +276,7 @@ func seedBcryptUserWithStatus(t *testing.T, r *repo.Repository, id int64, userna
 		t.Fatalf("hash password: %v", err)
 	}
 	if err := r.DB().Exec(`
-		INSERT INTO user(id, user, pwd, role_id, exp_time, flow, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status, password_changed_at)
-		VALUES(?, ?, ?, 0, 2727251700000, 99999, 0, 0, 1, 99999, ?, ?, ?, ?)
-	`, id, username, hash, now, now, status, changedAt).Error; err != nil {
+		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status,password_changed_at) VALUES (?,?,?,0,0,0,?,?,?,?)`, id, username, hash, now, now, status, changedAt).Error; err != nil {
 		t.Fatalf("seed user %s: %v", username, err)
 	}
 	return changedAt

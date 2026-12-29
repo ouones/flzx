@@ -24,16 +24,12 @@ func TestForwardBatchRedeployReturnsFailureReasonsContract(t *testing.T) {
 	}
 
 	if err := repo.DB().Exec(`
-		INSERT INTO user(id, user, pwd, role_id, exp_time, flow, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-		VALUES(2, 'batch_redeploy_user', '3c85cdebade1c51cf64ca9f3c09d182d', 1, 2727251700000, 99999, 0, 0, 1, 99999, ?, ?, 1)
-	`, now, now).Error; err != nil {
+		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'batch_redeploy_user','3c85cdebade1c51cf64ca9f3c09d182d',1,0,0,?,?,1)`, now, now).Error; err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
 
 	if err := repo.DB().Exec(`
-		INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, "batch-redeploy-tunnel", 1.0, 1, 1, now, now, 1, nil, 0).Error; err != nil {
+		INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,?,?,?,?,?,?)`, "batch-redeploy-tunnel", 1, now, now, 1, nil, 0).Error; err != nil {
 		t.Fatalf("insert tunnel: %v", err)
 	}
 	tunnelID := mustLastInsertID(t, repo, "batch-redeploy-tunnel")
@@ -99,9 +95,7 @@ func TestTunnelBatchRedeployReturnsFailureReasonsContract(t *testing.T) {
 	}
 
 	if err := repo.DB().Exec(`
-		INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, "broken-redeploy-tunnel", 1.0, 1, 1, now, now, 1, nil, 0).Error; err != nil {
+		INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,?,?,?,?,?,?)`, "broken-redeploy-tunnel", 1, now, now, 1, nil, 0).Error; err != nil {
 		t.Fatalf("insert tunnel: %v", err)
 	}
 	tunnelID := mustLastInsertID(t, repo, "broken-redeploy-tunnel")

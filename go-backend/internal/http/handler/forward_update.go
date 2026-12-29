@@ -68,16 +68,16 @@ func (h *Handler) forwardUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	if tunnelID != forward.TunnelID {
 		if actorRole != 0 {
-			if err := h.checkUserForwardActionAllowed(actorUserID, actorRole, tunnelID, "迁移"); err != nil {
+			if err := h.checkForwardActionAllowed(actorUserID, actorRole, tunnelID, "迁移"); err != nil {
 				writeForwardError(w, "forward.update.migration", err)
 				return
 			}
 		}
-		if err := h.checkForwardMigrationOwner(h.repo, forward, tunnelID, 0); err != nil {
+		if err := h.checkForwardMigrationOwner(h.repo, forward, tunnelID); err != nil {
 			writeForwardError(w, "forward.update.owner", err)
 			return
 		}
-	} else if err := h.checkUserForwardActionAllowed(actorUserID, actorRole, tunnelID, "更新"); err != nil {
+	} else if err := h.checkForwardActionAllowed(actorUserID, actorRole, tunnelID, "更新"); err != nil {
 		writeForwardError(w, "forward.update.quota", err)
 		return
 	}
@@ -185,16 +185,13 @@ func (h *Handler) forwardUpdate(w http.ResponseWriter, r *http.Request) {
 		updateErr    error
 		oldLinks     []model.ForwardPortLink
 		oldLabels    []model.ForwardTargetLabel
-		slotReserved bool
 		portResToken uint64
 	)
 	defer func() {
 		if portResToken != 0 {
 			h.releaseForwardPorts(portResToken)
 		}
-		if slotReserved {
-			h.releaseTunnelSlot(forward.UserID, forward.TunnelID)
-		}
+
 	}()
 	func() {
 		h.forwardPortMu.Lock()
@@ -246,10 +243,6 @@ func (h *Handler) forwardUpdate(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		if tunnelChanged {
-			h.reserveTunnelSlot(forward.UserID, forward.TunnelID)
-			slotReserved = true
-		}
 	}()
 	if validation != nil {
 		writeForwardError(w, "forward.update.validate", validation)
@@ -261,7 +254,7 @@ func (h *Handler) forwardUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	warnings, err := h.deployForwardChange(forward, oldPorts, keptNodeIDs, removedNodeIDs)
 	if err != nil {
-		if rbErr := h.rollbackForwardMutationWithRelease(forward, oldPorts, oldLinks, oldLabels, &slotReserved, &portResToken); rbErr != nil {
+		if rbErr := h.rollbackForwardMutationWithRelease(forward, oldPorts, oldLinks, oldLabels, &portResToken); rbErr != nil {
 			log.Printf("forward.update rollback failed id=%d: deploy=%T rollback=%T", id, err, rbErr)
 			response.WriteJSON(w, response.Err(-2, "转发下发并回滚失败，请刷新并核对配置"))
 			return
@@ -342,7 +335,7 @@ func (h *Handler) saveForwardChange(old *forwardRecord, target int64, entries []
 			if current == nil || current.TunnelID != old.TunnelID || current.UserID != old.UserID {
 				return newForwardActionDeniedError("转发已变更，请刷新后重试")
 			}
-			if err := h.checkForwardMigrationOwner(tx, old, target, 0); err != nil {
+			if err := h.checkForwardMigrationOwner(tx, old, target); err != nil {
 				return err
 			}
 			if err := tx.QueueForwardMigration(old); err != nil {
@@ -415,26 +408,21 @@ func (h *Handler) migrateForward(id, actorID int64, role int, target int64) ([]s
 			}
 			return saveErr
 		}
-		h.reserveTunnelSlot(f.UserID, f.TunnelID)
 		return nil
 	}()
 	if err != nil {
 		return nil, err
 	}
-	reserved := true
 	defer func() {
 		if portResToken != 0 {
 			h.releaseForwardPorts(portResToken)
-		}
-		if reserved {
-			h.releaseTunnelSlot(f.UserID, f.TunnelID)
 		}
 	}()
 	oldNodes := forwardPortNodeIDs(ports)
 	removed := diffInt64s(oldNodes, nodes)
 	warnings, err := h.deployForwardChange(f, ports, diffInt64s(oldNodes, removed), removed)
 	if err != nil {
-		if rbErr := h.rollbackForwardMutationWithRelease(f, ports, oldLinks, oldLabels, &reserved, &portResToken); rbErr != nil {
+		if rbErr := h.rollbackForwardMutationWithRelease(f, ports, oldLinks, oldLabels, &portResToken); rbErr != nil {
 			return nil, fmt.Errorf("%w（回滚失败：%v）", err, rbErr)
 		}
 	}
@@ -475,21 +463,15 @@ func (h *Handler) deployForwardChange(old *forwardRecord, oldPorts []forwardPort
 }
 
 func (h *Handler) rollbackForwardMutation(oldForward *forwardRecord, oldPorts []forwardPortRecord) error {
-	return h.rollbackForwardMutationWithRelease(oldForward, oldPorts, nil, nil, nil, nil)
+	return h.rollbackForwardMutationWithRelease(oldForward, oldPorts, nil, nil, nil)
 }
 
-func (h *Handler) rollbackForwardMutationWithRelease(oldForward *forwardRecord, oldPorts []forwardPortRecord, oldLinks []model.ForwardPortLink, oldLabels []model.ForwardTargetLabel, slotReserved *bool, portResToken *uint64) error {
+func (h *Handler) rollbackForwardMutationWithRelease(oldForward *forwardRecord, oldPorts []forwardPortRecord, oldLinks []model.ForwardPortLink, oldLabels []model.ForwardTargetLabel, portResToken *uint64) error {
 	if h == nil || oldForward == nil || h.repo == nil {
 		if h != nil {
 			if portResToken != nil && *portResToken != 0 {
 				h.releaseForwardPorts(*portResToken)
 				*portResToken = 0
-			}
-			if oldForward != nil {
-				if slotReserved != nil && *slotReserved {
-					h.releaseTunnelSlot(oldForward.UserID, oldForward.TunnelID)
-					*slotReserved = false
-				}
 			}
 		}
 		return nil
@@ -504,10 +486,6 @@ func (h *Handler) rollbackForwardMutationWithRelease(oldForward *forwardRecord, 
 			if portResToken != nil && *portResToken != 0 {
 				h.releaseForwardPorts(*portResToken)
 				*portResToken = 0
-			}
-			if slotReserved != nil && *slotReserved {
-				h.releaseTunnelSlot(oldForward.UserID, oldForward.TunnelID)
-				*slotReserved = false
 			}
 		}()
 		h.forwardCleanupMu.Lock()

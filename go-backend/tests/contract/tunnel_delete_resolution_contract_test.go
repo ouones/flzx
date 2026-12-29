@@ -230,9 +230,7 @@ func seedTunnelDeleteTunnelWithNode(t *testing.T, repo *storeRepo.Repository, no
 	t.Helper()
 
 	if err := repo.DB().Exec(`
-		INSERT INTO tunnel(name, traffic_ratio, type, flow, status, created_time, updated_time, in_ip, inx, ip_preference)
-		VALUES(?, 1.0, 1, 1, 1, ?, ?, NULL, 0, '')
-	`, tunnelName, now, now).Error; err != nil {
+		INSERT INTO tunnel(name,type,status,created_time,updated_time,in_ip,inx,ip_preference) VALUES (?,1,1,?,?,NULL,0,'')`, tunnelName, now, now).Error; err != nil {
 		t.Fatalf("insert tunnel %s: %v", tunnelName, err)
 	}
 	tunnelID := mustLastInsertID(t, repo, tunnelName)

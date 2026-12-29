@@ -63,7 +63,7 @@ func TestApplyReceiptRequiresConfirmedCutover(t *testing.T) {
 				return reply
 			})
 			r := a.h.repo
-			mustWriteFixture(t, r.DB().Create(&model.PendingForwardCleanup{NodeID: 1, ForwardID: 31, PreviousUserID: 2, PreviousTunnelID: 10, PreviousUserTunnelID: 51, PreviousTrafficRatio: 1, PreviousTunnelFlow: 1}).Error)
+			mustWriteFixture(t, r.DB().Create(&model.PendingForwardCleanup{NodeID: 1, ForwardID: 31, PreviousUserID: 2, PreviousTunnelID: 10}).Error)
 			a.h.applyRealmCounters(1, "prev", []agentKernelCounter{auditCounter(31, 100)}, time.Now())
 			warnings, err := a.h.syncRealmNodes([]int64{1}, realmRenderOptions{})
 			bound, readErr := r.PendingMigrationBound(1)
@@ -107,7 +107,6 @@ func TestMissingSnapshotSurvivesStatusAndSettlesOnceOnRetry(t *testing.T) {
 	seedMigrationTarget(t, a, true)
 	r := a.h.repo
 	db := r.DB()
-	mustWriteFixture(t, db.Exec("UPDATE tunnel SET traffic_ratio=3 WHERE id=11").Error)
 	a.h.applyRealmCounters(1, "prev", []agentKernelCounter{auditCounter(31, 100)}, time.Now())
 	res := postJSON(t, router, tok, "/api/v1/forward/update", map[string]any{"id": 31, "tunnelId": 11, "inPort": 30001})
 	if res.Code != 0 {
@@ -140,11 +139,10 @@ func TestMissingSnapshotSurvivesStatusAndSettlesOnceOnRetry(t *testing.T) {
 	for range 2 {
 		a.h.applyRealmCounters(1, "prev", []agentKernelCounter{auditCounter(31, 1200)}, time.Now())
 	}
-	var old, next model.UserTunnel
-	mustWriteFixture(t, db.First(&old, 51).Error)
-	mustWriteFixture(t, db.First(&next, 52).Error)
-	if old.InFlow != 1000 || next.InFlow != 300 {
-		t.Fatalf("billed old=%d new=%d", old.InFlow, next.InFlow)
+	var f model.Forward
+	mustWriteFixture(t, db.First(&f, 31).Error)
+	if f.InFlow != 1100 || f.TunnelID != 11 {
+		t.Fatalf("migration cutover state: %+v", f)
 	}
 }
 
@@ -171,7 +169,7 @@ func TestSettlementPreservesNewerMigrationAndAgentError(t *testing.T) {
 	}
 }
 
-func TestAccountingBoundaryKeepsSourceTariff(t *testing.T) {
+func TestAccountingBoundaryKeepsCountersAcrossMigration(t *testing.T) {
 	for _, dest := range []string{"same entry", "offline destination"} {
 		t.Run(dest, func(t *testing.T) {
 			a, router, tok := setupForwardReconciliation(t, finalKernelResponse)
@@ -181,7 +179,6 @@ func TestAccountingBoundaryKeepsSourceTariff(t *testing.T) {
 				mustWriteFixture(t, db.Create(&model.Node{ID: 2, Name: "second", Secret: "second-test-node", ServerIP: "192.0.2.2", Port: "30000-30010"}).Error)
 				mustWriteFixture(t, db.Exec("UPDATE chain_tunnel SET node_id=2 WHERE tunnel_id=11").Error)
 			}
-			mustWriteFixture(t, db.Exec("UPDATE tunnel SET traffic_ratio=3 WHERE id=11").Error)
 			a.h.applyRealmCounters(1, "prev", []agentKernelCounter{auditCounter(31, 100)}, time.Now())
 			res := postJSON(t, router, tok, "/api/v1/forward/update", map[string]any{"id": 31, "tunnelId": 11, "inPort": 30001})
 			if res.Code != 0 {
@@ -191,17 +188,16 @@ func TestAccountingBoundaryKeepsSourceTariff(t *testing.T) {
 			if len(applies) == 0 || !strings.Contains(string(applies[0].Data), "snapshotCounters") {
 				t.Fatal("migration omitted counter snapshot request")
 			}
-			var old, next model.UserTunnel
-			mustWriteFixture(t, db.First(&old, 51).Error)
-			mustWriteFixture(t, db.First(&next, 52).Error)
-			if old.InFlow != 1000 || next.InFlow != 0 {
-				t.Fatalf("old=%d new=%d", old.InFlow, next.InFlow)
+			var f model.Forward
+			mustWriteFixture(t, db.First(&f, 31).Error)
+			if f.TunnelID != 11 || f.InFlow != 1000 {
+				t.Fatalf("migration cutover forward=%+v", f)
 			}
 			if dest == "same entry" {
 				a.h.applyRealmCounters(1, "prev", []agentKernelCounter{auditCounter(31, 1200)}, time.Now())
-				mustWriteFixture(t, db.First(&next, 52).Error)
-				if next.InFlow != 300 {
-					t.Fatalf("expected 3x after cutover, got %d", next.InFlow)
+				mustWriteFixture(t, db.First(&f, 31).Error)
+				if f.InFlow != 1100 {
+					t.Fatalf("expected real 1100 bytes after cutover, got %d", f.InFlow)
 				}
 			}
 		})
@@ -286,16 +282,15 @@ func TestRetiredReceiptDoesNotBlockCurrentGeneration(t *testing.T) {
 	}
 	var f model.Forward
 	mustWriteFixture(t, a.h.repo.DB().First(&f, 31).Error)
-	if f.InFlow != 260 || f.RawInFlow != 260 {
-		t.Fatalf("expected 260 bytes in current generation, got billed=%d raw=%d", f.InFlow, f.RawInFlow)
+	if f.InFlow != 260 {
+		t.Fatalf("expected 260 bytes in current generation, got %d", f.InFlow)
 	}
 }
 
-func TestForwardRealFlowIgnoresTunnelRatioAndResets(t *testing.T) {
-	for _, ratio := range []int64{0, 2} {
+func TestForwardRealFlowCountsImmediatelyAndResets(t *testing.T) {
+	{
 		a, _, _ := setupForwardReconciliation(t, nil)
 		db := a.h.repo.DB()
-		mustWriteFixture(t, db.Exec("UPDATE tunnel SET traffic_ratio=?, flow=2 WHERE id=10", ratio).Error)
 		for _, n := range []int64{100, 1100} {
 			a.h.applyRealmCounters(1, "prev", []agentKernelCounter{auditCounter(31, n)}, time.Now())
 		}
@@ -310,24 +305,24 @@ func TestForwardRealFlowIgnoresTunnelRatioAndResets(t *testing.T) {
 		if item == nil {
 			t.Fatal("missing forward")
 		}
-		if item["inFlow"] != int64(1000) || item["rawInFlow"] != int64(1000) {
-			t.Fatalf("ratio %d real upload should stay 1000, got in=%v raw=%v", ratio, item["inFlow"], item["rawInFlow"])
+		if item["inFlow"] != int64(1000) {
+			t.Fatalf("real upload should be 1000, got in=%v", item["inFlow"])
 		}
 		// The tunnel and entry server show the same real bytes, regardless of ratio.
 		var tun model.Tunnel
 		mustWriteFixture(t, db.First(&tun, 10).Error)
 		if tun.InFlow != 1000 {
-			t.Fatalf("ratio %d tunnel upload = %d, want 1000", ratio, tun.InFlow)
+			t.Fatalf("tunnel upload = %d, want 1000", tun.InFlow)
 		}
 		var node model.Node
 		mustWriteFixture(t, db.First(&node, 1).Error)
 		if node.InFlow != 1000 {
-			t.Fatalf("ratio %d node upload = %d, want 1000", ratio, node.InFlow)
+			t.Fatalf("node upload = %d, want 1000", node.InFlow)
 		}
 		mustWriteFixture(t, a.h.repo.ResetForwardFlow(31, time.Now().UnixMilli()))
 		var f model.Forward
 		mustWriteFixture(t, db.First(&f, 31).Error)
-		if f.InFlow != 0 || f.OutFlow != 0 || f.RawInFlow != 0 || f.Status != 1 {
+		if f.InFlow != 0 || f.OutFlow != 0 || f.Status != 1 {
 			t.Fatalf("reset should clear only forward totals and keep status: %+v", f)
 		}
 		if tun.InFlow != 1000 {
@@ -348,11 +343,9 @@ func TestForceDeleteSettlesFinalTrafficExactlyOnce(t *testing.T) {
 	}
 	db := a.h.repo.DB()
 	var u model.User
-	var g model.UserTunnel
 	mustWriteFixture(t, db.First(&u, 2).Error)
-	mustWriteFixture(t, db.First(&g, 51).Error)
-	if u.InFlow != 1000 || g.InFlow != 1000 {
-		t.Fatalf("user=%d grant=%d", u.InFlow, g.InFlow)
+	if u.InFlow != 1000 {
+		t.Fatalf("user=%d", u.InFlow)
 	}
 	for _, table := range []string{"forward", "nft_counter_state", "pending_forward_cleanup", "pending_kernel_settlement"} {
 		var count int64

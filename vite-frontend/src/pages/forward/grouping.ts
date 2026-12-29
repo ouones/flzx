@@ -67,22 +67,6 @@ export const compareForwardTunnelGroupKeyAsc = (
   return compareForwardTunnelNameAsc(a, b);
 };
 
-export const normalizeTunnelTrafficRatio = (value: unknown): number => {
-  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-    return value;
-  }
-
-  if (typeof value === "string") {
-    const parsed = Number(value);
-
-    if (Number.isFinite(parsed) && parsed > 0) {
-      return parsed;
-    }
-  }
-
-  return 1;
-};
-
 export const buildForwardGroupOrderLocalKey = (tokenUserId: number): string => {
   return `${FORWARD_GROUP_ORDER_LOCAL_STORAGE_PREFIX}:u:${tokenUserId}`;
 };
@@ -345,7 +329,6 @@ export const mapForwardApiItems = (items: ForwardApiItem[]): Forward[] => {
     name: forward.name,
     tunnelId: forward.tunnelId ?? 0,
     tunnelName: forward.tunnelName || "",
-    tunnelTrafficRatio: normalizeTunnelTrafficRatio(forward.tunnelTrafficRatio),
     inIp: forward.inIp || "",
     listenIp: forward.listenIp,
     inPort: forward.inPort ?? 0,
@@ -358,8 +341,6 @@ export const mapForwardApiItems = (items: ForwardApiItem[]): Forward[] => {
     status: typeof forward.status === "number" ? forward.status : 0,
     inFlow: forward.inFlow ?? 0,
     outFlow: forward.outFlow ?? 0,
-    rawInFlow: forward.rawInFlow,
-    rawOutFlow: forward.rawOutFlow,
     createdTime:
       typeof forward.createdTime === "string" ? forward.createdTime : "",
     updatedTime:

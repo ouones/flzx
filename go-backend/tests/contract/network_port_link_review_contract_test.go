@@ -40,9 +40,7 @@ func seedHiddenMatchingEntry(t *testing.T, f portLinkFixture, ip string, port in
 	}
 	nodeID := mustLastInsertID(t, f.repo, "hidden node")
 	if err := f.repo.DB().Exec(`
-		INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-		VALUES(?, 1.0, 1, 99999, ?, ?, 1, NULL, 0)
-	`, "hidden-tunnel-"+ip, now, now).Error; err != nil {
+		INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,1,?,?,1,NULL,0)`, "hidden-tunnel-"+ip, now, now).Error; err != nil {
 		t.Fatalf("insert hidden tunnel: %v", err)
 	}
 	tunnelID := mustLastInsertID(t, f.repo, "hidden tunnel")

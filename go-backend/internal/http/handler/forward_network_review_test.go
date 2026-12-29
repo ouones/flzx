@@ -69,9 +69,7 @@ func newAutoLatencyFixture(t *testing.T) *autoLatencyFixture {
 		t.Fatal(err)
 	}
 	if err := r.DB().Exec(`
-		INSERT INTO tunnel(id, name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-		VALUES(71, 'auto-tunnel', 1.0, 1, 1, ?, ?, 1, NULL, 0)
-	`, now, now).Error; err != nil {
+		INSERT INTO tunnel(id,name,type,created_time,updated_time,status,in_ip,inx) VALUES (71,'auto-tunnel',1,?,?,1,NULL,0)`, now, now).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := r.DB().Exec(`INSERT INTO chain_tunnel(tunnel_id, chain_type, node_id, port, strategy, inx, protocol) VALUES(71, '1', 70, NULL, 'round', 1, '')`).Error; err != nil {
@@ -419,7 +417,7 @@ func TestForwardListGeoHidesUnauthorizedManualCountries(t *testing.T) {
 	}
 }
 
-func TestNetworkSnapshotRevisionIgnoresSubThresholdTraffic(t *testing.T) {
+func TestNetworkSnapshotRevisionIgnoresTrafficAndQuotaColumns(t *testing.T) {
 	f := newNetworkDomainFixture(t)
 	f.addForward(2, "alice_domain", "revision rule", f.tunnelHK, "198.51.100.8:22001", f.nodeHK, 33001)
 	snapshot := func() map[string]interface{} {
@@ -433,29 +431,19 @@ func TestNetworkSnapshotRevisionIgnoresSubThresholdTraffic(t *testing.T) {
 	first := snapshot()
 	rev := first["revision"].(string)
 	f.exec(`UPDATE user SET in_flow = in_flow + 12345, out_flow = out_flow + 2345 WHERE id = 2`)
-	second := snapshot()
-	if second["revision"].(string) != rev {
-		t.Fatalf("sub-threshold user traffic changed revision")
+	if got := snapshot()["revision"].(string); got != rev {
+		t.Fatalf("user traffic changed revision: %s != %s", got, rev)
 	}
-	f.exec(`UPDATE user_tunnel SET in_flow = in_flow + 4321, out_flow = out_flow + 1234 WHERE user_id = 2 AND tunnel_id = ?`, f.tunnelHK)
-	third := snapshot()
-	if third["revision"].(string) != rev {
-		t.Fatalf("sub-threshold grant traffic changed revision")
+	// Grant status still affects authorization/visibility and therefore revision.
+	f.exec(`UPDATE user_tunnel SET status = 0 WHERE user_id = 2 AND tunnel_id = ?`, f.tunnelHK)
+	disabled := snapshot()
+	if disabled["revision"].(string) == rev {
+		t.Fatalf("grant disable must change revision")
 	}
-	f.exec(`UPDATE user_tunnel SET flow_mib = 1, in_flow = 1048576, out_flow = 0 WHERE user_id = 2 AND tunnel_id = ?`, f.tunnelHK)
-	overQuota := snapshot()
-	if overQuota["revision"].(string) == rev {
-		t.Fatalf("quota exhaustion must change revision")
-	}
-	f.exec(`UPDATE user_tunnel SET flow_mib = 0, flow = 99999, in_flow = 0, out_flow = 0 WHERE user_id = 2 AND tunnel_id = ?`, f.tunnelHK)
+	f.exec(`UPDATE user_tunnel SET status = 1 WHERE user_id = 2 AND tunnel_id = ?`, f.tunnelHK)
 	restored := snapshot()
-	if restored["revision"].(string) == overQuota["revision"].(string) {
-		t.Fatalf("quota restoration must change revision")
-	}
-	f.exec(`UPDATE user SET exp_time = 1 WHERE id = 2`)
-	expired := snapshot()
-	if expired["revision"].(string) == restored["revision"].(string) {
-		t.Fatalf("expiry status must change revision")
+	if restored["revision"].(string) == disabled["revision"].(string) {
+		t.Fatalf("grant restore must change revision")
 	}
 }
 

@@ -35,10 +35,9 @@ func (h *Handler) onNodeOnline(nodeID int64) {
 	}
 	defer h.finishNodeOnlineRedeploy(nodeID)
 
-	// Reconcile realm first, then settle any pending pause/resume overrides.
+	// Reconcile realm first, then settle any pending administrative pauses.
 	h.reconcileNodeKernels(nodeID)
 	h.retryPendingPauseForwards()
-	h.retryPendingResumeForwards()
 }
 
 func (h *Handler) startNodeOnlineRedeploy(nodeID int64, now time.Time) bool {

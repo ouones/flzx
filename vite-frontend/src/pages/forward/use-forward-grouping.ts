@@ -36,7 +36,6 @@ import {
   isSameGroupOrderMap,
   normalizeForwardTunnelName,
   normalizeForwardUserName,
-  normalizeTunnelTrafficRatio,
   parseGroupCollapsedMap,
   parseGroupOrderMap,
   parsePreferenceMap,
@@ -569,9 +568,6 @@ export function useForwardGrouping({
         existingGroup.tunnelMap.set(tunnelKey, {
           tunnelKey,
           tunnelName,
-          tunnelTrafficRatio: normalizeTunnelTrafficRatio(
-            forward.tunnelTrafficRatio,
-          ),
           items: [forward],
         });
 
@@ -585,16 +581,6 @@ export function useForwardGrouping({
         tunnelName !== UNCATEGORIZED_FORWARD_TUNNEL_NAME
       ) {
         existingTunnelGroup.tunnelName = tunnelName;
-      }
-
-      if (
-        normalizeTunnelTrafficRatio(existingTunnelGroup.tunnelTrafficRatio) ===
-          1 &&
-        normalizeTunnelTrafficRatio(forward.tunnelTrafficRatio) !== 1
-      ) {
-        existingTunnelGroup.tunnelTrafficRatio = normalizeTunnelTrafficRatio(
-          forward.tunnelTrafficRatio,
-        );
       }
     });
 

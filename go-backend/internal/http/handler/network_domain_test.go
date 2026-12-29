@@ -133,9 +133,7 @@ func newNetworkDomainFixture(t *testing.T) *networkDomainFixture {
 	f := &networkDomainFixture{t: t, router: router, h: h, secret: secret}
 
 	f.exec(`
-		INSERT INTO user(id, user, pwd, role_id, exp_time, flow, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-		VALUES(2, 'alice_domain', 'unused', 1, 2727251700000, 99999, 0, 0, 1, 99999, ?, ?, 1)
-	`, now, now)
+		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'alice_domain','unused',1,0,0,?,?,1)`, now, now)
 	var err error
 	f.adminToken, err = authtest.Session(r, 1, secret)
 	if err != nil {
@@ -161,9 +159,7 @@ func newNetworkDomainFixture(t *testing.T) *networkDomainFixture {
 
 	insertTunnel := func(name string, nodeID int64) int64 {
 		f.exec(`
-			INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-			VALUES(?, 1.0, 1, 99999, ?, ?, 1, NULL, 0)
-		`, name, now, now)
+			INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,1,?,?,1,NULL,0)`, name, now, now)
 		id := f.lastID()
 		f.exec(`INSERT INTO chain_tunnel(tunnel_id, chain_type, node_id, port, strategy, inx, protocol) VALUES(?, '1', ?, NULL, 'round', 1, '')`, id, nodeID)
 		return id
@@ -176,9 +172,7 @@ func newNetworkDomainFixture(t *testing.T) *networkDomainFixture {
 
 	for _, tunnelID := range []int64{f.tunnelHK, f.tunnelJP, f.tunnelUS} {
 		f.exec(`
-			INSERT INTO user_tunnel(user_id, tunnel_id, num, flow, in_flow, out_flow, flow_reset_time, exp_time, status)
-			VALUES(2, ?, 10, 99999, 0, 0, 1, 2727251700000, 1)
-		`, tunnelID)
+			INSERT INTO user_tunnel(user_id,tunnel_id,status) VALUES (2,?,1)`, tunnelID)
 	}
 	return f
 }

@@ -238,28 +238,24 @@ func TestForwardPortLinkStartupCleanupRemovesOnlyInvalidMarkers(t *testing.T) {
 	}
 }
 
-func TestForwardPortLinkMigrationAddsTableToExistingV12Database(t *testing.T) {
+func TestForwardPortLinkMissingTableRejectedIntact(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "upgrade.db")
 	r, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := seedPortLinkForward(t, r, "existing", "198.51.100.160:20001")
+	if err := r.DB().Create(&model.Forward{UserID: 1, UserName: "admin_user", Name: "existing", TunnelID: 1, RemoteAddr: "198.51.100.160:20001", Strategy: "round", CreatedTime: 1, UpdatedTime: 1, Status: 1}).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := r.DB().Exec("DROP TABLE forward_port_link").Error; err != nil {
 		t.Fatal(err)
 	}
 	r.Close()
-	r, err = Open(path)
-	if err != nil {
-		t.Fatalf("reopen existing v12 database: %v", err)
-	}
-	defer r.Close()
-	if !r.DB().Migrator().HasTable(&model.ForwardPortLink{}) {
-		t.Fatal("forward_port_link table missing after upgrade")
-	}
-	var name string
-	if err := r.DB().Raw("SELECT name FROM forward WHERE id = ?", f).Scan(&name).Error; err != nil || name != "existing" {
-		t.Fatalf("existing forward changed during upgrade: %q %v", name, err)
+	if other, err := Open(path); !errors.Is(err, ErrIncompatibleSchema) {
+		if other != nil {
+			_ = other.Close()
+		}
+		t.Fatalf("missing table database must be rejected intact: %v", err)
 	}
 }
 

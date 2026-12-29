@@ -25,8 +25,6 @@ export interface TunnelApiItem {
   name: string;
   type: number;
   status: number;
-  flow?: number;
-  trafficRatio?: number;
   inIp?: string;
   ipPreference?: string;
   inNodeId?: TunnelChainNodePayload[];
@@ -42,7 +40,6 @@ export interface ForwardApiItem {
   name: string;
   status: number;
   tunnelName?: string;
-  tunnelTrafficRatio?: number;
   inIp?: string;
   listenIp?: string;
   savePending?: boolean;
@@ -52,8 +49,6 @@ export interface ForwardApiItem {
   addressGeo?: Record<string, GeoLocation>;
   inFlow?: number;
   outFlow?: number;
-  rawInFlow?: number;
-  rawOutFlow?: number;
   userId?: number;
   tunnelId?: number;
   proxyProtocol?: number;
@@ -88,39 +83,18 @@ export interface UserTunnelPermissionApiItem {
   tunnelId: number;
   tunnelName: string;
   status: number;
-  flow: number;
-  flowMiB?: number;
-  flowLimitBytes?: number;
-  num: number;
   forwardCount?: number;
-  expTime: number;
-  flowResetTime: number;
-  inFlow: number;
-  outFlow: number;
-  tunnelFlow?: number;
-  overQuota?: boolean;
-  expired?: boolean;
   [key: string]: unknown;
 }
 
 export interface UserTunnelAssignPayload {
   userId: number;
   tunnelId: number;
-  flow: number;
-  flowMiB: number;
-  num: number;
-  expTime: number;
-  flowResetTime: number;
   status?: number;
 }
 
 export interface UserTunnelUpdatePayload {
   id: number;
-  flow: number;
-  flowMiB: number;
-  num: number;
-  expTime: number;
-  flowResetTime: number;
   status?: number;
 }
 
@@ -268,8 +242,6 @@ export interface TunnelMutationPayload {
   name?: string;
   type?: number;
   status?: number;
-  flow?: number;
-  trafficRatio?: number;
   inIp?: string;
   ipPreference?: string;
   inNodeId?: TunnelChainNodePayload[];

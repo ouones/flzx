@@ -64,7 +64,6 @@ func (h *Handler) latencySnapshotAccess(snapshot network.Snapshot, now time.Time
 			grants[key] = &grant
 		}
 	}
-	nowMs := now.UnixMilli()
 	for _, pair := range pairs {
 		owner := users[pair.userID]
 		if owner == nil || owner.Status != 1 {
@@ -77,7 +76,7 @@ func (h *Handler) latencySnapshotAccess(snapshot network.Snapshot, now time.Time
 				continue
 			}
 		}
-		if err := checkForwardRuntimeAccess(owner, grant, nowMs); err == nil {
+		if err := checkForwardRuntimeAccess(owner, grant); err == nil {
 			eligible[pair] = true
 		}
 	}

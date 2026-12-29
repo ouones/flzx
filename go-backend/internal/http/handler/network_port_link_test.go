@@ -218,9 +218,7 @@ func TestNetworkPortLinkConcurrentCreatesCannotCloseCycle(t *testing.T) {
 	h.wsServer = nil
 	now := time.Now().UnixMilli()
 	if err := r.DB().Exec(`
-		INSERT INTO user(id, user, pwd, role_id, exp_time, flow, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-		VALUES(2, 'alice', 'unused', 1, 2727251700000, 99999, 0, 0, 1, 99999, ?, ?, 1)
-	`, now, now).Error; err != nil {
+		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'alice','unused',1,0,0,?,?,1)`, now, now).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := r.SetUserMustChangePassword(1, false); err != nil {
@@ -242,9 +240,7 @@ func TestNetworkPortLinkConcurrentCreatesCannotCloseCycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := r.DB().Exec(`
-		INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-		VALUES('tunnel-a', 1.0, 1, 99999, ?, ?, 1, NULL, 0)
-	`, now, now).Error; err != nil {
+		INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES ('tunnel-a',1,?,?,1,NULL,0)`, now, now).Error; err != nil {
 		t.Fatal(err)
 	}
 	var tunnelA int64
@@ -255,9 +251,7 @@ func TestNetworkPortLinkConcurrentCreatesCannotCloseCycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := r.DB().Exec(`
-		INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-		VALUES('tunnel-b', 1.0, 1, 99999, ?, ?, 1, NULL, 0)
-	`, now, now).Error; err != nil {
+		INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES ('tunnel-b',1,?,?,1,NULL,0)`, now, now).Error; err != nil {
 		t.Fatal(err)
 	}
 	var tunnelB int64

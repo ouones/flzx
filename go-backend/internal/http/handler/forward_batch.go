@@ -107,9 +107,9 @@ func (h *Handler) forwardBatchResume(w http.ResponseWriter, r *http.Request) {
 				failures = appendBatchFailure(failures, id, forward.Name, errors.New("隧道已禁用，无法恢复转发"))
 				return
 			}
-			if quotaErr := h.checkUserForwardQuotaForResume(forward.UserID, actorRole, forward.TunnelID); quotaErr != nil {
+			if accessErr := h.checkForwardResumeAllowed(forward.UserID, actorRole, forward.TunnelID); accessErr != nil {
 				f++
-				failures = appendBatchFailure(failures, id, forward.Name, quotaErr)
+				failures = appendBatchFailure(failures, id, forward.Name, accessErr)
 				return
 			}
 			if err := h.applyManualForwardStatusChange(forward, 1, now); err != nil {
@@ -169,7 +169,7 @@ func (h *Handler) forwardBatchChangeTunnel(w http.ResponseWriter, r *http.Reques
 		response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
 		return
 	}
-	if err := h.checkUserForwardActionAllowed(actorUserID, actorRole, req.TargetTunnelID, "迁移"); err != nil {
+	if err := h.checkForwardActionAllowed(actorUserID, actorRole, req.TargetTunnelID, "迁移"); err != nil {
 		response.WriteJSON(w, response.ErrDefault(err.Error()))
 		return
 	}

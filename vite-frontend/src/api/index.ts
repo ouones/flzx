@@ -296,19 +296,11 @@ export interface UserApiItem {
   user: string;
   roleId: number;
   status: number;
-  expTime: number;
-  flow: number;
-  flowMiB: number;
-  flowLimitBytes: number;
   inFlow: number;
   outFlow: number;
-  flowResetTime: number;
-  num: number;
   forwardCount: number;
   tunnelIds: number[];
   createdTime: number;
-  overQuota: boolean;
-  expired: boolean;
 }
 
 export interface UserMutationPayload {
@@ -316,11 +308,6 @@ export interface UserMutationPayload {
   user: string;
   pwd?: string;
   status?: number;
-  expTime: number;
-  flow: number;
-  flowMiB: number;
-  flowResetTime: number;
-  num: number;
   tunnelIds?: number[];
 }
 
@@ -330,17 +317,9 @@ export interface UserPackageApiData {
     name: string;
     roleId: number;
     status: number;
-    expTime: number;
-    flow: number;
-    flowMiB: number;
-    flowLimitBytes: number;
     inFlow: number;
     outFlow: number;
-    flowResetTime: number;
-    num: number;
     forwardCount: number;
-    overQuota: boolean;
-    expired: boolean;
   };
   tunnels: UserTunnelApiItem[];
   tunnelPermissions?: UserTunnelPermissionApiItem[];
@@ -354,8 +333,6 @@ export const updateUser = (data: UserMutationPayload) =>
   Network.post("/user/update", data);
 export const deleteUser = (id: number) =>
   Network.post<{ warnings?: string[] } | null>("/user/delete", { id });
-export const resetUserFlow = (data: { id: number; type?: number }) =>
-  Network.post("/user/reset", data);
 export const getUserPackage = () =>
   Network.post<UserPackageApiData>("/user/package");
 export const getFlowStatistics = (data?: {
@@ -379,7 +356,6 @@ export interface TelegramAlerts {
   nodeRecovery: boolean;
   trafficAbnormal: boolean;
   realmFailure: boolean;
-  quotaExhausted: boolean;
 }
 
 export interface TelegramForm {

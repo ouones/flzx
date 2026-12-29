@@ -20,9 +20,7 @@ func TestNetworkSnapshotContractsCrossAccountAndSharedMerge(t *testing.T) {
 
 	insertUser := func(id int64, name string, roleID int) {
 		if err := r.DB().Exec(`
-			INSERT INTO user(id, user, pwd, role_id, exp_time, flow, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-			VALUES(?, ?, '3c85cdebade1c51cf64ca9f3c09d182d', ?, 2727251700000, 99999, 0, 0, 1, 99999, ?, ?, 1)
-		`, id, name, roleID, now, now).Error; err != nil {
+			INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (?,?,'3c85cdebade1c51cf64ca9f3c09d182d',?,0,0,?,?,1)`, id, name, roleID, now, now).Error; err != nil {
 			t.Fatalf("insert user %s: %v", name, err)
 		}
 	}
@@ -45,9 +43,7 @@ func TestNetworkSnapshotContractsCrossAccountAndSharedMerge(t *testing.T) {
 
 	insertTunnel := func(name string, entryNodeID int64) int64 {
 		if err := r.DB().Exec(`
-			INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-			VALUES(?, 1.0, 1, 99999, ?, ?, 1, NULL, 0)
-		`, name, now, now).Error; err != nil {
+			INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,1,?,?,1,NULL,0)`, name, now, now).Error; err != nil {
 			t.Fatalf("insert tunnel %s: %v", name, err)
 		}
 		id := mustLastInsertID(t, r, name)
@@ -208,7 +204,7 @@ func TestNetworkSnapshotMultiEntryRuleMatchesOnlySecondPort(t *testing.T) {
 	hkB := insertNode("hk-b2", "192.0.2.42")
 	upstream := insertNode("up", "203.0.113.41")
 
-	if err := r.DB().Exec(`INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx) VALUES('multi-entry', 1.0, 1, 99999, ?, ?, 1, NULL, 0)`, now, now).Error; err != nil {
+	if err := r.DB().Exec(`INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES ('multi-entry',1,?,?,1,NULL,0)`, now, now).Error; err != nil {
 		t.Fatal(err)
 	}
 	tunnelID := mustLastInsertID(t, r, "multi-entry")
@@ -217,7 +213,7 @@ func TestNetworkSnapshotMultiEntryRuleMatchesOnlySecondPort(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := r.DB().Exec(`INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx) VALUES('up-tunnel', 1.0, 1, 99999, ?, ?, 1, NULL, 0)`, now, now).Error; err != nil {
+	if err := r.DB().Exec(`INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES ('up-tunnel',1,?,?,1,NULL,0)`, now, now).Error; err != nil {
 		t.Fatal(err)
 	}
 	upTunnel := mustLastInsertID(t, r, "up-tunnel")

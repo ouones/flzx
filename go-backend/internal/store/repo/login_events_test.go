@@ -27,6 +27,16 @@ func TestLoginStatsUpgradeReadOnlyAndRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.Close()
+	if other, err := Open(path); !errors.Is(err, ErrIncompatibleSchema) {
+		if other != nil {
+			_ = other.Close()
+		}
+		t.Fatal("missing login_event table must be rejected intact")
+	}
+	// Fresh data directory provides login_event without migration.
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
 	r, err = Open(path)
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +76,7 @@ func TestLoginStatsUpgradeReadOnlyAndRetention(t *testing.T) {
 		t.Fatal("wrong retention", n, err)
 	}
 	var version model.SchemaVersion
-	if err = r.DB().First(&version).Error; err != nil || version.Version != 12 {
+	if err = r.DB().First(&version).Error; err != nil || version.Version != 13 {
 		t.Fatal("1.0.2 schema changed")
 	}
 	// A read-only copy can have URI metacharacters in the file name.

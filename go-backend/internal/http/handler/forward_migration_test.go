@@ -12,11 +12,11 @@ func seedMigrationTarget(t *testing.T, a *cleanupAgent, grant bool) {
 	t.Helper()
 	db := a.h.repo.DB()
 	rows := []any{
-		&model.Tunnel{ID: 11, Name: "target", Type: 1, TrafficRatio: 1, Flow: 1, Status: 1},
+		&model.Tunnel{ID: 11, Name: "target", Type: 1, Status: 1},
 		&model.ChainTunnel{TunnelID: 11, ChainType: "1", NodeID: 1},
 	}
 	if grant {
-		rows = append(rows, &model.UserTunnel{ID: 52, UserID: 2, TunnelID: 11, Status: 1, Num: 1})
+		rows = append(rows, &model.UserTunnel{ID: 52, UserID: 2, TunnelID: 11, Status: 1})
 	}
 	for _, row := range rows {
 		if err := db.Create(row).Error; err != nil {
@@ -56,7 +56,7 @@ func TestForwardMigrationRequiresOwnerGrant(t *testing.T) {
 	}
 }
 
-func TestForwardReplacePlansQuotaBeforeMoving(t *testing.T) {
+func TestForwardReplaceMigratesAllRulesWithoutQuotaLimits(t *testing.T) {
 	a, router, token := setupForwardReconciliation(t, nil)
 	seedMigrationTarget(t, a, true)
 	db := a.h.repo.DB()
@@ -73,8 +73,16 @@ func TestForwardReplacePlansQuotaBeforeMoving(t *testing.T) {
 		t.Fatal(previewErr)
 	}
 	res := postJSON(t, router, token, "/api/v1/tunnel/delete-with-forwards", map[string]any{"id": 10, "action": "replace", "targetTunnelId": 11, "previewVersion": preview.PreviewVersion})
-	if res.Code == 0 || len(a.commandsOfType("KernelApply")) != 0 {
-		t.Fatalf("started moving two rules with only one slot: %+v", res)
+	if res.Code != 0 {
+		t.Fatalf("replace should migrate both rules: %+v", res)
+	}
+	f1, err := a.h.getForwardRecord(31)
+	if err != nil || f1 == nil || f1.TunnelID != 11 {
+		t.Fatalf("first rule not migrated: %+v %v", f1, err)
+	}
+	f2, err := a.h.getForwardRecord(32)
+	if err != nil || f2 == nil || f2.TunnelID != 11 {
+		t.Fatalf("second rule not migrated: %+v %v", f2, err)
 	}
 }
 
@@ -143,9 +151,9 @@ func TestForwardMigrationRetryProtectsCurrentService(t *testing.T) {
 		db := a.h.repo.DB()
 		for _, row := range []any{
 			&model.Node{ID: 2, Name: "offline-target", Secret: "target-node-secret", ServerIP: "192.0.2.2", Port: "30000-30010"},
-			&model.Tunnel{ID: 11, Name: "target", Type: 1, TrafficRatio: 1, Flow: 1, Status: 1},
+			&model.Tunnel{ID: 11, Name: "target", Type: 1, Status: 1},
 			&model.ChainTunnel{TunnelID: 11, ChainType: "1", NodeID: 2},
-			&model.UserTunnel{ID: 52, UserID: 2, TunnelID: 11, Status: 1, Num: 1},
+			&model.UserTunnel{ID: 52, UserID: 2, TunnelID: 11, Status: 1},
 		} {
 			if err := db.Create(row).Error; err != nil {
 				t.Fatal(err)

@@ -25,8 +25,7 @@ func (r *Repository) NodeAccountingMetas(nodeID int64, ids []int64) (map[int64]F
 		}
 		for _, row := range old {
 			metas[row.ForwardID] = FlowUploadForwardMeta{
-				ForwardID: row.ForwardID, UserID: row.PreviousUserID, UserTunnelID: row.PreviousUserTunnelID,
-				TunnelID: row.PreviousTunnelID, TrafficRatio: row.PreviousTrafficRatio, TunnelFlow: row.PreviousTunnelFlow,
+				ForwardID: row.ForwardID, UserID: row.PreviousUserID, TunnelID: row.PreviousTunnelID,
 			}
 		}
 	}

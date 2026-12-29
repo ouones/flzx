@@ -90,7 +90,7 @@ func TestTelegramReportSnapshotAndScope(t *testing.T) {
 		return msg[0]
 	}
 	seed(&model.Tunnel{ID: 1, Name: "香港"})
-	seed(&model.Forward{ID: 1, Name: "主线", TunnelID: 1, UserID: 1, RawInFlow: 3 * mb, RawOutFlow: 2 * mb, InFlow: 10 * mb})
+	seed(&model.Forward{ID: 1, Name: "主线", TunnelID: 1, UserID: 1, InFlow: 5 * mb})
 	seed(&model.Forward{ID: 2, Name: "零流量", TunnelID: 1, UserID: 1})
 	seed(&model.StatisticsFlow{UserID: 1, CreatedTime: start.UnixMilli(), Flow: 2 * mb, TotalFlow: 100 * mb})
 	first := message()
@@ -98,7 +98,7 @@ func TestTelegramReportSnapshotAndScope(t *testing.T) {
 		t.Fatalf("single admin: %s", first)
 	}
 	seed(&model.User{ID: 2, RoleID: 1, User: "Alice"})
-	seed(&model.Forward{ID: 3, Name: "备用", TunnelID: 1, UserID: 2, RawOutFlow: mb, Status: 0})
+	seed(&model.Forward{ID: 3, Name: "备用", TunnelID: 1, UserID: 2, InFlow: mb, Status: 0})
 	for hour, usage := range map[int]int64{-1: 900, 0: 6, 22: 7, 24: 20, 32: 1, 33: 200} {
 		seed(&model.StatisticsFlow{UserID: 2, CreatedTime: start.Add(time.Duration(hour) * time.Hour).UnixMilli(), Flow: usage * mb})
 	}
@@ -120,7 +120,7 @@ func TestTelegramReportSnapshotAndScope(t *testing.T) {
 	}
 	report.Forwards = true
 	for i := 0; i < 5; i++ {
-		seed(&model.Forward{Name: "其他", TunnelID: 1, UserID: 1, RawOutFlow: 3 * mb})
+		seed(&model.Forward{Name: "其他", TunnelID: 1, UserID: 1, InFlow: 3 * mb})
 	}
 	if msg := message(); strings.Contains(msg, "备用") || strings.Count(msg, "其他") != 4 {
 		t.Fatal(msg)

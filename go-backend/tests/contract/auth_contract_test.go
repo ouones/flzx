@@ -96,9 +96,7 @@ func TestLoginCookieValidatesThroughRouter(t *testing.T) {
 func TestLegacyMD5PasswordIsRejectedOnLogin(t *testing.T) {
 	router, r := setupContractRouter(t, "contract-jwt-secret")
 	if err := r.DB().Exec(`
-		INSERT INTO user(id, user, pwd, role_id, exp_time, flow, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status, password_changed_at)
-		VALUES(9101, 'legacy-md5-user', '3c85cdebade1c51cf64ca9f3c09d182d', 0, 2727251700000, 99999, 0, 0, 1, 99999, 1, 1, 1, 1)
-	`).Error; err != nil {
+		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status,password_changed_at) VALUES (9101,'legacy-md5-user','3c85cdebade1c51cf64ca9f3c09d182d',0,0,0,1,1,1,1)`).Error; err != nil {
 		t.Fatalf("seed legacy md5 user: %v", err)
 	}
 

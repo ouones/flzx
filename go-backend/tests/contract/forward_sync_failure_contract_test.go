@@ -34,9 +34,7 @@ func TestForwardCreateRollbackWhenRealmDispatchReturnsAddressInUseContract(t *te
 
 	now := time.Now().UnixMilli()
 	if err := r.DB().Exec(`
-		INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, "addr-in-use-tunnel", 1.0, 1, 1, now, now, 1, nil, 0).Error; err != nil {
+		INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,?,?,?,?,?,?)`, "addr-in-use-tunnel", 1, now, now, 1, nil, 0).Error; err != nil {
 		t.Fatalf("insert tunnel: %v", err)
 	}
 	tunnelID := mustLastInsertID(t, r, "addr-in-use-tunnel")
@@ -104,16 +102,12 @@ func TestTunnelUpdateChangesEntryNodeAndCleansOldRealmRuntimeContract(t *testing
 
 	now := time.Now().UnixMilli()
 	if err := r.DB().Exec(`
-		INSERT INTO user(id, user, pwd, role_id, exp_time, flow, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-		VALUES(2, 'issue281_user', 'pwd', 1, 2727251700000, 99999, 0, 0, 1, 99999, ?, ?, 1)
-	`, now, now).Error; err != nil {
+		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'issue281_user','pwd',1,0,0,?,?,1)`, now, now).Error; err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
 
 	if err := r.DB().Exec(`
-		INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, "issue281-tunnel", 1.0, 1, 1, now, now, 1, nil, 0).Error; err != nil {
+		INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,?,?,?,?,?,?)`, "issue281-tunnel", 1, now, now, 1, nil, 0).Error; err != nil {
 		t.Fatalf("insert tunnel: %v", err)
 	}
 	tunnelID := mustLastInsertID(t, r, "issue281-tunnel")
@@ -138,7 +132,7 @@ func TestTunnelUpdateChangesEntryNodeAndCleansOldRealmRuntimeContract(t *testing
 	if err := r.DB().Exec(`INSERT INTO chain_tunnel(tunnel_id, chain_type, node_id, port, strategy, inx) VALUES(?, '1', ?, 51001, 'round', 1)`, tunnelID, oldEntryNodeID).Error; err != nil {
 		t.Fatalf("insert old entry chain_tunnel: %v", err)
 	}
-	if err := r.DB().Exec(`INSERT INTO user_tunnel(id, user_id, tunnel_id, num, flow, in_flow, out_flow, flow_reset_time, exp_time, status) VALUES(281, 2, ?, 999, 99999, 0, 0, 1, 2727251700000, 1)`, tunnelID).Error; err != nil {
+	if err := r.DB().Exec(`INSERT INTO user_tunnel(id,user_id,tunnel_id,status) VALUES (281,2,?,1)`, tunnelID).Error; err != nil {
 		t.Fatalf("insert user_tunnel: %v", err)
 	}
 	if err := r.DB().Exec(`
@@ -234,16 +228,12 @@ func TestTunnelUpdateEntryTransitionsCleanupRealmRuntimeContract(t *testing.T) {
 
 	now := time.Now().UnixMilli()
 	if err := r.DB().Exec(`
-		INSERT INTO user(id, user, pwd, role_id, exp_time, flow, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-		VALUES(2, 'issue281_transition_user', 'pwd', 1, 2727251700000, 99999, 0, 0, 1, 99999, ?, ?, 1)
-	`, now, now).Error; err != nil {
+		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'issue281_transition_user','pwd',1,0,0,?,?,1)`, now, now).Error; err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
 
 	if err := r.DB().Exec(`
-		INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, "issue281-transition-tunnel", 1.0, 1, 1, now, now, 1, nil, 0).Error; err != nil {
+		INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,?,?,?,?,?,?)`, "issue281-transition-tunnel", 1, now, now, 1, nil, 0).Error; err != nil {
 		t.Fatalf("insert tunnel: %v", err)
 	}
 	tunnelID := mustLastInsertID(t, r, "issue281-transition-tunnel")
@@ -269,7 +259,7 @@ func TestTunnelUpdateEntryTransitionsCleanupRealmRuntimeContract(t *testing.T) {
 	if err := r.DB().Exec(`INSERT INTO chain_tunnel(tunnel_id, chain_type, node_id, port, strategy, inx) VALUES(?, '1', ?, 54001, 'round', 1)`, tunnelID, entryA).Error; err != nil {
 		t.Fatalf("insert initial entry chain_tunnel: %v", err)
 	}
-	if err := r.DB().Exec(`INSERT INTO user_tunnel(id, user_id, tunnel_id, num, flow, in_flow, out_flow, flow_reset_time, exp_time, status) VALUES(282, 2, ?, 999, 99999, 0, 0, 1, 2727251700000, 1)`, tunnelID).Error; err != nil {
+	if err := r.DB().Exec(`INSERT INTO user_tunnel(id,user_id,tunnel_id,status) VALUES (282,2,?,1)`, tunnelID).Error; err != nil {
 		t.Fatalf("insert user_tunnel: %v", err)
 	}
 	if err := r.DB().Exec(`

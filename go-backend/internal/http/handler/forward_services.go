@@ -20,29 +20,18 @@ const (
 )
 
 // Check the rule owner's eligibility even when an administrator initiates a redeploy.
-func checkForwardRuntimeAccess(owner *model.User, grant *model.UserTunnel, now int64) error {
+func checkForwardRuntimeAccess(owner *model.User, grant *model.UserTunnel) error {
 	if owner == nil || owner.Status != 1 {
 		return newForwardActionDeniedError("转发所属账号已停用或不存在")
 	}
 	if owner.RoleID == 0 {
 		return nil
 	}
-	switch userPauseReason(owner, now) {
-	case model.ForwardPauseReasonExpired:
-		return newForwardActionDeniedError("账号中转已到期，无法下发转发")
-	case model.ForwardPauseReasonQuota:
-		return newForwardActionDeniedError("中转流量已用完，无法下发转发")
-	}
 	if grant == nil {
 		return newForwardActionDeniedError("转发所属用户没有该隧道的权限")
 	}
-	switch userTunnelPauseReason(grant, now) {
-	case model.ForwardPauseReasonDisabled:
+	if grant.Status != 1 {
 		return newForwardActionDeniedError("该隧道权限已禁用，无法下发转发")
-	case model.ForwardPauseReasonExpired:
-		return newForwardActionDeniedError("该隧道权限已到期，无法下发转发")
-	case model.ForwardPauseReasonQuota:
-		return newForwardActionDeniedError("该隧道流量已用完，无法下发转发")
 	}
 	return nil
 }
@@ -66,7 +55,7 @@ func (h *Handler) syncForwardServicesWithWarnings(forward *forwardRecord) ([]str
 				return nil, err
 			}
 		}
-		if err := checkForwardRuntimeAccess(owner, grant, time.Now().UnixMilli()); err != nil {
+		if err := checkForwardRuntimeAccess(owner, grant); err != nil {
 			return nil, err
 		}
 		if _, err := prepareForwardForRuntimeWithOwner(forward, owner, h.lookupForwardIPs); err != nil {
@@ -112,7 +101,7 @@ func (h *Handler) applyManualForwardStatusChange(forward *forwardRecord, targetS
 	}
 	appliedNodes, _, syncErr := h.syncRealmForwardControlNodes(cur, action, realmRenderOptions{requiredForwardID: cur.ID})
 	if syncErr != nil {
-		if rbErr := h.repo.RestoreForwardControlState(cur.ID, cur.Status, cur.PauseReason, cur.PausePending, cur.ResumePending, time.Now().UnixMilli()); rbErr != nil {
+		if rbErr := h.repo.RestoreForwardControlState(cur.ID, cur.Status, cur.PauseReason, cur.PausePending, time.Now().UnixMilli()); rbErr != nil {
 			log.Printf("rollback forward status failed forward=%d err=%v", cur.ID, rbErr)
 		}
 		if len(appliedNodes) > 0 {
@@ -149,7 +138,7 @@ func (h *Handler) deleteForwardWithControl(forward *forwardRecord) error {
 		snapshotCounters:  true,
 	})
 	if syncErr != nil {
-		if rbErr := h.repo.RestoreForwardControlState(cur.ID, cur.Status, cur.PauseReason, cur.PausePending, cur.ResumePending, time.Now().UnixMilli()); rbErr != nil {
+		if rbErr := h.repo.RestoreForwardControlState(cur.ID, cur.Status, cur.PauseReason, cur.PausePending, time.Now().UnixMilli()); rbErr != nil {
 			log.Printf("rollback forward delete marker failed forward=%d err=%v", cur.ID, rbErr)
 		}
 		if len(appliedNodes) > 0 {
@@ -160,7 +149,7 @@ func (h *Handler) deleteForwardWithControl(forward *forwardRecord) error {
 		return syncErr
 	}
 	if err := h.deleteForwardByIDSettled(cur.ID, settledNodes); err != nil {
-		if rbErr := h.repo.RestoreForwardControlState(cur.ID, cur.Status, cur.PauseReason, cur.PausePending, cur.ResumePending, time.Now().UnixMilli()); rbErr != nil {
+		if rbErr := h.repo.RestoreForwardControlState(cur.ID, cur.Status, cur.PauseReason, cur.PausePending, time.Now().UnixMilli()); rbErr != nil {
 			log.Printf("rollback forward delete marker after db error failed forward=%d err=%v", cur.ID, rbErr)
 		}
 		if len(appliedNodes) > 0 {

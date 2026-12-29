@@ -89,12 +89,10 @@ func (h *Handler) accountForwardCounterSamplesTx(nodeID int64, samples []forward
 		log.Printf("forward counter accounting skipped state advance op=unaccounted_delta node_id=%d forward_id=%d", nodeID, missingForwardID)
 		return flowUploadBatch{}, fmt.Errorf("unaccounted counter delta for forward %d", missingForwardID)
 	}
-	resets, err := h.repo.ApplyTrafficAccounting(batch.flowDeltas, newStates, now)
-	if err != nil {
+	if err := h.repo.ApplyTrafficAccounting(batch.flowDeltas, newStates, now); err != nil {
 		log.Printf("forward counter accounting failed op=accounting node_id=%d err=%v", nodeID, err)
 		return flowUploadBatch{}, err
 	}
-	batch.resets = resets
 	return batch, nil
 }
 
@@ -245,8 +243,7 @@ func buildNftCounterDeltas(nodeID int64, samples []forwardCounterSample, oldStat
 }
 
 // buildNftFlowUploadBatch records real upload/download bytes per forward and
-// entry node. Billed amounts are kept only for the legacy user settlement
-// counters; traffic statistics never read them.
+// entry node without any billing mode or ratio.
 func buildNftFlowUploadBatch(deltas []nftTrafficDelta, metas map[int64]repo.FlowUploadForwardMeta) flowUploadBatch {
 	batch := flowUploadBatch{
 		forwardTraffic: make(map[int64]tunnelTrafficDelta),
@@ -310,17 +307,13 @@ func buildNftFlowUploadBatch(deltas []nftTrafficDelta, metas map[int64]repo.Flow
 	for _, key := range nodeOrder {
 		meta := metas[key.forwardID]
 		raw := nodeDeltas[key]
-		billedIn, billedOut := calculateBilledFlow(raw.bytesIn, raw.bytesOut, meta.TunnelFlow, meta.TrafficRatio)
 		batch.flowDeltas = append(batch.flowDeltas, repo.FlowUploadCounterDelta{
-			ForwardID:     key.forwardID,
-			NodeID:        key.nodeID,
-			TunnelID:      meta.TunnelID,
-			UserID:        meta.UserID,
-			UserTunnelID:  meta.UserTunnelID,
-			InFlow:        raw.bytesIn,
-			OutFlow:       raw.bytesOut,
-			BilledInFlow:  billedIn,
-			BilledOutFlow: billedOut,
+			ForwardID: key.forwardID,
+			NodeID:    key.nodeID,
+			TunnelID:  meta.TunnelID,
+			UserID:    meta.UserID,
+			InFlow:    raw.bytesIn,
+			OutFlow:   raw.bytesOut,
 		})
 	}
 	return batch

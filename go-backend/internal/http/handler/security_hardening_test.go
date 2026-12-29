@@ -191,59 +191,38 @@ func TestCrossNodeTrafficCounterForgeryIgnored(t *testing.T) {
 	}
 }
 
-func TestExpiredOrOverQuotaUserBlockedFromUpdateAndDiagnose(t *testing.T) {
+func TestDisabledGrantBlocksUpdateAndDiagnose(t *testing.T) {
 	router, h, r, secret := setupUsersTestRouter(t)
 	now := time.Now().UnixMilli()
 
-	// Seed an expired user with a forward.
 	if err := r.DB().Exec(`
-		INSERT INTO user(id, user, pwd, role_id, exp_time, flow, flow_mib, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-		VALUES(10, 'expired_bob', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 1, ?, 10, 10240, 0, 0, 0, 5, ?, ?, 1)
-	`, now-60_000, now, now).Error; err != nil {
+		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status)
+		VALUES(10, 'bob', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 1, 0, 0, ?, ?, 1)
+	`, now, now).Error; err != nil {
 		t.Fatal(err)
 	}
 	nodeID := seedRelayTargetNode(t, r, "diag-node", "198.51.100.9")
 	tunnelID := seedTunnelForNftables(t, h, "diag-tunnel", nodeID)
-	if err := r.DB().Create(&model.UserTunnel{UserID: 10, TunnelID: tunnelID, Flow: 10, FlowMiB: 10240, Num: 5, Status: 1}).Error; err != nil {
+	if err := r.DB().Create(&model.UserTunnel{UserID: 10, TunnelID: tunnelID, Status: 0}).Error; err != nil {
 		t.Fatal(err)
 	}
-	fwdID, err := r.CreateForwardTx(10, "expired_bob", "bob-fwd", tunnelID, "192.0.2.10:443", "round", now, 1, []int64{nodeID}, 30001, "", 0, 0, 0)
+	fwdID, err := r.CreateForwardTx(10, "bob", "bob-fwd", tunnelID, "192.0.2.10:443", "round", now, 1, []int64{nodeID}, 30001, "", 0, 0, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-
 	userTok, err := authtest.Session(r, 10, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	redeploy := postJSON(t, router, userTok, "/api/v1/forward/batch-redeploy", map[string]any{"ids": []int64{fwdID}})
-	data, ok := redeploy.Data.(map[string]any)
-	if redeploy.Code != 0 || !ok || data["failCount"] != float64(1) || !strings.Contains(fmt.Sprint(data["failures"]), "到期") {
-		t.Fatalf("expired user redeploy: %+v", redeploy)
-	}
-	endpoints, ports, err := h.realmNodeEndpoints(nodeID, realmRenderOptions{})
-	if err != nil || len(endpoints) != 0 || len(ports) != 0 {
-		t.Fatalf("expired user remained in node config: %v %v %v", endpoints, ports, err)
-	}
 	updRes := postJSON(t, router, userTok, "/api/v1/forward/update", map[string]any{
-		"id":         fwdID,
-		"name":       "bob-fwd-2",
-		"tunnelId":   tunnelID,
-		"remoteAddr": "192.0.2.11:443",
+		"id": fwdID, "name": "bob-fwd-2", "tunnelId": tunnelID, "remoteAddr": "192.0.2.11:443",
 	})
-	if updRes.Code == 0 || !strings.Contains(updRes.Msg, "到期") {
-		t.Fatalf("expected expired user forward/update to be blocked, got %+v", updRes)
+	if updRes.Code == 0 || !strings.Contains(updRes.Msg, "权限已禁用") {
+		t.Fatalf("expected disabled grant forward/update blocked, got %+v", updRes)
 	}
-
 	diagRes := postJSON(t, router, userTok, "/api/v1/forward/diagnose", map[string]any{"forwardId": fwdID})
-	if diagRes.Code == 0 || !strings.Contains(diagRes.Msg, "到期") {
-		t.Fatalf("expected expired user forward/diagnose to be blocked, got %+v", diagRes)
-	}
-
-	streamRes := postJSON(t, router, userTok, "/api/v1/forward/diagnose/stream", map[string]any{"forwardId": fwdID})
-	if streamRes.Code == 0 || !strings.Contains(streamRes.Msg, "到期") {
-		t.Fatalf("expected expired user forward/diagnose/stream to be blocked, got %+v", streamRes)
+	if diagRes.Code == 0 || !strings.Contains(diagRes.Msg, "权限已禁用") {
+		t.Fatalf("expected disabled grant forward/diagnose blocked, got %+v", diagRes)
 	}
 }
 
@@ -264,18 +243,18 @@ func TestRealmRenderChecksOwnerAndGrantBeforeReconciliation(t *testing.T) {
 	}
 	check(true)
 	for _, entity := range []any{&model.User{ID: 2}, &model.UserTunnel{ID: 51}} {
-		for _, bad := range []map[string]any{
-			{"status": 0}, {"exp_time": 1}, {"flow_mib": 1, "in_flow": 1 << 20},
-		} {
-			if err := db.Model(entity).Updates(bad).Error; err != nil {
-				t.Fatal(err)
-			}
-			check(false)
-			if err := db.Model(entity).Updates(map[string]any{"status": 1, "exp_time": 0, "flow_mib": 0, "in_flow": 0}).Error; err != nil {
-				t.Fatal(err)
-			}
-			check(true)
+		if err := db.Model(entity).Update("status", 0).Error; err != nil {
+			t.Fatal(err)
 		}
+		check(false)
+		if err := db.Model(entity).Update("status", 1).Error; err != nil {
+			t.Fatal(err)
+		}
+		check(true)
+	}
+	// Legacy traffic/expiry columns no longer exist and cannot block rendering.
+	if db.Migrator().HasColumn(&model.User{}, "exp_time") || db.Migrator().HasColumn(&model.User{}, "flow") {
+		t.Fatal("legacy quota/expiry columns still exist on user")
 	}
 	if err := db.Delete(&model.UserTunnel{}, 51).Error; err != nil {
 		t.Fatal(err)

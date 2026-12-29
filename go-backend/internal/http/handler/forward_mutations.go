@@ -122,7 +122,7 @@ func (h *Handler) forwardCreate(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSON(w, response.ErrDefault("隧道ID不能为空"))
 		return
 	}
-	if err := h.checkUserForwardQuotaForCreate(userID, roleID, tunnelID); err != nil {
+	if err := h.checkForwardCreateAllowed(userID, roleID, tunnelID); err != nil {
 		writeForwardError(w, "forward.create.quota", err)
 		return
 	}
@@ -217,7 +217,7 @@ func (h *Handler) forwardCreate(w http.ResponseWriter, r *http.Request) {
 			validation = newForwardActionDeniedError("隧道不存在或已禁用")
 			return
 		}
-		if err := h.checkUserForwardQuotaForCreate(userID, roleID, tunnelID); err != nil {
+		if err := h.checkForwardCreateAllowed(userID, roleID, tunnelID); err != nil {
 			validation = err
 			return
 		}
@@ -414,7 +414,7 @@ func (h *Handler) forwardResume(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSON(w, response.ErrDefault("隧道已禁用，无法恢复转发"))
 		return
 	}
-	if err := h.checkUserForwardQuotaForResume(forward.UserID, actorRole, forward.TunnelID); err != nil {
+	if err := h.checkForwardResumeAllowed(forward.UserID, actorRole, forward.TunnelID); err != nil {
 		response.WriteJSON(w, response.ErrDefault(err.Error()))
 		return
 	}

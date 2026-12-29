@@ -186,35 +186,24 @@ func TestForwardTargetLabelStartupCleanupRemovesOnlyInvalidLabels(t *testing.T) 
 	}
 }
 
-func TestForwardTargetLabelMigrationAddsTableToExistingV12Database(t *testing.T) {
+func TestForwardTargetLabelMissingTableRejectedIntact(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "target-label-upgrade.db")
 	r, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := seedTargetLabelForward(t, r, "existing", "198.51.100.160:20001")
+	if err := r.DB().Create(&model.Forward{UserID: 1, UserName: "admin_user", Name: "existing", TunnelID: 1, RemoteAddr: "198.51.100.160:20001", Strategy: "round", CreatedTime: 1, UpdatedTime: 1, Status: 1}).Error; err != nil {
+		t.Fatal(err)
+	}
 	if err := r.DB().Exec("DROP TABLE forward_target_label").Error; err != nil {
 		t.Fatal(err)
 	}
 	r.Close()
-	r, err = Open(path)
-	if err != nil {
-		t.Fatalf("reopen existing v12 database: %v", err)
-	}
-	defer r.Close()
-	if !r.DB().Migrator().HasTable(&model.ForwardTargetLabel{}) {
-		t.Fatal("forward_target_label table missing after upgrade")
-	}
-	var name string
-	if err := r.DB().Raw("SELECT name FROM forward WHERE id = ?", f).Scan(&name).Error; err != nil || name != "existing" {
-		t.Fatalf("existing forward changed during upgrade: %q %v", name, err)
-	}
-	label := createTargetLabel(t, r, f, "198.51.100.160", 20001)
-	if label.ID <= 0 {
-		t.Fatal("new target label table is not writable after upgrade")
-	}
-	if err := r.CreateForwardTargetLabel(&model.ForwardTargetLabel{ForwardID: f, TargetHost: "198.51.100.160", TargetPort: 20001}); err == nil {
-		t.Fatal("target label unique index missing after upgrade")
+	if other, err := Open(path); !errors.Is(err, ErrIncompatibleSchema) {
+		if other != nil {
+			_ = other.Close()
+		}
+		t.Fatalf("missing table database must be rejected intact: %v", err)
 	}
 }
 

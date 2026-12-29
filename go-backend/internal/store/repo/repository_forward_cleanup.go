@@ -32,23 +32,20 @@ func (r *Repository) QueueForwardMigration(f *model.ForwardRecord) error {
 }
 
 // Capture ownership before the forward, tunnel or grant disappears. A
-// late sample can still credit the surviving user at the original tariff.
-// A never-deployed entry has no kernel, baseline or receipt to settle.
-// Keep its cleanup request without requiring an impossible accounting ACK.
+// late sample can still credit the surviving user. A never-deployed entry has
+// no kernel, baseline or receipt to settle. Keep its cleanup request without
+// requiring an impossible accounting ACK.
 func queueForwardAccountingTx(tx, ids *gorm.DB) error {
 	return tx.Exec(`
         INSERT INTO pending_forward_cleanup
-            (node_id, forward_id, previous_user_id, previous_user_tunnel_id,
-             previous_tunnel_id, previous_traffic_ratio, previous_tunnel_flow)
+            (node_id, forward_id, previous_user_id, previous_tunnel_id)
         SELECT DISTINCT p.node_id, f.id,
                CASE WHEN EXISTS (SELECT 1 FROM node_kernel k WHERE k.node_id=p.node_id)
                       OR EXISTS (SELECT 1 FROM nft_counter_state c WHERE c.node_id=p.node_id AND c.forward_id=f.id)
                       OR EXISTS (SELECT 1 FROM pending_kernel_settlement s WHERE s.node_id=p.node_id)
-                    THEN f.user_id ELSE 0 END, COALESCE(ut.id, 0),
-               f.tunnel_id, COALESCE(t.traffic_ratio, 1), COALESCE(t.flow, 1)
+                    THEN f.user_id ELSE 0 END,
+               f.tunnel_id
         FROM forward_port p JOIN forward f ON f.id = p.forward_id
-        LEFT JOIN tunnel t ON t.id = f.tunnel_id
-        LEFT JOIN user_tunnel ut ON ut.user_id = f.user_id AND ut.tunnel_id = f.tunnel_id
         WHERE f.id IN (?)`, ids).Error
 }
 
@@ -82,13 +79,9 @@ func queueUnsettledForwardAccountingTx(tx *gorm.DB, forwardID int64, settledNode
 	}
 	return tx.Exec(`
         INSERT INTO pending_forward_cleanup
-            (node_id, forward_id, previous_user_id, previous_user_tunnel_id,
-             previous_tunnel_id, previous_traffic_ratio, previous_tunnel_flow)
-        SELECT DISTINCT p.node_id, f.id, f.user_id, COALESCE(ut.id, 0),
-               f.tunnel_id, COALESCE(t.traffic_ratio, 1), COALESCE(t.flow, 1)
+            (node_id, forward_id, previous_user_id, previous_tunnel_id)
+        SELECT DISTINCT p.node_id, f.id, f.user_id, f.tunnel_id
         FROM forward_port p JOIN forward f ON f.id = p.forward_id
-        LEFT JOIN tunnel t ON t.id = f.tunnel_id
-        LEFT JOIN user_tunnel ut ON ut.user_id = f.user_id AND ut.tunnel_id = f.tunnel_id
         WHERE p.forward_id = ? AND (`+nodeCond+`)`, args...).Error
 }
 

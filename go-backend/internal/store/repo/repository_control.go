@@ -135,11 +135,9 @@ func (r *Repository) GetTunnelsByIDs(ids []int64) (map[int64]*model.TunnelRecord
 	for i := range rows {
 		t := rows[i]
 		out[t.ID] = &model.TunnelRecord{
-			ID:           t.ID,
-			Type:         t.Type,
-			Status:       t.Status,
-			Flow:         t.Flow,
-			TrafficRatio: t.TrafficRatio,
+			ID:     t.ID,
+			Type:   t.Type,
+			Status: t.Status,
 		}
 	}
 	return out, nil

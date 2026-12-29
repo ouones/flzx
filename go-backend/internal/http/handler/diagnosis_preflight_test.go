@@ -136,9 +136,7 @@ func TestDiagnosisNormalAndStreamReturnIdenticalAuthAndValidationErrors(t *testi
 		{11, "diag_bob"},
 	} {
 		if err := r.DB().Exec(`
-			INSERT INTO user(id, user, pwd, role_id, exp_time, flow, flow_mib, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-			VALUES(?, ?, '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 1, ?, 10, 10240, 0, 0, 0, 5, ?, ?, 1)
-		`, u.id, u.name, now+86_400_000, now, now).Error; err != nil {
+			INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (?,?,'$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy',1,0,0,?,?,1)`, u.id, u.name, now+86_400_000, now, now).Error; err != nil {
 			t.Fatalf("insert user %s: %v", u.name, err)
 		}
 	}
@@ -147,19 +145,19 @@ func TestDiagnosisNormalAndStreamReturnIdenticalAuthAndValidationErrors(t *testi
 	activeTunnelID := seedTunnelForNftables(t, h, "diag-r02-active", nodeID)
 
 	// Disabled tunnel (status=0).
-	disabledTunnel := model.Tunnel{Name: "diag-r02-disabled", Type: 1, Flow: 1, TrafficRatio: 1, Status: 0, CreatedTime: now, UpdatedTime: now}
+	disabledTunnel := model.Tunnel{Name: "diag-r02-disabled", Type: 1, Status: 0, CreatedTime: now, UpdatedTime: now}
 	if err := r.DB().Create(&disabledTunnel).Error; err != nil {
 		t.Fatal(err)
 	}
 
 	// Incomplete tunnel (active, but no chain_tunnel entries).
-	incompleteTunnel := model.Tunnel{Name: "diag-r02-incomplete", Type: 1, Flow: 1, TrafficRatio: 1, Status: 1, CreatedTime: now, UpdatedTime: now}
+	incompleteTunnel := model.Tunnel{Name: "diag-r02-incomplete", Type: 1, Status: 1, CreatedTime: now, UpdatedTime: now}
 	if err := r.DB().Create(&incompleteTunnel).Error; err != nil {
 		t.Fatal(err)
 	}
 
 	for _, tid := range []int64{activeTunnelID, disabledTunnel.ID, incompleteTunnel.ID} {
-		if err := r.DB().Create(&model.UserTunnel{UserID: 10, TunnelID: tid, Flow: 10, FlowMiB: 10240, Num: 5, Status: 1}).Error; err != nil {
+		if err := r.DB().Create(&model.UserTunnel{UserID: 10, TunnelID: tid, Status: 1}).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -260,14 +258,12 @@ func TestDiagnosisConcurrencyLimitAndSlotReleaseOnFailureAndCancel(t *testing.T)
 	now := time.Now().UnixMilli()
 
 	if err := r.DB().Exec(`
-		INSERT INTO user(id, user, pwd, role_id, exp_time, flow, flow_mib, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-		VALUES(20, 'diag_slot_user', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 1, ?, 10, 10240, 0, 0, 0, 5, ?, ?, 1)
-	`, now+86_400_000, now, now).Error; err != nil {
+		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (20,'diag_slot_user','$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy',1,0,0,?,?,1)`, now+86_400_000, now, now).Error; err != nil {
 		t.Fatal(err)
 	}
 	nodeID := seedRelayTargetNode(t, r, "diag-slot-node", "198.51.100.30")
 	tunnelID := seedTunnelForNftables(t, h, "diag-slot-tunnel", nodeID)
-	if err := r.DB().Create(&model.UserTunnel{UserID: 20, TunnelID: tunnelID, Flow: 10, FlowMiB: 10240, Num: 5, Status: 1}).Error; err != nil {
+	if err := r.DB().Create(&model.UserTunnel{UserID: 20, TunnelID: tunnelID, Status: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
 	fwdID, err := r.CreateForwardTx(20, "diag_slot_user", "slot-fwd", tunnelID, "192.0.2.30:443", "round", now, 1, []int64{nodeID}, 30006, "", 0, 0, 0)
@@ -390,14 +386,12 @@ func TestDiagnosisStorageErrorsAreSanitizedOnNormalAndStreamEndpoints(t *testing
 	now := time.Now().UnixMilli()
 
 	if err := r.DB().Exec(`
-		INSERT INTO user(id, user, pwd, role_id, exp_time, flow, flow_mib, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-		VALUES(30, 'diag_db_user', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy', 1, ?, 10, 10240, 0, 0, 0, 5, ?, ?, 1)
-	`, now+86_400_000, now, now).Error; err != nil {
+		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (30,'diag_db_user','$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy',1,0,0,?,?,1)`, now+86_400_000, now, now).Error; err != nil {
 		t.Fatal(err)
 	}
 	nodeID := seedRelayTargetNode(t, r, "diag-db-node", "198.51.100.40")
 	tunnelID := seedTunnelForNftables(t, h, "diag-db-tunnel", nodeID)
-	if err := r.DB().Create(&model.UserTunnel{UserID: 30, TunnelID: tunnelID, Flow: 10, FlowMiB: 10240, Num: 5, Status: 1}).Error; err != nil {
+	if err := r.DB().Create(&model.UserTunnel{UserID: 30, TunnelID: tunnelID, Status: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
 	fwdID, err := r.CreateForwardTx(30, "diag_db_user", "db-err-fwd", tunnelID, "192.0.2.40:443", "round", now, 1, []int64{nodeID}, 30009, "", 0, 0, 0)

@@ -6,10 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"math"
 	"math/big"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -21,65 +19,6 @@ import (
 	"gorm.io/gorm"
 )
 
-const (
-	tunnelFlowSingleDirection = 1
-	tunnelFlowBothDirections  = 2
-	maxTunnelTrafficRatio     = 100.0
-)
-
-func parseTunnelFlowBilling(req map[string]interface{}, defaultFlow int64, defaultRatio float64) (int64, float64, error) {
-	flow := defaultFlow
-	if flow != tunnelFlowSingleDirection && flow != tunnelFlowBothDirections {
-		flow = tunnelFlowSingleDirection
-	}
-	if rawFlow, exists := req["flow"]; exists && rawFlow != nil {
-		parsed := asInt64(rawFlow, -1)
-		if parsed != tunnelFlowSingleDirection && parsed != tunnelFlowBothDirections {
-			return 0, 0, errors.New("流量计算方式只能是单向(1)或双向(2)")
-		}
-		flow = parsed
-	}
-
-	ratio := defaultRatio
-	if math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio < 0 || ratio > maxTunnelTrafficRatio {
-		ratio = 1.0
-	}
-	if rawRatio, exists := req["trafficRatio"]; exists && rawRatio != nil {
-		parsed, ok := parseFloatValue(rawRatio)
-		if !ok || math.IsNaN(parsed) || math.IsInf(parsed, 0) || parsed < 0 || parsed > maxTunnelTrafficRatio {
-			return 0, 0, errors.New("流量倍率必须在 0–100 之间")
-		}
-		ratio = parsed
-	}
-
-	return flow, ratio, nil
-}
-
-func parseFloatValue(v interface{}) (float64, bool) {
-	switch t := v.(type) {
-	case float64:
-		return t, true
-	case float32:
-		return float64(t), true
-	case int:
-		return float64(t), true
-	case int64:
-		return float64(t), true
-	case string:
-		s := strings.TrimSpace(t)
-		if s == "" {
-			return 0, false
-		}
-		f, err := strconv.ParseFloat(s, 64)
-		if err != nil {
-			return 0, false
-		}
-		return f, true
-	default:
-		return 0, false
-	}
-}
-
 func (h *Handler) tunnelCreate(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		response.WriteJSON(w, response.ErrDefault("请求失败"))
@@ -88,11 +27,6 @@ func (h *Handler) tunnelCreate(w http.ResponseWriter, r *http.Request) {
 	var req map[string]interface{}
 	if err := decodeJSON(r.Body, &req); err != nil {
 		response.WriteJSON(w, response.ErrDefault("请求参数错误"))
-		return
-	}
-	flow, trafficRatio, err := parseTunnelFlowBilling(req, tunnelFlowSingleDirection, 1.0)
-	if err != nil {
-		response.WriteJSON(w, response.ErrDefault(err.Error()))
 		return
 	}
 	name := asString(req["name"])
@@ -138,7 +72,7 @@ func (h *Handler) tunnelCreate(w http.ResponseWriter, r *http.Request) {
 		inIP = buildTunnelInIP(runtimeState.InNodes, runtimeState.Nodes, ipPreference)
 	}
 
-	tunnelID, err := h.repo.CreateTunnelTx(tx, name, trafficRatio, flow, now, status, nullableText(inIP), inx, ipPreference)
+	tunnelID, err := h.repo.CreateTunnelTx(tx, name, now, status, nullableText(inIP), inx, ipPreference)
 	if err != nil {
 		response.WriteJSON(w, response.Err(-2, err.Error()))
 		return
@@ -206,12 +140,6 @@ func (h *Handler) tunnelUpdate(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSON(w, response.ErrDefault("隧道不存在"))
 		return
 	}
-	flow, trafficRatio, err := parseTunnelFlowBilling(req, oldTunnel.Flow, oldTunnel.TrafficRatio)
-	if err != nil {
-		response.WriteJSON(w, response.ErrDefault(err.Error()))
-		return
-	}
-
 	now := time.Now().UnixMilli()
 
 	// Check the complete request and known database constraints before changing
@@ -244,7 +172,7 @@ func (h *Handler) tunnelUpdate(w http.ResponseWriter, r *http.Request) {
 	inIp := buildTunnelInIP(runtimeState.InNodes, runtimeState.Nodes, ipPreference)
 
 	if err := h.repo.UpdateTunnelTx(validationTx, id, asString(req["name"]),
-		flow, trafficRatio, asInt(req["status"], 1),
+		asInt(req["status"], 1),
 		inIp, ipPreference, now); err != nil {
 		response.WriteJSON(w, response.Err(-2, err.Error()))
 		return
@@ -366,8 +294,6 @@ func (h *Handler) tunnelUpdate(w http.ResponseWriter, r *http.Request) {
 			tx,
 			id,
 			asString(req["name"]),
-			flow,
-			trafficRatio,
 			asInt(req["status"], 1),
 			inIp,
 			ipPreference,

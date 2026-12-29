@@ -18,7 +18,7 @@ func TestFlowStatisticsAdminAndUserPackage24hSeries(t *testing.T) {
 
 	now := time.Now()
 	nowMs := now.UnixMilli()
-	if err := r.DB().Exec(`INSERT INTO tunnel(name, type, flow, status, created_time, updated_time, inx) VALUES('T1', 1, 1, 1, ?, ?, 1)`, nowMs, nowMs).Error; err != nil {
+	if err := r.DB().Exec(`INSERT INTO tunnel(name,type,status,created_time,updated_time,inx) VALUES ('T1',1,1,?,?,1)`, nowMs, nowMs).Error; err != nil {
 		t.Fatalf("seed tunnel: %v", err)
 	}
 	tunnelID := mustLastInsertID(t, r, "tunnel")
@@ -58,14 +58,14 @@ func TestFlowStatisticsAdminAndUserPackage24hSeries(t *testing.T) {
 	if err := r.DB().Exec(`INSERT INTO forward(id, user_id, user_name, name, tunnel_id, remote_addr, strategy, created_time, updated_time, status, inx) VALUES(10, 1, 'admin', 'f', ?, '192.0.2.1:80', 'round', 1000, 1000, 1, 0)`, tunnelID).Error; err != nil {
 		t.Fatalf("seed forward: %v", err)
 	}
-	if _, err := r.ApplyTrafficAccounting([]repo.FlowUploadCounterDelta{
-		{ForwardID: 10, NodeID: 1, TunnelID: tunnelID, UserID: 1, InFlow: 1000, OutFlow: 2000, BilledInFlow: 1000, BilledOutFlow: 2000},
-		{UserID: alice.ID, InFlow: 500, OutFlow: 500, BilledInFlow: 500, BilledOutFlow: 500},
+	if err := r.ApplyTrafficAccounting([]repo.FlowUploadCounterDelta{
+		{ForwardID: 10, NodeID: 1, TunnelID: tunnelID, UserID: 1, InFlow: 1000, OutFlow: 2000},
+		{UserID: alice.ID, InFlow: 500, OutFlow: 500},
 	}, nil, twoHoursAgo); err != nil {
 		t.Fatalf("apply twoHoursAgo deltas: %v", err)
 	}
-	if _, err := r.ApplyTrafficAccounting([]repo.FlowUploadCounterDelta{
-		{UserID: alice.ID, InFlow: 1200, OutFlow: 800, BilledInFlow: 1200, BilledOutFlow: 800},
+	if err := r.ApplyTrafficAccounting([]repo.FlowUploadCounterDelta{
+		{UserID: alice.ID, InFlow: 1200, OutFlow: 800},
 	}, nil, now); err != nil {
 		t.Fatalf("apply current hour deltas: %v", err)
 	}

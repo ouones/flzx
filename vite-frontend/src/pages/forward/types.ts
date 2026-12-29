@@ -7,7 +7,6 @@ export interface Forward {
   name: string;
   tunnelId: number;
   tunnelName: string;
-  tunnelTrafficRatio?: number;
   inIp: string;
   listenIp?: string;
   inPort: number;
@@ -18,8 +17,6 @@ export interface Forward {
   status: number;
   inFlow: number;
   outFlow: number;
-  rawInFlow?: number;
-  rawOutFlow?: number;
   serviceRunning: boolean;
   createdTime: string;
   updatedTime?: number;
@@ -84,7 +81,6 @@ export interface ForwardUserGroup {
 export interface ForwardTunnelGroup {
   tunnelKey: string;
   tunnelName: string;
-  tunnelTrafficRatio?: number;
   items: Forward[];
 }
 

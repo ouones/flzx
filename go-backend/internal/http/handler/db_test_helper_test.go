@@ -259,7 +259,7 @@ func seedTunnelForNftables(t *testing.T, h *Handler, name string, nodeID int64) 
 	if tx.Error != nil {
 		t.Fatalf("begin tx: %v", tx.Error)
 	}
-	tunnelID, err := h.repo.CreateTunnelTx(tx, name, 1, 1, now, 1, nil, 1, "")
+	tunnelID, err := h.repo.CreateTunnelTx(tx, name, now, 1, nil, 1, "")
 	if err != nil {
 		_ = tx.Rollback().Error
 		t.Fatalf("create tunnel: %v", err)

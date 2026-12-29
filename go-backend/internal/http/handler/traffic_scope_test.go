@@ -21,8 +21,8 @@ func TestTrafficScopesExposedByListsAndStatisticsAPI(t *testing.T) {
 	statements := []string{
 		`INSERT INTO node(id, name, secret, server_ip, port, tcp_listen_addr, udp_listen_addr, created_time, updated_time, status) VALUES(1, 'node-a', 's1', '198.51.100.1', '30000-39999', '[::]', '[::]', ?, ?, 1)`,
 		`INSERT INTO node(id, name, secret, server_ip, port, tcp_listen_addr, udp_listen_addr, created_time, updated_time, status) VALUES(2, 'node-b', 's2', '198.51.100.2', '30000-39999', '[::]', '[::]', ?, ?, 1)`,
-		`INSERT INTO tunnel(id, name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx) VALUES(1, 'zero-ratio', 0, 1, 1, ?, ?, 1, NULL, 0)`,
-		`INSERT INTO tunnel(id, name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx) VALUES(2, 'triple-dual', 3, 1, 2, ?, ?, 1, NULL, 0)`,
+		`INSERT INTO tunnel(id,name,type,created_time,updated_time,status,in_ip,inx) VALUES (1,'zero-ratio',1,?,?,1,NULL,0)`,
+		`INSERT INTO tunnel(id,name,type,created_time,updated_time,status,in_ip,inx) VALUES (2,'triple-dual',1,?,?,1,NULL,0)`,
 		`INSERT INTO forward(id, user_id, user_name, name, tunnel_id, remote_addr, strategy, created_time, updated_time, status, inx) VALUES(20, 1, 'admin', 'f20', 1, '192.0.2.1:80', 'round', ?, ?, 1, 0)`,
 		`INSERT INTO forward(id, user_id, user_name, name, tunnel_id, remote_addr, strategy, created_time, updated_time, status, inx) VALUES(21, 1, 'admin', 'f21', 2, '192.0.2.2:80', 'round', ?, ?, 1, 1)`,
 		`INSERT INTO forward_port(forward_id, node_id, port) VALUES(20, 1, 30001)`,
@@ -34,10 +34,10 @@ func TestTrafficScopesExposedByListsAndStatisticsAPI(t *testing.T) {
 			t.Fatalf("seed: %v", err)
 		}
 	}
-	if _, err := r.ApplyTrafficAccounting([]repo.FlowUploadCounterDelta{
-		{ForwardID: 20, NodeID: 1, TunnelID: 1, InFlow: 300, OutFlow: 400, BilledInFlow: 0, BilledOutFlow: 0},
-		{ForwardID: 21, NodeID: 1, TunnelID: 2, InFlow: 50, OutFlow: 70, BilledInFlow: 300, BilledOutFlow: 420},
-		{ForwardID: 21, NodeID: 2, TunnelID: 2, InFlow: 10, OutFlow: 20, BilledInFlow: 60, BilledOutFlow: 120},
+	if err := r.ApplyTrafficAccounting([]repo.FlowUploadCounterDelta{
+		{ForwardID: 20, NodeID: 1, TunnelID: 1, InFlow: 300, OutFlow: 400},
+		{ForwardID: 21, NodeID: 1, TunnelID: 2, InFlow: 50, OutFlow: 70},
+		{ForwardID: 21, NodeID: 2, TunnelID: 2, InFlow: 10, OutFlow: 20},
 	}, nil, time.Now()); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -71,12 +71,16 @@ func TestTrafficScopesExposedByListsAndStatisticsAPI(t *testing.T) {
 	}
 	f20 := listItem("/api/v1/forward/list", 20)
 	f21 := listItem("/api/v1/forward/list", 21)
-	// Tunnel 1 has ratio 0 and tunnel 2 ratio 3 x dual: real bytes stay raw.
-	if f20["inFlow"] != float64(300) || f20["outFlow"] != float64(400) || f20["rawInFlow"] != float64(300) {
+	if f20["inFlow"] != float64(300) || f20["outFlow"] != float64(400) {
 		t.Fatalf("forward 20 traffic = %+v", f20)
 	}
-	if f21["inFlow"] != float64(60) || f21["outFlow"] != float64(90) || f21["rawOutFlow"] != float64(90) {
+	if f21["inFlow"] != float64(60) || f21["outFlow"] != float64(90) {
 		t.Fatalf("forward 21 traffic = %+v", f21)
+	}
+	for _, removed := range []string{"rawInFlow", "rawOutFlow", "tunnelTrafficRatio"} {
+		if _, ok := f20[removed]; ok {
+			t.Fatalf("forward/list still exposes %s: %+v", removed, f20)
+		}
 	}
 
 	series := func(body map[string]interface{}) (int64, int64, int) {
@@ -134,7 +138,7 @@ func TestManualResetsPerScopeKeepStatusAndHistory(t *testing.T) {
 	for _, statement := range []string{
 		`INSERT INTO node(id, name, secret, server_ip, port, tcp_listen_addr, udp_listen_addr, created_time, updated_time, status) VALUES(1, 'node-a', 's1', '198.51.100.1', '30000-39999', '[::]', '[::]', 1000, 1000, 1)`,
 		`INSERT INTO node(id, name, secret, server_ip, port, tcp_listen_addr, udp_listen_addr, created_time, updated_time, status) VALUES(2, 'node-b', 's2', '198.51.100.2', '30000-39999', '[::]', '[::]', 1000, 1000, 1)`,
-		`INSERT INTO tunnel(id, name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx) VALUES(1, 't1', 1, 1, 1, 1000, 1000, 1, NULL, 0)`,
+		`INSERT INTO tunnel(id,name,type,created_time,updated_time,status,in_ip,inx) VALUES (1,'t1',1,1000,1000,1,NULL,0)`,
 		`INSERT INTO forward(id, user_id, user_name, name, tunnel_id, remote_addr, strategy, created_time, updated_time, status, inx) VALUES(20, 1, 'admin', 'f20', 1, '192.0.2.1:80', 'round', 1000, 1000, 1, 0)`,
 		`INSERT INTO forward(id, user_id, user_name, name, tunnel_id, remote_addr, strategy, created_time, updated_time, status, inx) VALUES(21, 1, 'admin', 'f21', 1, '192.0.2.1:81', 'round', 1000, 1000, 1, 1)`,
 		`INSERT INTO forward_port(forward_id, node_id, port) VALUES(20, 1, 30001)`,
@@ -144,9 +148,9 @@ func TestManualResetsPerScopeKeepStatusAndHistory(t *testing.T) {
 			t.Fatalf("seed: %v", err)
 		}
 	}
-	if _, err := r.ApplyTrafficAccounting([]repo.FlowUploadCounterDelta{
-		{ForwardID: 20, NodeID: 1, TunnelID: 1, InFlow: 100, OutFlow: 200, BilledInFlow: 100, BilledOutFlow: 200},
-		{ForwardID: 21, NodeID: 2, TunnelID: 1, InFlow: 300, OutFlow: 400, BilledInFlow: 300, BilledOutFlow: 400},
+	if err := r.ApplyTrafficAccounting([]repo.FlowUploadCounterDelta{
+		{ForwardID: 20, NodeID: 1, TunnelID: 1, InFlow: 100, OutFlow: 200},
+		{ForwardID: 21, NodeID: 2, TunnelID: 1, InFlow: 300, OutFlow: 400},
 	}, nil, now); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -207,7 +211,7 @@ func TestManualResetsPerScopeKeepStatusAndHistory(t *testing.T) {
 		}
 	}
 	// Non-admin user is denied by the middleware allowlist.
-	if err := r.DB().Exec(`INSERT INTO user(id, user, pwd, role_id, exp_time, flow, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status) VALUES(5, 'bob', 'pwd', 1, 0, 100, 0, 0, 0, 10, 1000, 1000, 1)`).Error; err != nil {
+	if err := r.DB().Exec(`INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (5,'bob','pwd',1,0,0,1000,1000,1)`).Error; err != nil {
 		t.Fatal(err)
 	}
 	userToken, err := authtest.Session(r, 5, secret)
@@ -224,9 +228,6 @@ func TestManualResetsPerScopeKeepStatusAndHistory(t *testing.T) {
 func TestRepeatedNodeReportingDoesNotDoubleCountScopes(t *testing.T) {
 	a, _, _ := setupForwardReconciliation(t, nil)
 	db := a.h.repo.DB()
-	if err := db.Exec("UPDATE tunnel SET traffic_ratio=2, flow=2 WHERE id=10").Error; err != nil {
-		t.Fatal(err)
-	}
 	counters := []agentKernelCounter{
 		{InboundID: kernel.RealmCounterID(31), Proto: "tcp", Dir: "in", Bytes: 1000},
 		{InboundID: kernel.RealmCounterID(31), Proto: "tcp", Dir: "out", Bytes: 2000},
@@ -241,9 +242,9 @@ func TestRepeatedNodeReportingDoesNotDoubleCountScopes(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		a.h.applyRealmCounters(1, "e1", grown, time.Now().Add(time.Duration(i)*time.Second))
 	}
-	// Real bytes are 1500 upload / 3000 download in every scope, not scaled 2x2.
+	// Real bytes are 1500 upload / 3000 download in every scope.
 	var f model.Forward
-	if err := db.First(&f, 31).Error; err != nil || f.InFlow != 1500 || f.OutFlow != 3000 || f.RawInFlow != 1500 || f.RawOutFlow != 3000 {
+	if err := db.First(&f, 31).Error; err != nil || f.InFlow != 1500 || f.OutFlow != 3000 {
 		t.Fatalf("forward real bytes: %+v %v", f, err)
 	}
 	var node model.Node
@@ -254,10 +255,10 @@ func TestRepeatedNodeReportingDoesNotDoubleCountScopes(t *testing.T) {
 	if err := db.First(&tun, 10).Error; err != nil || tun.InFlow != 1500 || tun.OutFlow != 3000 {
 		t.Fatalf("tunnel real bytes: %+v %v", tun, err)
 	}
-	// Legacy user settlement still uses the 2x ratio and dual mode.
+	// User totals record real bytes without ratio or direction multipliers.
 	var u model.User
-	if err := db.First(&u, 2).Error; err != nil || u.InFlow != 6000 || u.OutFlow != 12000 {
-		t.Fatalf("user billed bytes: %+v %v", u, err)
+	if err := db.First(&u, 2).Error; err != nil || u.InFlow != 1500 || u.OutFlow != 3000 {
+		t.Fatalf("user real bytes: %+v %v", u, err)
 	}
 	rows, err := a.h.repo.ListTrafficFlowsSince("global", 0, 0)
 	if err != nil || len(rows) != 1 || rows[0].InFlow != 1500 || rows[0].OutFlow != 3000 {

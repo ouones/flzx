@@ -2,10 +2,8 @@ package repo
 
 import (
 	"errors"
-	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"go-backend/internal/store/model"
 )
@@ -110,7 +108,7 @@ func (r *Repository) GetUserPackageTunnels(userID int64) ([]model.UserTunnelDeta
 	}
 	var items []model.UserTunnelDetail
 	err := r.db.Model(&model.UserTunnel{}).
-		Select("user_tunnel.id, user_tunnel.user_id, user_tunnel.tunnel_id, tunnel.name AS tunnel_name, user_tunnel.status, tunnel.flow AS tunnel_flow, user_tunnel.flow, user_tunnel.flow_mib, user_tunnel.in_flow, user_tunnel.out_flow, user_tunnel.num, user_tunnel.flow_reset_time, user_tunnel.exp_time").
+		Select("user_tunnel.id, user_tunnel.user_id, user_tunnel.tunnel_id, tunnel.name AS tunnel_name, user_tunnel.status").
 		Joins("LEFT JOIN tunnel ON tunnel.id = user_tunnel.tunnel_id").
 		Where("user_tunnel.user_id = ?", userID).
 		Order("user_tunnel.id ASC").
@@ -155,9 +153,7 @@ func (r *Repository) UpdateUserTunnel(grant *model.UserTunnel) error {
 	if err := r.ensureReady(); err != nil {
 		return err
 	}
-	return r.db.Model(grant).
-		Select("flow", "flow_mib", "flow_reset_time", "exp_time", "num", "status").
-		Updates(grant).Error
+	return r.db.Model(grant).Select("status").Updates(grant).Error
 }
 
 func (r *Repository) DeleteUserTunnel(id int64) error {
@@ -177,17 +173,6 @@ func (r *Repository) DeleteUserTunnel(id int64) error {
 		}
 		return tx.Delete(&grant).Error
 	})
-}
-
-func (r *Repository) ResetUserTunnelFlow(id int64, now int64) error {
-	if err := r.ensureReady(); err != nil {
-		return err
-	}
-	return r.db.Model(&model.UserTunnel{}).Where("id = ?", id).Updates(map[string]interface{}{
-		"in_flow":       0,
-		"out_flow":      0,
-		"flow_reset_at": now,
-	}).Error
 }
 
 func (r *Repository) CountForwardsByUserAndTunnel(userID, tunnelID int64) (int64, error) {
@@ -224,41 +209,6 @@ func (r *Repository) CountForwardsByUserTunnelMap(userID int64) (map[int64]int64
 	return out, nil
 }
 
-func (r *Repository) ListQuotaPausedForwardsByUserTunnel(userID, tunnelID int64) ([]model.ForwardRecord, error) {
-	if err := r.ensureReady(); err != nil {
-		return nil, err
-	}
-	var rows []model.Forward
-	query := r.db.Where("user_id = ? AND pause_reason = ? AND (status = 0 OR pause_pending = 1)", userID, model.ForwardPauseReasonQuota)
-	if tunnelID != 0 {
-		query = query.Where("tunnel_id = ?", tunnelID)
-	}
-	if err := query.Order("id ASC").Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	return forwardRecordsFromModels(rows), nil
-}
-
-// QueueExpiredForwardResumes runs in the renewal transaction. The caller
-// rechecks both account and grant limits before applying changes to nodes.
-func (r *Repository) QueueExpiredForwardResumes(userID, tunnelID, now int64) ([]model.ForwardRecord, error) {
-	if err := r.ensureReady(); err != nil {
-		return nil, err
-	}
-	var rows []model.Forward
-	query := r.db.Model(&rows).Clauses(clause.Returning{}).
-		Where("user_id = ? AND pause_reason = ? AND (status = 0 OR pause_pending = 1)", userID, model.ForwardPauseReasonExpired)
-	if tunnelID != 0 {
-		query = query.Where("tunnel_id = ?", tunnelID)
-	}
-	if err := query.Updates(map[string]any{
-		"status": 0, "pause_pending": 0, "resume_pending": 1, "updated_time": now,
-	}).Error; err != nil {
-		return nil, err
-	}
-	return forwardRecordsFromModels(rows), nil
-}
-
 func (r *Repository) ListPendingPauseForwards() ([]model.ForwardRecord, error) {
 	if err := r.ensureReady(); err != nil {
 		return nil, err
@@ -268,35 +218,6 @@ func (r *Repository) ListPendingPauseForwards() ([]model.ForwardRecord, error) {
 		return nil, err
 	}
 	return forwardRecordsFromModels(rows), nil
-}
-
-func (r *Repository) ListPendingResumeForwards() ([]model.ForwardRecord, error) {
-	if err := r.ensureReady(); err != nil {
-		return nil, err
-	}
-	var rows []model.Forward
-	reasons := []string{model.ForwardPauseReasonQuota, model.ForwardPauseReasonExpired}
-	if err := r.db.Where("status = 0 AND resume_pending = 1 AND pause_reason IN ?", reasons).Order("id ASC").Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	return forwardRecordsFromModels(rows), nil
-}
-
-func (r *Repository) ListExpiredUserTunnelsWithActiveForwards(nowMs int64) ([]model.ExpiredUserTunnel, error) {
-	if err := r.ensureReady(); err != nil {
-		return nil, err
-	}
-	var rows []model.ExpiredUserTunnel
-	err := r.db.Model(&model.UserTunnel{}).
-		Select("DISTINCT user_tunnel.id, user_tunnel.user_id, user_tunnel.tunnel_id, user_tunnel.status").
-		Joins("INNER JOIN \"user\" ON \"user\".id = user_tunnel.user_id AND \"user\".role_id != 0").
-		Joins("INNER JOIN forward ON forward.user_id = user_tunnel.user_id AND forward.tunnel_id = user_tunnel.tunnel_id AND (forward.status = 1 OR forward.resume_pending = 1)").
-		Where("(user_tunnel.exp_time > 0 AND user_tunnel.exp_time <= ?) OR user_tunnel.status != 1", nowMs).
-		Find(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	return rows, nil
 }
 
 func (r *Repository) ListUsers() ([]model.User, error) {
@@ -313,19 +234,14 @@ func (r *Repository) ListUsers() ([]model.User, error) {
 	return users, nil
 }
 
-func (r *Repository) UpdateUser(id int64, username, pwdHash string, expTime, flow, flowMiB, flowResetTime int64, num, status int, now int64) error {
+func (r *Repository) UpdateUser(id int64, username, pwdHash string, status int, now int64) error {
 	if err := r.ensureReady(); err != nil {
 		return err
 	}
 	updates := map[string]interface{}{
-		"user":            username,
-		"exp_time":        expTime,
-		"flow":            flow,
-		"flow_mib":        flowMiB,
-		"flow_reset_time": flowResetTime,
-		"num":             num,
-		"status":          status,
-		"updated_time":    now,
+		"user":         username,
+		"status":       status,
+		"updated_time": now,
 	}
 	if status != 1 {
 		updates["password_changed_at"] = nextCredentialVersion(now)
@@ -347,18 +263,6 @@ func (r *Repository) UpdateUser(id int64, username, pwdHash string, expTime, flo
 	})
 }
 
-func (r *Repository) ResetUserFlow(id int64, now int64) error {
-	if err := r.ensureReady(); err != nil {
-		return err
-	}
-	return r.db.Model(&model.User{}).Where("id = ?", id).Updates(map[string]interface{}{
-		"in_flow":       0,
-		"out_flow":      0,
-		"flow_reset_at": now,
-		"updated_time":  now,
-	}).Error
-}
-
 // DeleteUserCascade returns only this user's affected nodes, for dispatch
 // after commit. Keep port snapshots, accounting and the user in one transaction.
 func (r *Repository) DeleteUserCascade(id int64) ([]int64, error) {
@@ -374,9 +278,6 @@ func (r *Repository) DeleteUserCascade(id int64) ([]int64, error) {
 			return err
 		}
 		if err := queueForwardCleanupTx(tx, ids); err != nil {
-			return err
-		}
-		if err := tx.Model(&model.PendingForwardCleanup{}).Where("previous_user_id = ?", id).Update("previous_user_id", 0).Error; err != nil {
 			return err
 		}
 		if err := deleteForwardRowsTx(tx, owned); err != nil {
@@ -482,12 +383,6 @@ func (r *Repository) ReplaceUserTunnels(userID int64, tunnelIDs []int64) error {
 				if err := queueForwardAccountingTx(tx, ids); err != nil {
 					return err
 				}
-				if err := tx.Model(&model.Forward{}).
-					Where("tunnel_id = ? AND user_id = ? AND (status = 1 OR pause_pending <> 0 OR resume_pending <> 0)", ut.TunnelID, userID).
-					Updates(map[string]any{"status": 0, "pause_reason": model.ForwardPauseReasonDisabled,
-						"pause_pending": 0, "resume_pending": 0, "updated_time": time.Now().UnixMilli()}).Error; err != nil {
-					return err
-				}
 				if err := tx.Where("id = ?", ut.ID).Delete(&model.UserTunnel{}).Error; err != nil {
 					return err
 				}
@@ -510,16 +405,9 @@ func (r *Repository) ReplaceUserTunnels(userID int64, tunnelIDs []int64) error {
 		}
 		for _, tid := range toAdd {
 			row := model.UserTunnel{
-				UserID:        userID,
-				TunnelID:      tid,
-				Num:           0,
-				Flow:          0,
-				FlowMiB:       0,
-				InFlow:        0,
-				OutFlow:       0,
-				FlowResetTime: 0,
-				ExpTime:       0,
-				Status:        1,
+				UserID:   userID,
+				TunnelID: tid,
+				Status:   1,
 			}
 			if err := tx.Create(&row).Error; err != nil {
 				return err
@@ -551,7 +439,6 @@ func mapForwardToRecord(f model.Forward) model.ForwardRecord {
 		Status:               f.Status,
 		PauseReason:          f.PauseReason,
 		PausePending:         f.PausePending,
-		ResumePending:        f.ResumePending,
 		ProxyProtocol:        f.ProxyProtocol,
 		ProxyProtocolReceive: proxyProtocolReceive,
 		ProxyProtocolSend:    proxyProtocolSend,
@@ -565,20 +452,4 @@ func (r *Repository) ListForwardIDsByUser(userID int64) ([]int64, error) {
 	var ids []int64
 	err := r.db.Model(&model.Forward{}).Where("user_id = ?", userID).Order("id ASC").Pluck("id", &ids).Error
 	return ids, err
-}
-
-func (r *Repository) ListExpiredUsersWithActiveForwards(nowMs int64) ([]int64, error) {
-	if err := r.ensureReady(); err != nil {
-		return nil, err
-	}
-	var userIDs []int64
-	err := r.db.Model(&model.User{}).
-		Select("DISTINCT \"user\".id").
-		Joins("INNER JOIN forward ON forward.user_id = \"user\".id AND (forward.status = 1 OR forward.resume_pending = 1)").
-		Where("\"user\".role_id != 0 AND \"user\".exp_time > 0 AND \"user\".exp_time <= ?", nowMs).
-		Pluck("id", &userIDs).Error
-	if err != nil {
-		return nil, err
-	}
-	return userIDs, nil
 }
