@@ -202,7 +202,7 @@ export default function IndexPage() {
                 {siteConfig.name}
               </h1>
               <p className="text-sm text-default-500 mt-1.5 text-center">
-                {t("登录以管理你的流量转发面板")}
+                {t("使用唯一管理员账号登录")}
               </p>
             </CardHeader>
             <CardBody className="px-6 py-6">

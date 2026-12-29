@@ -374,6 +374,12 @@ func (h *Handler) loginWithVerifier(w http.ResponseWriter, r *http.Request, veri
 		return
 	}
 	user = current
+	if user.RoleID != 0 {
+		attempt.result("failure", "password")
+		outcome = loginFailed
+		response.WriteJSON(w, response.ErrDefault("账号或密码错误"))
+		return
+	}
 	if user.Status != 1 {
 		attempt.result("failure", "disabled")
 		outcome = loginFailed

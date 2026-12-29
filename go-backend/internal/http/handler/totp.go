@@ -150,7 +150,7 @@ func (h *Handler) finishFactorLogin(w http.ResponseWriter, r *http.Request) {
 	outcome := loginFailed
 	defer func() { finish(outcome) }()
 	user, err := h.repo.GetUserByID(t.uid)
-	if err != nil || user == nil || user.Status != 1 || user.PasswordChangedAt != t.version {
+	if err != nil || user == nil || user.RoleID != 0 || user.Status != 1 || user.PasswordChangedAt != t.version {
 		if err == nil {
 			attempt.result("expired", "changed")
 		}

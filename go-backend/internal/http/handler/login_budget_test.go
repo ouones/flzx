@@ -127,6 +127,9 @@ func TestLoginSourceTrustChain(t *testing.T) {
 func TestCredentialVersionAcrossLoginAndPasswordChanges(t *testing.T) {
 	router, h, r, secret := setupUsersTestRouter(t)
 	seedSecurityUser(t, r)
+	if err := r.DB().Exec("UPDATE user SET role_id=0 WHERE id=2").Error; err != nil {
+		t.Fatal(err)
+	}
 	const name = "review-user"
 	oldHash, err := security.HashPassword("old-pass")
 	if err != nil {
@@ -186,13 +189,12 @@ func TestCredentialVersionAcrossLoginAndPasswordChanges(t *testing.T) {
 
 func TestProfileNameTokenRoundTripAndLegacyRecovery(t *testing.T) {
 	router, _, r, secret := setupUsersTestRouter(t)
-	seedSecurityUser(t, r)
 	hash, err := security.HashPassword("fixture-old")
 	if err != nil {
 		t.Fatal(err)
 	}
 	legacy := strings.Repeat("名", 500)
-	if err := r.UpdateUserNameAndPassword(2, legacy, hash, 1, 0); err != nil {
+	if err := r.UpdateUserNameAndPassword(1, legacy, hash, 1, 1748914865000); err != nil {
 		t.Fatal(err)
 	}
 	login := func(name, password string, restricted bool) string {
@@ -208,7 +210,7 @@ func TestProfileNameTokenRoundTripAndLegacyRecovery(t *testing.T) {
 		return token
 	}
 	token := login(legacy, "fixture-old", true)
-	if got := postJSON(t, router, token, "/api/v1/user/package", nil); got.Code != 403 {
+	if got := postJSON(t, router, token, "/api/v1/node/list", nil); got.Code != 403 || !strings.Contains(got.Msg, "默认用户名和密码") {
 		t.Fatalf("expected limited session, got %d", got.Code)
 	}
 	rename := func(name string) int {
@@ -222,7 +224,7 @@ func TestProfileNameTokenRoundTripAndLegacyRecovery(t *testing.T) {
 		t.Fatalf("rename failed: %d", code)
 	}
 	next := login(valid, "fixture-new", false)
-	if got := postJSON(t, router, next, "/api/v1/user/package", nil); got.Code != 0 {
+	if got := postJSON(t, router, next, "/api/v1/node/list", nil); got.Code != 0 {
 		t.Fatalf("relogin failed: %d", got.Code)
 	}
 }

@@ -12,7 +12,6 @@ import {
   ModalFooter,
 } from "@/shadcn-bridge/heroui/modal";
 import { safeLogout } from "@/utils/logout";
-import { getAdminFlag } from "@/utils/session";
 
 interface Device {
   deviceId: string;
@@ -74,8 +73,7 @@ export default function LoginDevices({ onClose }: { onClose: () => void }) {
         <ModalHeader>登录设备</ModalHeader>
         <ModalBody>
           <p className="text-sm text-default-500">
-            登录最多保留 24 小时。
-            {getAdminFlag() ? "管理员连续 30 分钟无操作会自动退出。" : ""}
+            登录最多保留 24 小时。 管理员连续 30 分钟无操作会自动退出。
           </p>
           {error ? (
             <Button variant="flat" onPress={() => void load()}>

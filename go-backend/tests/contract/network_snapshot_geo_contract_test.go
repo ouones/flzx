@@ -185,7 +185,7 @@ func TestNetworkSnapshotGeoFieldsFollowManualAndSharedRules(t *testing.T) {
 func TestNetworkSnapshotExternalNodesFollowGeoRefsAndVisibility(t *testing.T) {
 	t.Setenv("FLZX_GEO_DB_PATH", geoContractFixture(t))
 	secret := "contract-jwt-secret"
-	router, r := setupContractRouter(t, secret)
+	router, r := setupLegacyContractRouter(t, secret)
 	now := time.Now().UnixMilli()
 
 	if err := r.DB().Exec(`
