@@ -13,6 +13,7 @@ import MapMarkersLayer from "./map-markers-layer.tsx";
 import MapRouteBadges from "./map-route-badges.tsx";
 import MapRoutesLayer from "./map-routes-layer.tsx";
 import MapSidePanel from "./map-side-panel.tsx";
+import { relatedMapMarkerKeys } from "./map-status.ts";
 import { MAP_CENTER_LONGITUDE } from "./projection.ts";
 import { useMapViewport } from "./use-map-viewport.ts";
 
@@ -24,6 +25,8 @@ export interface MapViewProps {
   onSelectionChange: (selection: GlobeSelection | null) => void;
   size?: "compact" | "large";
   showAllRoutes?: boolean;
+  onBlankClear?: () => void;
+  onReset?: () => void;
 }
 
 /**
@@ -42,11 +45,26 @@ export default function MapView({
   onSelectionChange,
   size = "compact",
   showAllRoutes = false,
+  onBlankClear,
+  onReset,
 }: MapViewProps) {
   const { t } = useI18n();
   const { view, transform, reset, stageRef, stageHandlers, touchAction } =
     useMapViewport();
   const markerLayout = useMemo(() => computeMapMarkerLayout(model), [model]);
+  const relatedMarkerKeys = useMemo(
+    () => relatedMapMarkerKeys(model, selection),
+    [model, selection],
+  );
+  const fullReset = useCallback(() => {
+    reset();
+    if (onReset) onReset();
+  }, [onReset, reset]);
+  const blankClear = useCallback(() => {
+    if (!selection) return;
+    if (onBlankClear) onBlankClear();
+    else onSelectionChange(null);
+  }, [onBlankClear, onSelectionChange, selection]);
 
   const select = useCallback(
     (next: GlobeSelection) => {
@@ -92,7 +110,7 @@ export default function MapView({
     if (event.target !== event.currentTarget) return;
     if (event.key === "Escape" && selection) {
       event.preventDefault();
-      onSelectionChange(null);
+      blankClear();
     } else if (event.key === "Home" || event.key === "0") {
       event.preventDefault();
       reset();
@@ -118,6 +136,20 @@ export default function MapView({
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex
         tabIndex={0}
         {...stageHandlers}
+        onClick={(event) => {
+          if (event.defaultPrevented || event.detail === 0) return;
+          const target = event.target as Element | null;
+
+          if (
+            target?.closest("[data-globe-marker-type]") ||
+            target?.closest("[data-globe-route-hit]") ||
+            target?.closest("[data-globe-button='line']") ||
+            target?.closest("button")
+          ) {
+            return;
+          }
+          blankClear();
+        }}
         onClickCapture={(event) => {
           stageHandlers.onClickCapture(event);
           if (event.defaultPrevented || event.detail === 0) return;
@@ -168,6 +200,7 @@ export default function MapView({
           <MapMarkersLayer
             layout={markerLayout}
             model={model}
+            relatedMarkerKeys={relatedMarkerKeys}
             selection={selection}
             zoom={view.zoom}
             onSelectionChange={select}
@@ -182,7 +215,7 @@ export default function MapView({
           type="button"
           onClick={(event) => {
             event.stopPropagation();
-            reset();
+            fullReset();
           }}
         >
           ↺ {t("复位")}
@@ -191,6 +224,7 @@ export default function MapView({
       <MapSidePanel
         model={model}
         selection={selection}
+        showAllRoutes={showAllRoutes}
         size={size}
         onSelectionChange={onSelectionChange}
       />

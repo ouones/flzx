@@ -38,6 +38,7 @@ export interface MapMarkersLayerProps {
   selection: GlobeSelection | null;
   zoom?: number;
   layout?: MapMarkerLayout;
+  relatedMarkerKeys?: Set<string> | null;
   onSelectionChange: (next: GlobeSelection) => void;
 }
 
@@ -82,6 +83,7 @@ export default function MapMarkersLayer({
   selection,
   zoom = 1,
   layout: sharedLayout,
+  relatedMarkerKeys = null,
   onSelectionChange,
 }: MapMarkersLayerProps) {
   const { t } = useI18n();
@@ -233,6 +235,8 @@ export default function MapMarkersLayer({
         if (!region) return null;
         const previewed = previewKey === marker.key;
         const pressed = markerIsPressed(selection, marker);
+        const dimmed =
+          relatedMarkerKeys !== null && !relatedMarkerKeys.has(marker.key);
         const position = pointToPercent(marker.point);
         const wrapperStyle: CSSProperties = {
           ...position,
@@ -282,10 +286,12 @@ export default function MapMarkersLayer({
                 className="group pointer-events-auto absolute left-0 top-0 flex h-11 w-11 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-content1 md:h-8 md:w-8"
                 data-globe-button="region"
                 data-globe-marker="managed"
+                data-globe-marker-dimmed={dimmed ? "true" : "false"}
                 data-globe-marker-status={status}
                 data-globe-marker-type="managed"
                 data-globe-region={regionCode}
                 style={{
+                  opacity: dimmed ? 0.35 : 1,
                   transform: `translate(-50%, -50%) scale(${1 / zoom})`,
                 }}
                 type="button"
@@ -369,8 +375,12 @@ export default function MapMarkersLayer({
               data-globe-external-marker={regionCode}
               data-globe-external-region={regionCode}
               data-globe-marker="external"
+              data-globe-marker-dimmed={dimmed ? "true" : "false"}
               data-globe-marker-type="external"
-              style={{ transform: `translate(-50%, -50%) scale(${1 / zoom})` }}
+              style={{
+                opacity: dimmed ? 0.35 : 1,
+                transform: `translate(-50%, -50%) scale(${1 / zoom})`,
+              }}
               type="button"
               onClick={(event) => {
                 event.stopPropagation();

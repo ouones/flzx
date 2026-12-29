@@ -49,12 +49,18 @@ function lineState(
         segmentMatchesSelection(member, selection),
       ));
 
+  const parent = selection && selection.kind !== "line" ? selection : undefined;
+  const next = {
+    kind: "line" as const,
+    from: line.from,
+    to: line.to,
+    ...(parent ? { parent } : {}),
+  };
+
   return {
     selected,
     active,
     select: () => {
-      const next = { kind: "line" as const, from: line.from, to: line.to };
-
       onSelectionChange(sameGlobeSelection(selection, next) ? null : next);
     },
   };

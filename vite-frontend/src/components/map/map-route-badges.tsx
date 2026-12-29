@@ -87,10 +87,13 @@ export default function MapRouteBadges({
                 segmentMatchesSelection(member, selection),
               ));
           const position = pointToPercent(route.mid);
+          const parent =
+            selection && selection.kind !== "line" ? selection : undefined;
           const next = {
             kind: "line" as const,
             from: line.from,
             to: line.to,
+            ...(parent ? { parent } : {}),
           };
 
           return (
@@ -103,7 +106,7 @@ export default function MapRouteBadges({
                   to: toName,
                   summary: summaryText,
                   status: t(statusLabel),
-                  count: line.members.length,
+                  count: summary.memberCount,
                   paused: line.paused ? `，${t("暂停")}` : "",
                   offline: line.offline ? `，${t("离线")}` : "",
                 },
@@ -118,7 +121,7 @@ export default function MapRouteBadges({
               data-globe-line={line.key}
               data-globe-line-latency={summaryText}
               data-globe-line-results={summary.independentCount}
-              data-globe-line-rules={line.members.length}
+              data-globe-line-rules={summary.memberCount}
               data-globe-line-status={status}
               style={position}
               title={`${fromName} → ${toName} · ${t(statusLabel)}${

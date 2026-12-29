@@ -133,6 +133,8 @@ export interface GlobeSegmentRecord {
   probeKey: string;
   sourceServerId: number;
   sourceRegion: string | null;
+  entryIP: string;
+  entryPort: number;
   targetServerId: number | null;
   targetManaged: boolean;
   targetExternalNodeId: string | null;
@@ -229,24 +231,40 @@ export function globeMemberResultLabel(
   return GLOBE_STATUS_LABELS[status] ?? "—";
 }
 
-function selectionMembers(
+export function globeLineVisibleMembers(
   members: GlobeLineMember[],
   selection?: GlobeSelection | null,
 ): GlobeLineMember[] {
-  if (!selection || selection.kind !== "server") return members;
+  if (!selection) return members;
+  const filter =
+    selection.kind === "line" ? (selection.parent ?? null) : selection;
 
-  return members.filter(
-    (member) =>
-      member.sourceServerId === selection.serverId ||
-      (member.targetManaged && member.targetServerId === selection.serverId),
-  );
+  if (!filter) return members;
+
+  return members.filter((member) => segmentMatchesSelection(member, filter));
+}
+
+export function globeMemberResultReason(
+  member: Pick<GlobeSegmentRecord, "paused" | "offline" | "status" | "message">,
+): string {
+  const status = globeMemberEffectiveStatus(member);
+
+  if (member.message?.trim()) return member.message.trim();
+  if (status === "ok") return "探测成功";
+  if (status === "timeout") return "探测超时";
+  if (status === "untested") return "暂无有效结果";
+  if (status === "expired") return "检测结果已过期";
+  if (status === "paused") return "规则已暂停";
+  if (status === "offline") return "入口或目标离线";
+
+  return GLOBE_STATUS_LABELS[status] ?? "暂无有效结果";
 }
 
 export function globeLineSummary(
   input: GlobeLine | GlobeLineMember[],
   selection?: GlobeSelection | null,
 ): GlobeLineSummary {
-  const members = selectionMembers(
+  const members = globeLineVisibleMembers(
     Array.isArray(input) ? input : input.members,
     selection,
   );
@@ -333,11 +351,46 @@ export function formatGlobeGroupResult(group: GlobeLineResultGroup): string {
 
 export type GlobeMarkerType = "managed" | "external";
 
-export type GlobeSelection =
+export type GlobeFilterSelection =
   | { kind: "region"; regionCode: string; marker?: GlobeMarkerType }
   | { kind: "server"; serverId: number }
-  | { kind: "line"; from: string; to: string }
   | { kind: "unlocated" };
+
+export type GlobeSelection =
+  | GlobeFilterSelection
+  | {
+      kind: "line";
+      from: string;
+      to: string;
+      /** Parent filter when a line is opened from a region/marker detail. */
+      parent?: GlobeFilterSelection;
+    };
+
+export function selectionParent(
+  selection: GlobeSelection | null,
+): GlobeFilterSelection | null {
+  return selection?.kind === "line" && selection.parent
+    ? selection.parent
+    : null;
+}
+
+function sameFilterSelection(
+  a: GlobeFilterSelection | null | undefined,
+  b: GlobeFilterSelection | null | undefined,
+): boolean {
+  if (!a || !b) return !a && !b;
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "region" && b.kind === "region") {
+    return (
+      a.regionCode === b.regionCode && (a.marker ?? null) === (b.marker ?? null)
+    );
+  }
+  if (a.kind === "server" && b.kind === "server") {
+    return a.serverId === b.serverId;
+  }
+
+  return true;
+}
 
 export interface GlobeModel {
   servers: GlobeServer[];
@@ -373,7 +426,11 @@ export function sameGlobeSelection(
     return a.serverId === b.serverId;
   }
   if (a.kind === "line" && b.kind === "line") {
-    return a.from === b.from && a.to === b.to;
+    return (
+      a.from === b.from &&
+      a.to === b.to &&
+      sameFilterSelection(a.parent, b.parent)
+    );
   }
 
   return true;
@@ -655,6 +712,8 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
       probeKey,
       sourceServerId: sourceServer.id,
       sourceRegion: sourceServer.regionCode,
+      entryIP: segment.entry?.ip ?? "",
+      entryPort: segment.entry?.port ?? 0,
       targetServerId,
       targetManaged,
       targetExternalNodeId: externalNode?.id ?? null,
@@ -819,8 +878,11 @@ export function isGlobeSelectionValid(
     return model.servers.some((server) => server.id === selection.serverId);
   }
   if (selection.kind === "line") {
-    return model.lines.some(
-      (line) => line.from === selection.from && line.to === selection.to,
+    return (
+      model.lines.some(
+        (line) => line.from === selection.from && line.to === selection.to,
+      ) &&
+      (!selection.parent || isGlobeSelectionValid(model, selection.parent))
     );
   }
 
@@ -861,6 +923,16 @@ export function selectionMatchesServer(
     (item) => item.from === selection.from && item.to === selection.to,
   );
 
+  if (!line) return false;
+  if (selection.parent) {
+    return model.segments.some(
+      (segment) =>
+        segmentMatchesSelection(segment, selection) &&
+        (segment.sourceServerId === serverId ||
+          (segment.targetManaged && segment.targetServerId === serverId)),
+    );
+  }
+
   return Boolean(line?.serverIds.includes(serverId));
 }
 
@@ -872,9 +944,7 @@ export function segmentMatchesSelection(
     if (selection.marker === "managed") {
       return (
         segment.sourceRegion === selection.regionCode ||
-        (segment.targetManaged &&
-          segment.targetServerId != null &&
-          segment.targetRegion === selection.regionCode)
+        (segment.targetManaged && segment.targetRegion === selection.regionCode)
       );
     }
     if (selection.marker === "external") {
@@ -900,7 +970,8 @@ export function segmentMatchesSelection(
 
   return (
     segment.sourceRegion === selection.from &&
-    segment.targetRegion === selection.to
+    segment.targetRegion === selection.to &&
+    (!selection.parent || segmentMatchesSelection(segment, selection.parent))
   );
 }
 

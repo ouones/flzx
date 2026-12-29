@@ -12,10 +12,12 @@ import {
   buildGlobeModel,
   formatGlobeLineSummary,
   globeLineSummary,
+  globeLineVisibleMembers,
   isGlobeSelectionValid,
   selectionMatchesForward,
   selectionMatchesServer,
   selectionMatchesTunnelIds,
+  selectionParent,
   unlocatedNodeCount,
 } from "../../components/globe/model.ts";
 
@@ -990,4 +992,158 @@ test("external landing dots aggregate by region across cross-region lines only",
   });
 
   assert.deepEqual(unlocated.externalLandingRegions, []);
+});
+
+test("#29 marker and region filters aggregate visible members and keep line parent context", () => {
+  const servers: GlobeServerInput[] = [
+    { id: 1, name: "HK-01", status: 1, countryCode: "HK" },
+    { id: 2, name: "HK-02", status: 1, countryCode: "HK" },
+    { id: 3, name: "US-01", status: 1, countryCode: "US" },
+  ];
+  const segments: GlobeSegmentInput[] = [
+    segment("hk-us-managed", 101, 1, 3, {
+      targetIP: "203.0.113.9",
+      targetPort: 22001,
+    }),
+    segment("hk-us-external", 102, 2, null, {
+      targetManaged: false,
+      targetCountryCode: "US",
+      targetHost: "198.51.100.20",
+      targetIP: "198.51.100.20",
+      targetPort: 443,
+      externalNodeId: "ext:198.51.100.20",
+    }),
+    segment("us-hk", 103, 3, 1, {
+      targetIP: "192.0.2.1",
+      targetPort: 22002,
+    }),
+  ];
+  const results = {
+    "hk-us-managed": { status: "ok", latencyMs: 82 },
+    "hk-us-external": { status: "timeout", latencyMs: null },
+    "us-hk": { status: "ok", latencyMs: 61 },
+  };
+  const model = buildGlobeModel({ servers, segments, results });
+  const line = model.lines.find((item) => item.key === "HK>US");
+
+  assert.ok(line);
+  const regionAll = globeLineSummary(line, {
+    kind: "region",
+    regionCode: "US",
+  });
+
+  assert.equal(regionAll.memberCount, 2);
+  assert.equal(regionAll.independentCount, 2);
+
+  const usDot = globeLineSummary(line, {
+    kind: "region",
+    regionCode: "US",
+    marker: "managed",
+  });
+
+  assert.equal(usDot.memberCount, 1);
+  assert.equal(usDot.status, "ok");
+  assert.equal(formatGlobeLineSummary(usDot), "82 ms");
+
+  const usDiamond = globeLineSummary(line, {
+    kind: "region",
+    regionCode: "US",
+    marker: "external",
+  });
+
+  assert.equal(usDiamond.memberCount, 1);
+  assert.equal(usDiamond.status, "timeout");
+  assert.equal(formatGlobeLineSummary(usDiamond), "超时");
+
+  const hkDot = globeLineSummary(line, {
+    kind: "region",
+    regionCode: "HK",
+    marker: "managed",
+  });
+
+  assert.equal(hkDot.memberCount, 2);
+  assert.equal(hkDot.independentCount, 2);
+
+  const parent = {
+    kind: "region" as const,
+    regionCode: "US",
+    marker: "managed" as const,
+  };
+  const nested = { kind: "line" as const, from: "HK", to: "US", parent };
+
+  assert.equal(globeLineSummary(line, nested).memberCount, 1);
+  assert.deepEqual(
+    globeLineVisibleMembers(line.members, nested).map(
+      (member) => member.segmentId,
+    ),
+    ["hk-us-managed"],
+  );
+  assert.deepEqual(selectionParent(nested), parent);
+  assert.equal(
+    selectionParent({ kind: "line", from: "HK", to: "US" }),
+    null,
+  );
+  assert.deepEqual(
+    [...selectionMatchesForward(model, nested)].sort(),
+    [101],
+  );
+  assert.deepEqual(
+    [
+      ...selectionMatchesForward(model, {
+        kind: "region",
+        regionCode: "US",
+        marker: "external",
+      }),
+    ],
+    [102],
+  );
+});
+
+test("#29 shared probe keeps one result while independent equal values keep count", () => {
+  const shared = [
+    probeSegment("shared-a", 1, 1, 3, { targetPort: 22001 }),
+    probeSegment("shared-b", 2, 1, 3, { targetPort: 22001 }),
+  ];
+  const sharedModel = buildGlobeModel({
+    servers,
+    segments: shared,
+    results: {
+      "shared-a": { status: "ok", latencyMs: 42 },
+      "shared-b": { status: "ok", latencyMs: 42 },
+    },
+  });
+  const sharedLine = sharedModel.lines.find((item) => item.key === "HK>JP");
+
+  assert.ok(sharedLine);
+  const sharedSummary = globeLineSummary(sharedLine);
+
+  assert.equal(sharedSummary.independentCount, 1);
+  assert.equal(sharedSummary.memberCount, 2);
+  assert.equal(sharedSummary.groups[0].members.length, 2);
+  assert.equal(formatGlobeLineSummary(sharedSummary), "42 ms");
+
+  const independentModel = buildGlobeModel({
+    servers,
+    segments: [
+      probeSegment("shared-a", 1, 1, 3, { targetPort: 22001 }),
+      probeSegment("external-b", 2, 2, 3, { targetPort: 22002 }),
+    ],
+    results: {
+      "shared-a": { status: "ok", latencyMs: 42 },
+      "external-b": { status: "ok", latencyMs: 42 },
+    },
+  });
+  const independentLine = independentModel.lines.find(
+    (item) => item.key === "HK>JP",
+  );
+
+  assert.ok(independentLine);
+  const independentSummary = globeLineSummary(independentLine);
+
+  assert.equal(independentSummary.independentCount, 2);
+  assert.deepEqual(
+    independentSummary.groups.map((group) => group.latencyMs),
+    [42, 42],
+  );
+  assert.equal(formatGlobeLineSummary(independentSummary), "2 条线路");
 });

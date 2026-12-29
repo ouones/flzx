@@ -1,10 +1,12 @@
 import type {
   GlobeLineMember,
+  GlobeModel,
   GlobeRegionNode,
   GlobeSelection,
 } from "../globe/model.ts";
 
 import {
+  globeLineVisibleMembers,
   globeMemberEffectiveStatus,
   segmentMatchesSelection,
 } from "../globe/model.ts";
@@ -99,11 +101,7 @@ export function mapRouteVisibleMembers(
   line: { members: GlobeLineMember[] },
   selection?: GlobeSelection | null,
 ): GlobeLineMember[] {
-  if (!selection || selection.kind === "line") return line.members;
-
-  return line.members.filter((member) =>
-    segmentMatchesSelection(member, selection),
-  );
+  return globeLineVisibleMembers(line.members, selection);
 }
 
 export function isMapRouteVisible(
@@ -115,13 +113,65 @@ export function isMapRouteVisible(
   selection: GlobeSelection | null,
   showAllRoutes: boolean,
 ): boolean {
-  if (showAllRoutes) return true;
-  if (!selection) return false;
-  if (selection.kind === "line") {
-    return line.from === selection.from && line.to === selection.to;
+  // An explicit selection always narrows the map, even while the all-routes
+  // switch is on; clearing the selection brings the full route view back.
+  if (selection) {
+    if (selection.kind === "line") {
+      if (line.from === selection.from && line.to === selection.to) {
+        return true;
+      }
+
+      // Loop lines are listed in details but never drawn; opening one keeps
+      // the all-routes context so the cross-region map stays inspectable.
+      return showAllRoutes && selection.from === selection.to;
+    }
+
+    return line.members.some((member) =>
+      segmentMatchesSelection(member, selection),
+    );
   }
 
-  return line.members.some((member) =>
-    segmentMatchesSelection(member, selection),
-  );
+  return showAllRoutes;
+}
+
+/**
+ * Marker keys that stay highlighted for the current selection. Unrelated
+ * markers are dimmed (but remain clickable) so the selected flow stands out.
+ */
+export function relatedMapMarkerKeys(
+  model: GlobeModel,
+  selection: GlobeSelection | null,
+): Set<string> | null {
+  if (!selection) return null;
+  const keys = new Set<string>();
+  const addRegion = (regionCode: string | null, managed: boolean) => {
+    if (!regionCode) return;
+    keys.add(`${managed ? "managed" : "external"}:${regionCode}`);
+  };
+
+  if (selection.kind === "region") {
+    if (selection.marker === "managed") addRegion(selection.regionCode, true);
+    else if (selection.marker === "external")
+      addRegion(selection.regionCode, false);
+    else {
+      addRegion(selection.regionCode, true);
+      addRegion(selection.regionCode, false);
+    }
+  }
+  for (const segment of model.segments) {
+    if (!segmentMatchesSelection(segment, selection)) continue;
+    addRegion(segment.sourceRegion, true);
+    if (segment.targetRegion) {
+      addRegion(segment.targetRegion, segment.targetManaged);
+    }
+  }
+  if (selection.kind === "unlocated") {
+    // Unlocated rules still highlight the managed regions of their entries.
+    for (const segment of model.segments) {
+      if (!segmentMatchesSelection(segment, selection)) continue;
+      addRegion(segment.sourceRegion, true);
+    }
+  }
+
+  return keys;
 }

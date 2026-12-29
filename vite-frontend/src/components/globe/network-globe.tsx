@@ -1,7 +1,7 @@
 import type { GlobeModel, GlobeSelection } from "./model.ts";
 import type { ReactNode } from "react";
 
-import { Component, lazy, Suspense, useMemo, useState } from "react";
+import { Component, lazy, Suspense, useMemo, useRef, useState } from "react";
 
 import {
   MAP_ROUTE_STATUS_COLOR,
@@ -202,6 +202,7 @@ export function NetworkGlobe({
   const { t } = useI18n();
   const [collapsed, setCollapsed] = useGlobeCollapsed(pageKey);
   const [showAllRoutes, setShowAllRoutes] = useState(false);
+  const preSelectionShowAllRoutes = useRef(false);
   const label = useMemo(
     () => selectionLabel(model, selection),
     [model, selection],
@@ -210,9 +211,35 @@ export function NetworkGlobe({
   const externalCount = uniqueExternalHosts(model.externalNodes).length;
   const heading = title ?? t("全球链路");
 
+  const handleSelectionChange = (next: GlobeSelection | null) => {
+    if (!selection && next) {
+      preSelectionShowAllRoutes.current = showAllRoutes;
+    }
+    onSelectionChange(next);
+  };
   const clearFilter = () => onSelectionChange(null);
+  const clearToDefault = () => {
+    onSelectionChange(null);
+    setShowAllRoutes(preSelectionShowAllRoutes.current);
+  };
+  const resetMap = () => {
+    onSelectionChange(null);
+    preSelectionShowAllRoutes.current = false;
+    setShowAllRoutes(false);
+  };
+  const toggleAllRoutes = () => {
+    setShowAllRoutes((value) => {
+      const next = !value;
+
+      if (selection) preSelectionShowAllRoutes.current = next;
+
+      return next;
+    });
+  };
   const toggleUnlocated = () =>
-    onSelectionChange(toggleGlobeSelection(selection, { kind: "unlocated" }));
+    handleSelectionChange(
+      toggleGlobeSelection(selection, { kind: "unlocated" }),
+    );
 
   return (
     <section
@@ -254,7 +281,7 @@ export function NetworkGlobe({
             }`}
             data-testid="globe-toggle-routes"
             type="button"
-            onClick={() => setShowAllRoutes((value) => !value)}
+            onClick={toggleAllRoutes}
           >
             {t("显示全部线路")}
           </button>
@@ -395,7 +422,7 @@ export function NetworkGlobe({
               <GlobeFallbackList
                 model={model}
                 selection={selection}
-                onSelectionChange={onSelectionChange}
+                onSelectionChange={handleSelectionChange}
               />
             }
             resetKey={`${model.servers.length}:${model.lines.length}`}
@@ -412,7 +439,9 @@ export function NetworkGlobe({
                 selection={selection}
                 showAllRoutes={showAllRoutes}
                 size={size}
-                onSelectionChange={onSelectionChange}
+                onBlankClear={clearToDefault}
+                onReset={resetMap}
+                onSelectionChange={handleSelectionChange}
               />
             </Suspense>
           </GlobeErrorBoundary>
