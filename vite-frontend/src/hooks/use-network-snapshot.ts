@@ -353,7 +353,7 @@ export function useNetworkSnapshot() {
     const requestId = ++requestSeqRef.current;
     const syncFromShared = () => {
       if (!mountedRef.current) return;
-      if (shared.userKey !== currentUserKey()) return;
+      if (shared.userKey !== userKey || currentUserKey() !== userKey) return;
       setSnapshot(shared.snapshot);
     };
 

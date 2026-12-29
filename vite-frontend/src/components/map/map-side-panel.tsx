@@ -12,15 +12,17 @@ import { useNavigate } from "react-router-dom";
 import {
   formatGlobeGroupResult,
   formatGlobeLineSummary,
+  globeLineRuleCount,
   globeLineSummary,
   globeLineVisibleMembers,
   globeMemberResultLabel,
   globeMemberResultReason,
+  lineSelectionForFilter,
   selectionLabel,
   selectionParent,
 } from "../globe/model.ts";
 
-import { regionDetailNodes } from "./map-detail.ts";
+import { externalHostGroups, regionDetailNodes } from "./map-detail.ts";
 import {
   MANAGED_REGION_STATUS_LABEL,
   managedRegionStatus,
@@ -274,46 +276,61 @@ export default function MapSidePanel({
     </div>
   );
 
-  const externalNodeItem = (
-    node: (typeof model.externalNodes)[number],
+  const externalHostItem = (
+    group: ReturnType<typeof externalHostGroups>[number],
     showSource = false,
-  ) => {
-    const host = node.host || node.ip || node.id;
-    const resolvedIp = node.ip && node.ip !== host ? node.ip : "";
-    const portsText =
-      node.ports.length > 0
-        ? t("端口 {ports}", { ports: node.ports.join("、") })
-        : "";
-
-    return (
+  ) => (
+    <div
+      key={group.host}
+      className="rounded-lg border border-divider px-2 py-1.5 text-xs"
+      data-globe-external-host-count={group.ips.length}
+      data-globe-external-host-group={group.host}
+      data-testid="globe-external-node"
+    >
       <div
-        key={node.id}
-        className="rounded-lg border border-divider px-2 py-1.5 text-xs"
-        data-globe-external-node={node.id}
-        data-globe-external-node-ports={node.ports.join(",")}
-        data-testid="globe-external-node"
+        className="min-w-0 break-all font-medium text-foreground"
+        data-globe-external-host={group.host}
       >
-        <div
-          className="min-w-0 break-all font-medium text-foreground"
-          data-globe-external-host={host}
-          data-globe-external-ip={resolvedIp}
-        >
-          <span>{host}</span>
-          {resolvedIp && (
-            <span data-testid="globe-external-node-ip"> → {resolvedIp}</span>
-          )}
-        </div>
-        <div className="mt-0.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[0.65rem] text-muted-data">
-          <span>{portsText}</span>
-          {showSource ? (
-            <span>
-              {countryDisplayName(node.countryCode, node.countrySource)}
-            </span>
-          ) : null}
-        </div>
+        {group.host}
       </div>
-    );
-  };
+      <div className="mt-1 space-y-1">
+        {group.nodes.map((node) => {
+          const ip = node.ip.trim() || node.host.trim() || group.host;
+          const hostDiffers = ip !== group.host;
+          const portsText =
+            node.ports.length > 0
+              ? t("端口 {ports}", { ports: node.ports.join("、") })
+              : "";
+
+          return (
+            <div
+              key={node.id}
+              className="rounded-md bg-default-50/70 px-1.5 py-1 text-[0.65rem] text-muted-data"
+              data-globe-external-branch={node.id}
+              data-globe-external-ip={ip}
+              data-globe-external-node={node.id}
+              data-globe-external-node-ports={node.ports.join(",")}
+            >
+              <div
+                className="min-w-0 break-all font-mono text-foreground"
+                data-testid="globe-external-node-ip"
+              >
+                {hostDiffers ? `→ ${ip}` : ip}
+              </div>
+              <div className="mt-0.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
+                <span>{portsText}</span>
+                {showSource ? (
+                  <span>
+                    {countryDisplayName(node.countryCode, node.countrySource)}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 
   return (
     <aside
@@ -332,16 +349,19 @@ export default function MapSidePanel({
           value={selectionSelectValue(selection)}
           onChange={(event) => {
             const parsed = parseSelectValue(event.target.value);
+            const line =
+              parsed?.kind === "line"
+                ? model.lines.find(
+                    (item) =>
+                      item.from === parsed.from && item.to === parsed.to,
+                  )
+                : undefined;
 
-            if (
-              parsed?.kind === "line" &&
-              selection &&
-              selection.kind !== "line"
-            ) {
-              onSelectionChange({ ...parsed, parent: selection });
-            } else {
-              onSelectionChange(parsed);
-            }
+            onSelectionChange(
+              line && parsed?.kind === "line"
+                ? lineSelectionForFilter(line, selection)
+                : parsed,
+            );
           }}
         >
           <option value="">{t("选择地区或线路")}</option>
@@ -382,7 +402,7 @@ export default function MapSidePanel({
                     to: line.to,
                   })}{" "}
                   ({formatGlobeLineSummary(globeLineSummary(line))} ·{" "}
-                  {t("{count} 条规则", { count: line.members.length })})
+                  {t("{count} 条规则", { count: globeLineRuleCount(line) })})
                 </option>
               ))}
             </optgroup>
@@ -656,8 +676,8 @@ export default function MapSidePanel({
               <div className="text-[0.65rem] font-medium text-muted-data">
                 {t("外部节点")}
               </div>
-              {selectedRegionExternalNodes.map((node) =>
-                externalNodeItem(node),
+              {externalHostGroups(selectedRegionExternalNodes).map((group) =>
+                externalHostItem(group),
               )}
             </div>
           )}
@@ -993,8 +1013,8 @@ export default function MapSidePanel({
               <div className="text-[0.65rem] font-medium text-muted-data">
                 {t("外部节点")}
               </div>
-              {model.unlocatedExternalNodes.map((node) =>
-                externalNodeItem(node, true),
+              {externalHostGroups(model.unlocatedExternalNodes).map((group) =>
+                externalHostItem(group, true),
               )}
             </div>
           )}

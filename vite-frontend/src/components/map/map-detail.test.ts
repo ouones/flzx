@@ -5,7 +5,11 @@ import test from "node:test";
 
 import { buildGlobeModel } from "../globe/model.ts";
 
-import { externalHostSummaries, regionDetailNodes } from "./map-detail.ts";
+import {
+  externalHostGroups,
+  externalHostSummaries,
+  regionDetailNodes,
+} from "./map-detail.ts";
 import { formatMapRouteBadge } from "./map-status.ts";
 
 const servers: GlobeServerInput[] = [
@@ -109,6 +113,59 @@ test("external host summaries keep domain name and every resolved IP", () => {
   assert.equal(summaries.length, 1);
   assert.equal(summaries[0].host, "relay.example");
   assert.deepEqual(summaries[0].ips, ["198.51.100.10", "198.51.100.11"]);
+  assert.deepEqual(summaries[0].endpoints, [
+    { ip: "198.51.100.10", ports: [20001] },
+    { ip: "198.51.100.11", ports: [20002] },
+  ]);
+
+  const groups = externalHostGroups(model.externalNodes);
+
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].nodes.length, 2);
+  assert.deepEqual(
+    groups[0].endpoints.map((endpoint) => [endpoint.ip, endpoint.ports]),
+    [
+      ["198.51.100.10", [20001]],
+      ["198.51.100.11", [20002]],
+    ],
+  );
+});
+
+test("P2 same host dedupes host count while preserving each IP and port pair", () => {
+  const model = buildGlobeModel({
+    servers,
+    segments: [
+      segment("relay-1", 1, 1, {
+        countryCode: "JP",
+        host: "relay.example",
+        ip: "198.51.100.10",
+        port: 20001,
+        externalNodeId: "ext:relay.example@198.51.100.10",
+      }),
+      segment("relay-2", 2, 1, {
+        countryCode: "JP",
+        host: "relay.example",
+        ip: "198.51.100.10",
+        port: 20003,
+        externalNodeId: "ext:relay.example@198.51.100.10",
+      }),
+      segment("relay-3", 3, 1, {
+        countryCode: "JP",
+        host: "relay.example",
+        ip: "198.51.100.11",
+        port: 20002,
+        externalNodeId: "ext:relay.example@198.51.100.11",
+      }),
+    ],
+  });
+  const groups = externalHostGroups(model.externalNodes);
+
+  assert.equal(model.externalRegions[0].hostCount, 1);
+  assert.equal(groups.length, 1);
+  assert.deepEqual(groups[0].endpoints, [
+    { ip: "198.51.100.10", ports: [20001, 20003] },
+    { ip: "198.51.100.11", ports: [20002] },
+  ]);
 });
 
 test("aggregated route badge uses result/rule counts instead of line count", () => {

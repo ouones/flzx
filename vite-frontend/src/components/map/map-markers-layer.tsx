@@ -298,7 +298,15 @@ export default function MapMarkersLayer({
         </div>
         <ul className="mt-1 space-y-0.5">
           {hosts.map((host) => {
-            const resolvedIps = host.ips.filter((ip) => ip && ip !== host.host);
+            const resolved = host.endpoints.filter(
+              (endpoint) => endpoint.ip && endpoint.ip !== host.host,
+            );
+            const own =
+              resolved.length === 0
+                ? host.endpoints.find(
+                    (endpoint) => endpoint.ip === host.host,
+                  )
+                : undefined;
 
             return (
               <li
@@ -312,13 +320,27 @@ export default function MapMarkersLayer({
                 >
                   {host.host}
                 </div>
-                {resolvedIps.length > 0 && (
+                {resolved.map((endpoint) => (
                   <div
+                    key={endpoint.ip}
                     className="break-all font-mono text-[0.62rem] text-muted-data"
-                    data-globe-card-host-ip={resolvedIps.join(",")}
+                    data-globe-card-host-ip={endpoint.ip}
                     data-testid="globe-card-external-ip"
                   >
-                    {resolvedIps.join("、")}
+                    {endpoint.ip}
+                    {endpoint.ports.length > 0 &&
+                      ` · ${t("端口 {ports}", {
+                        ports: endpoint.ports.join("、"),
+                      })}`}
+                  </div>
+                ))}
+                {own && own.ports.length > 0 && (
+                  <div
+                    className="font-mono text-[0.62rem] text-muted-data"
+                    data-globe-card-host-ports={own.ports.join(",")}
+                    data-testid="globe-card-external-ports"
+                  >
+                    {t("端口 {ports}", { ports: own.ports.join("、") })}
                   </div>
                 )}
               </li>

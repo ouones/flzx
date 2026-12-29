@@ -37,6 +37,10 @@ import {
 } from "@/pages/forward/save-recovery";
 import { copyWithToast } from "@/utils/clipboard";
 import {
+  applyForwardServiceToggleState,
+  applyForwardServiceToggleSuccess,
+} from "@/utils/forward-service-state";
+import {
   applyDiagnosisFallbackFailure,
   applyDiagnosisFallbackSuccess,
   applyDiagnosisStreamDone,
@@ -532,9 +536,7 @@ export function useForwardCrud({
     try {
       invalidateForwardListRequests();
       setForwards((prev) =>
-        prev.map((f) =>
-          f.id === forward.id ? { ...f, serviceRunning: targetState } : f,
-        ),
+        applyForwardServiceToggleState(prev, forward.id, targetState),
       );
 
       let res: { code: number; msg: string };
@@ -550,25 +552,19 @@ export function useForwardCrud({
         toast.success(targetState ? "服务已启动" : "服务已暂停");
         invalidateForwardListRequests();
         setForwards((prev) =>
-          prev.map((f) =>
-            f.id === forward.id ? { ...f, status: targetState ? 1 : 0 } : f,
-          ),
+          applyForwardServiceToggleSuccess(prev, forward.id, targetState),
         );
       } else {
         invalidateForwardListRequests();
         setForwards((prev) =>
-          prev.map((f) =>
-            f.id === forward.id ? { ...f, serviceRunning: !targetState } : f,
-          ),
+          applyForwardServiceToggleState(prev, forward.id, !targetState),
         );
         toast.error(res.msg || "操作失败");
       }
     } catch {
       invalidateForwardListRequests();
       setForwards((prev) =>
-        prev.map((f) =>
-          f.id === forward.id ? { ...f, serviceRunning: !targetState } : f,
-        ),
+        applyForwardServiceToggleState(prev, forward.id, !targetState),
       );
       toast.error("网络错误，操作失败");
     }

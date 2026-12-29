@@ -38,6 +38,10 @@ import {
   type GlobeSelection,
 } from "@/components/globe/model";
 import { useNetworkSnapshot } from "@/hooks/use-network-snapshot";
+import {
+  snapshotNeedsSyncForAnyTunnel,
+  snapshotReferencesTunnel,
+} from "@/utils/network-snapshot-sync";
 import { useVisiblePolling } from "@/hooks/use-visible-polling";
 import { Checkbox } from "@/shadcn-bridge/heroui/checkbox";
 import { Chip } from "@/shadcn-bridge/heroui/chip";
@@ -133,7 +137,10 @@ export default function TunnelPage() {
   const { t: tr } = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
-  const { snapshot: networkSnapshot } = useNetworkSnapshot();
+  const {
+    snapshot: networkSnapshot,
+    reload: reloadNetworkSnapshot,
+  } = useNetworkSnapshot();
   const tokenUserId = getUserId();
   const tokenRoleId = getRoleId();
   const [globeSelection, setGlobeSelection] = useState<GlobeSelection | null>(
@@ -532,8 +539,13 @@ export default function TunnelPage() {
 
     setDeleteLoading(true);
     try {
+      const deletingTunnelId = tunnelToDelete.id;
+      const shouldSyncSnapshot = snapshotReferencesTunnel(
+        networkSnapshot,
+        deletingTunnelId,
+      );
       const response = await deleteTunnelWithForwards({
-        id: tunnelToDelete.id,
+        id: deletingTunnelId,
         previewVersion: tunnelDeletePreview.previewVersion,
         action,
         targetTunnelId:
@@ -557,10 +569,10 @@ export default function TunnelPage() {
         setDeleteModalOpen(false);
         tunnelListRequestSeq.current += 1;
         setTunnels((prev) =>
-          prev.filter((tunnel) => tunnel.id !== tunnelToDelete.id),
+          prev.filter((tunnel) => tunnel.id !== deletingTunnelId),
         );
         setTunnelOrder((prev) => {
-          const next = prev.filter((id) => id !== tunnelToDelete.id);
+          const next = prev.filter((id) => id !== deletingTunnelId);
 
           saveOrder(TUNNEL_ORDER_KEY, next);
 
@@ -569,11 +581,12 @@ export default function TunnelPage() {
         setSelectedIds((prev) => {
           const next = new Set(prev);
 
-          next.delete(tunnelToDelete.id);
+          next.delete(deletingTunnelId);
 
           return next;
         });
         resetDeleteState();
+        if (shouldSyncSnapshot) void reloadNetworkSnapshot();
       } else if (response.code === 409) {
         toast.error(response.msg);
         setDeleteModalOpen(false);
@@ -648,7 +661,10 @@ export default function TunnelPage() {
         type: 1,
         inIp: inIpString,
       };
-
+      const editedTunnelId = isEdit ? form.id : undefined;
+      const shouldSyncSnapshot =
+        editedTunnelId !== undefined &&
+        snapshotReferencesTunnel(networkSnapshot, editedTunnelId);
       const response = isEdit
         ? await updateTunnel(data)
         : await createTunnel(data);
@@ -657,6 +673,7 @@ export default function TunnelPage() {
         toast.success(isEdit ? "更新成功" : "创建成功");
         setModalOpen(false);
         await refreshTunnelList(false);
+        if (shouldSyncSnapshot) void reloadNetworkSnapshot();
       } else {
         toast.error(response.msg || (isEdit ? "更新失败" : "创建失败"));
       }
@@ -970,9 +987,14 @@ export default function TunnelPage() {
       label: `正在删除 ${selectedIds.size} 条隧道...`,
       percent: 30,
     });
+    const deletingTunnelIds = [...selectedTunnelIdList];
+    const shouldSyncSnapshot = snapshotNeedsSyncForAnyTunnel(
+      networkSnapshot,
+      deletingTunnelIds,
+    );
     try {
       const res = await batchDeleteTunnelsWithForwards({
-        ids: selectedTunnelIdList,
+        ids: deletingTunnelIds,
         previewVersions: Object.fromEntries(
           batchDeletePreview.items.map((item) => [
             item.tunnelId,
@@ -989,6 +1011,7 @@ export default function TunnelPage() {
       });
 
       if (res.code === 0) {
+        if (shouldSyncSnapshot) void reloadNetworkSnapshot();
         const result = res.data;
         const warningCount = result?.warnings?.length ?? 0;
 
@@ -1047,6 +1070,12 @@ export default function TunnelPage() {
 
   const handleBatchRedeploy = async () => {
     if (selectedIds.size === 0) return;
+    const redeployingIds = Array.from(selectedIds);
+    const shouldSyncSnapshot = snapshotNeedsSyncForAnyTunnel(
+      networkSnapshot,
+      redeployingIds,
+    );
+
     setBatchLoading(true);
     setBatchProgress({
       active: true,
@@ -1054,9 +1083,10 @@ export default function TunnelPage() {
       percent: 30,
     });
     try {
-      const res = await batchRedeployTunnels(Array.from(selectedIds));
+      const res = await batchRedeployTunnels(redeployingIds);
 
       if (res.code === 0) {
+        if (shouldSyncSnapshot) void reloadNetworkSnapshot();
         const result = res.data;
         const pending = result.pendingCount ?? 0;
         const summary = `成功 ${result.successCount} 项，待同步 ${pending} 项，失败 ${result.failCount} 项`;

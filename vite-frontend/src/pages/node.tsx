@@ -77,6 +77,10 @@ import {
 } from "@/hooks/use-cached-state";
 import { useVisiblePolling } from "@/hooks/use-visible-polling";
 import { useNetworkSnapshot } from "@/hooks/use-network-snapshot";
+import {
+  snapshotNeedsSyncForAnyNode,
+  snapshotNeedsSyncForNode,
+} from "@/utils/network-snapshot-sync";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
 import { loadStoredOrder, saveOrder } from "@/utils/order-storage";
 import { getRoleId, getUserId } from "@/utils/session";
@@ -129,7 +133,7 @@ const validateIpv6Literal = (ip: string): boolean => ipv6Regex.test(ip.trim());
 const hostnameRegex =
   /^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)(?:\.(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?))*$/;
 
-type LoadNodesOptions = { silent?: boolean; afterEdit?: boolean };
+type LoadNodesOptions = { silent?: boolean };
 
 const PAGE = "node";
 const MOUSE_SENSOR_OPTIONS = { activationConstraint: { distance: 8 } };
@@ -146,7 +150,10 @@ export default function NodePage({
   onEditorChange?: (open: boolean) => void;
 }) {
   const { t: tr } = useI18n();
-  const { snapshot: networkSnapshot } = useNetworkSnapshot();
+  const {
+    snapshot: networkSnapshot,
+    reload: reloadNetworkSnapshot,
+  } = useNetworkSnapshot();
   const tokenUserId = getUserId();
   const tokenRoleId = getRoleId();
   const [globeSelection, setGlobeSelection] = useState<GlobeSelection | null>(
@@ -621,7 +628,12 @@ export default function NodePage({
 
     setDeleteLoading(true);
     try {
-      const res = await deleteNode(nodeToDelete.id, uninstall);
+      const deletedNodeId = nodeToDelete.id;
+      const shouldSyncSnapshot = snapshotNeedsSyncForNode(
+        networkSnapshot,
+        deletedNodeId,
+      );
+      const res = await deleteNode(deletedNodeId, uninstall);
 
       if (res.code === 0) {
         if (res.data?.uninstall === "done") {
@@ -635,9 +647,10 @@ export default function NodePage({
         }
         showDeleteWarnings(res.data?.warnings);
         invalidateNodeListRequests();
-        setNodeList((prev) => prev.filter((n) => n.id !== nodeToDelete.id));
+        setNodeList((prev) => prev.filter((n) => n.id !== deletedNodeId));
         setDeleteModalOpen(false);
         setNodeToDelete(null);
+        if (shouldSyncSnapshot) void reloadNetworkSnapshot();
       } else {
         toast.error(res.msg || "删除失败");
       }
@@ -703,6 +716,11 @@ export default function NodePage({
 
     try {
       const edit = editSnapshot ? nodeEditPayload(form, editSnapshot) : null;
+      const shouldSyncSnapshot = snapshotNeedsSyncForNode(
+        networkSnapshot,
+        edit?.id ?? 0,
+        !edit,
+      );
       const res = edit
         ? await updateNode(edit)
         : await createNode({ id: form.id, ...nodeFields(form) });
@@ -729,11 +747,12 @@ export default function NodePage({
         if (edit) {
           setNodeList((prev) => prev.map((n) => mergeNodeEdit(n, edit)));
           if (import.meta.env.VITE_DEMO !== "true") {
-            void loadNodes({ silent: true, afterEdit: true });
+            void loadNodes({ silent: true });
           }
         } else {
           void loadNodes();
         }
+        if (shouldSyncSnapshot) void reloadNetworkSnapshot();
       } else {
         toast.error(res.msg || (isEdit ? "更新失败" : "创建失败"));
       }
@@ -871,13 +890,20 @@ export default function NodePage({
 
   const handleBatchDelete = async (uninstall: boolean) => {
     if (selectedIds.size === 0) return;
+    const deletingIds = Array.from(selectedIds);
+    const shouldSyncSnapshot = snapshotNeedsSyncForAnyNode(
+      networkSnapshot,
+      deletingIds,
+    );
+
     setBatchLoading(true);
     try {
-      const res = await batchDeleteNodes(Array.from(selectedIds), uninstall);
+      const res = await batchDeleteNodes(deletingIds, uninstall);
 
       const r = res.data;
 
       if (res.code === 0) {
+        if (shouldSyncSnapshot) void reloadNetworkSnapshot();
         const parts = [`已删除 ${r.deleted} 个服务器`];
 
         if (r.failed) parts.push(`${r.failed} 个删除失败`);

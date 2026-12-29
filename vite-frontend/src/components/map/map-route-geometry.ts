@@ -181,6 +181,7 @@ export function buildMapRoutes(
 
   for (const line of options.lines ?? model.lines) {
     if (line.isLoop || line.from === line.to) continue;
+    if (!projectRegionCode(line.from) || !projectRegionCode(line.to)) continue;
     const fromCoord = REGION_COORDINATES[line.from];
     const toCoord = REGION_COORDINATES[line.to];
 

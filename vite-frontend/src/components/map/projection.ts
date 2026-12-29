@@ -33,8 +33,18 @@ export function projectRegionCode(regionCode: string): MapPoint | null {
   const coordinates = REGION_COORDINATES[regionCode];
 
   if (!coordinates) return null;
+  const [lon, lat] = coordinates;
 
-  return projectLonLat(coordinates[0], coordinates[1]);
+  if (
+    !Number.isFinite(lon) ||
+    !Number.isFinite(lat) ||
+    lat < MAP_MIN_LATITUDE ||
+    lat > MAP_MAX_LATITUDE
+  ) {
+    return null;
+  }
+
+  return projectLonLat(lon, lat);
 }
 
 /** x% / y% within the map stage, shared by DOM overlays and hit targets. */

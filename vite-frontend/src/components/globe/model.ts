@@ -12,6 +12,8 @@ import {
 } from "../../pages/forward/path-view.ts";
 import { probeKeyForParts } from "../../pages/forward/segment-latency.ts";
 
+import { projectRegionCode } from "../map/projection.ts";
+
 import { REGION_COORDINATES } from "./region-coordinates.ts";
 
 export interface GlobeServerInput {
@@ -456,7 +458,7 @@ function locateServer(server: GlobeServerInput): GlobeServer {
     ...server,
     id: server.id,
     name: server.name,
-    regionCode: code && REGION_COORDINATES[code] ? code : null,
+    regionCode: code && projectRegionCode(code) ? code : null,
     offline: server.status !== 1,
   };
 }
@@ -464,7 +466,7 @@ function locateServer(server: GlobeServerInput): GlobeServer {
 function resolveRegionCode(code?: string | null): string | null {
   const normalized = normalizeCountryCode(code);
 
-  return normalized && REGION_COORDINATES[normalized] ? normalized : null;
+  return normalized && projectRegionCode(normalized) ? normalized : null;
 }
 
 function normalizeExternalHost(value?: string): string {
@@ -1063,6 +1065,37 @@ export function segmentMatchesSelection(
     segment.targetRegion === selection.to &&
     (!selection.parent || segmentMatchesSelection(segment, selection.parent))
   );
+}
+
+export function globeLineRuleCount(
+  line: Pick<GlobeLine, "forwardIds">,
+): number {
+  return line.forwardIds.length;
+}
+
+/**
+ * Selecting a line from the shared selector keeps the current map filter only
+ * when the line actually contains matching members. Unrelated lines open in
+ * full instead of becoming an invalid nested selection.
+ */
+export function lineSelectionForFilter(
+  line: Pick<GlobeLine, "from" | "to" | "members">,
+  selection: GlobeSelection | null,
+): GlobeSelection {
+  const filter =
+    selection?.kind === "line" ? (selection.parent ?? null) : selection;
+  const parent =
+    filter &&
+    line.members.some((member) => segmentMatchesSelection(member, filter))
+      ? filter
+      : undefined;
+
+  return {
+    kind: "line",
+    from: line.from,
+    to: line.to,
+    ...(parent ? { parent } : {}),
+  };
 }
 
 export function selectionMatchesForward(

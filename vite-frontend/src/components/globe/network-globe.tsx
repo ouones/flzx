@@ -19,7 +19,9 @@ import {
 
 import {
   formatGlobeLineSummary,
+  globeLineRuleCount,
   globeLineSummary,
+  lineSelectionForFilter,
   selectionLabel,
   toggleGlobeSelection,
   uniqueExternalHosts,
@@ -141,7 +143,7 @@ function GlobeFallbackList({
                 )}
                 type="button"
                 onClick={() =>
-                  pick({ kind: "line", from: line.from, to: line.to })
+                  pick(lineSelectionForFilter(line, selection))
                 }
               >
                 {selectionLabel(model, {
@@ -150,7 +152,7 @@ function GlobeFallbackList({
                   to: line.to,
                 })}{" "}
                 · {formatGlobeLineSummary(globeLineSummary(line, selection))} ·{" "}
-                {line.members.length}
+                {globeLineRuleCount(line)}
               </button>
             );
           })}

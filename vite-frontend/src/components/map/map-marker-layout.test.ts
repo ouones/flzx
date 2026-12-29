@@ -115,3 +115,33 @@ test("pure external region at its anchor and manually tiny offsets need no leade
 
   assert.deepEqual(markerLeaderLines(tiny), []);
 });
+
+test("S1 projections outside the map never create markers or routes", () => {
+  const model = buildGlobeModel({
+    servers: [
+      { id: 1, name: "AQ-01", status: 1, countryCode: "AQ" },
+      { id: 2, name: "HK-01", status: 1, countryCode: "HK" },
+    ],
+    segments: [
+      segment("aq-hk", 1, 1, {
+        countryCode: "HK",
+        host: "hk.example",
+        ip: "203.0.113.51",
+        port: 443,
+        externalNodeId: "ext:hk.example@203.0.113.51",
+      }),
+    ],
+  });
+  const layout = computeMapMarkerLayout(model);
+
+  assert.equal(
+    layout.markers.some((marker) => marker.regionCode === "AQ"),
+    false,
+  );
+  assert.deepEqual(
+    layout.markers.map((marker) => marker.key).sort(),
+    ["external:HK", "managed:HK"],
+  );
+  assert.equal(markerPoint(layout, "managed", "AQ"), undefined);
+  assert.deepEqual(buildMapRoutes(model).map((route) => route.key), []);
+});

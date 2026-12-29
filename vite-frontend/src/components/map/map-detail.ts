@@ -14,9 +14,19 @@ export interface MapRegionDetailNodes {
   externalNodes: GlobeExternalNode[];
 }
 
+export interface ExternalHostEndpoint {
+  ip: string;
+  ports: number[];
+}
+
 export interface ExternalHostSummary {
   host: string;
   ips: string[];
+  endpoints: ExternalHostEndpoint[];
+}
+
+export interface ExternalHostGroup extends ExternalHostSummary {
+  nodes: GlobeExternalNode[];
 }
 
 /**
@@ -48,29 +58,67 @@ export function regionDetailNodes(
   };
 }
 
-/** Unique external hostnames with all resolved IP addresses preserved. */
-export function externalHostSummaries(
+interface HostAccumulator {
+  nodes: GlobeExternalNode[];
+  ips: Set<string>;
+  endpoints: Map<string, Set<number>>;
+}
+
+/**
+ * Groups resolved external branches by host. The host is counted once while
+ * every resolved IP and its ports stay available for the card and details.
+ */
+export function externalHostGroups(
   nodes: GlobeExternalNode[],
-): ExternalHostSummary[] {
-  const byHost = new Map<string, Set<string>>();
+): ExternalHostGroup[] {
+  const byHost = new Map<string, HostAccumulator>();
 
   for (const node of nodes) {
     const host = externalNodeHost(node);
 
     if (!host) continue;
-    const ips = byHost.get(host) ?? new Set<string>();
-    const ip = node.ip.trim();
+    let group = byHost.get(host);
 
-    if (ip) ips.add(ip);
-    byHost.set(host, ips);
+    if (!group) {
+      group = { nodes: [], ips: new Set(), endpoints: new Map() };
+      byHost.set(host, group);
+    }
+    group.nodes.push(node);
+    const ip = node.ip.trim() || host;
+    const ports = group.endpoints.get(ip) ?? new Set<number>();
+
+    if (node.ip.trim()) group.ips.add(node.ip.trim());
+    for (const port of node.ports) {
+      if (port > 0) ports.add(port);
+    }
+    group.endpoints.set(ip, ports);
   }
 
+  const compareText = (a: string, b: string) =>
+    a.localeCompare(b, undefined, { numeric: true });
+
   return Array.from(byHost.entries())
-    .map(([host, ips]) => ({
+    .map(([host, group]) => ({
       host,
-      ips: Array.from(ips).sort((a, b) =>
-        a.localeCompare(b, undefined, { numeric: true }),
-      ),
+      ips: Array.from(group.ips).sort(compareText),
+      endpoints: Array.from(group.endpoints.entries())
+        .map(([ip, ports]) => ({
+          ip,
+          ports: Array.from(ports).sort((a, b) => a - b),
+        }))
+        .sort((a, b) => compareText(a.ip, b.ip)),
+      nodes: group.nodes,
     }))
-    .sort((a, b) => a.host.localeCompare(b.host, undefined, { numeric: true }));
+    .sort((a, b) => compareText(a.host, b.host));
+}
+
+/** Unique external hostnames with all resolved IP addresses preserved. */
+export function externalHostSummaries(
+  nodes: GlobeExternalNode[],
+): ExternalHostSummary[] {
+  return externalHostGroups(nodes).map(({ host, ips, endpoints }) => ({
+    host,
+    ips,
+    endpoints,
+  }));
 }
