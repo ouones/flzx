@@ -14,7 +14,7 @@
 - 使用实际 `1.1.0` 标签构建的旧主控创建持久数据，再由当前主控在同一 SQLite 文件上升级、重启：23 项检查全部通过（`tests/acceptance/results/upgrade-from-1.1.0.json`）。升级后无需重新保存规则即识别两个受管服务器地区和两个外部目标地区、两台受管服务器和两个外部节点；原有表数据、浏览器会话、转发流量/计费字段和延迟设置保留；普通账号看不到隐藏配置，也不能越权读取候选或写入/解除标记；标记在重启和改名后保留，解除后规则、探测结果、流量及计费不变。
 - 真实路由契约测试证明标记和解除不触发额外探测命令（标记前 2 条 `TcpPing`，标记前后数量一致），并且 `forward/list`、`user/package`、快照段、节点、外部节点和探测结果在标记前后逐字段一致。隔离 Realm + 真实 `paneld` + nftables 计费验收对当前构建、1.1.0 旧 Agent 和 1.0.6 旧 Agent 均通过 11 条流量场景与端口互联前后对照（`port_link.ok: true`、`failures: []`），结果为 `tests/acceptance/results/panel-billing.json`、`panel-billing-old-agent-1.1.0.json`、`panel-billing-old-agent-1.0.6.json`。
 - 后端 `go vet ./...` 与 `go test -count=1 ./...`、节点 Agent `go vet ./...` 与 `go test -count=1 ./...` 全部通过。前端 ESLint 0 error（保留 5 条既有测试文件 warning）、生产构建通过、Node 单元测试 `89/89` 通过、离线演示检查输出 `demo ok: 7 admin + 3 user pages`；VitePress 文档构建通过。
-- Playwright 正常组 `61/61` 通过，首次强制改密组 `13/13` 通过。
+- Playwright 正常组 `66/66` 通过，首次强制改密组 `13/13` 通过。
 
 ### 评审修复复验（#12 / #15 / #17，基线 `3ae85f5`）
 

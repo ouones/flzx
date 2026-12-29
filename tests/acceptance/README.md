@@ -126,7 +126,7 @@ Playwright 端到端测试的依赖安装与手动运行方式见 [`tests/e2e/RE
 ```bash
 cd tests/e2e
 
-# 正常组（61 项）：API、导航、完整路径、地球/外部节点、旗帜、权限、大快照与完整 IX 验收
+# 正常组（66 项）：API、导航、完整路径、地球/外部节点、旗帜、权限、大快照与完整 IX 验收
 python with_server.py -- pytest test_api.py test_dashboard.py::TestNavigation test_forward_network.py test_network_globe.py test_network_external_details.py test_globe_flags.py test_network_review_regression.py test_user_permissions.py test_ix_acceptance.py
 
 # 首次改密组（13 项）：登录、首次强制改密与初始仪表盘
