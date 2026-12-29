@@ -2,7 +2,9 @@
 
 本目录保存验收脚本与结果文件；正式结论、环境、指标和限制见 [`doc/guide/acceptance.md`](../../doc/guide/acceptance.md)。依赖只写入临时目录，不改项目模块。除特别说明外，在仓库根目录执行。
 
-> 最新 `86a0f23` 本轮远程补验结论为**有条件通过**：CI 同范围前端单测 130/130、另测 `agent-update.test.ts` 5/5、`tsc`、`eslint`、生产构建与演示构建为本地执行结果，**并非 GitHub CI 通过**；远程浏览器已逐项核验 9 项回归（其中减少动态效果跳过），并补齐普通用户与撤权恢复、无新增探测、原生键盘、明暗主题、降级列表、演示包、手机视口及长卡/旧请求结果，但正式 HTTPS、在线 Agent、原生触摸、完整 Playwright 套件、后端全量与性能负载仍未测，逐项结果与边界见验收报告。旧版八场景未全部通过，旧版 105/13 仅为历史；合成双指与鼠标拖动通过不等于原生触摸。下面命令是复跑入口，不代表本次已执行或全部通过；本轮未运行本地浏览器、E2E 或演示浏览器脚本，不能写成全部通过或达到合并标准。
+> 最新个人自用版候选（产品代码 `fe73d6b`，文档提交后续）见 [`doc/guide/acceptance.md`](../../doc/guide/acceptance.md#个人自用版综合验收-24--31)：后端全量/契约、`go-agent` 基线、前端 `tsc`/`eslint`、CI 同范围 Node 单测 195/195、生产构建、演示构建和文档构建已通过；本地浏览器、演示 `check.mjs`、Playwright E2E、隔离 Realm 真实转发和手机真机**未执行/未验证**。`86a0f23` 的远程补验与 130/130 单测为 PR #32 历史记录，不作为本版通过依据。下面命令是复跑入口，不代表本次已执行或全部通过。
+
+> **个人自用版注意**：`panel_billing.py` 及 `run_upgrade_1.1.0.sh` 仍保留 1.1.1 前的普通用户、套餐计费/倍率/配额、`rawInFlow` 和结构 12 升级场景，尚未按单管理员、纯 IP 与真实流量口径改写；在具备 Realm 2.9.6 与 netns 权限的环境复跑前请先更新脚本和断言。当前环境缺少经校验的 realm 二进制，未运行本目录的隔离脚本；`tests/acceptance/results/*.json` 均为历史基线。
 
 ## 1. 隔离 Realm 与面板实际上报结算
 
@@ -115,19 +117,19 @@ python tests/acceptance/frontend_load.py \
 ```bash
 (cd vite-frontend && pnpm install --frozen-lockfile)
 
-# Node 单元测试（CI 同范围 130 项，含地图投影、标记避让、引线、浮卡、键盘与线路徽标占位）
+# Node 单元测试（CI 同范围 195 项，含地图固定锚点/单点样式/就近点选/线路投影与状态/浮卡/键盘、概览搜索、纯 IP 校验、渲染上限与 nginx-csp）
 (cd vite-frontend && bash -c 'shopt -s globstar nullglob; files=(src/pages/forward/**/*.test.ts src/pages/forward/**/*.test.js src/pages/forward/**/*.test.mjs src/utils/**/*.test.ts src/components/map/**/*.test.ts); node --experimental-strip-types --test "${files[@]}" scripts/nginx-csp.test.mjs')
 
-# CI 范围之外另测（5 项，不属于上面的 130 项）
+# CI 范围之外另测（5 项，不属于上面的 195 项）
 (cd vite-frontend && node --experimental-strip-types --test src/pages/node/agent-update.test.ts)
 
-# 生产构建与离线演示包构建（7 admin + 3 user 页面；含 2D 地图双标记避让、跨太平洋线路、外部节点、目标类型标签与端口互联流程）
-# 注意：check.mjs 会启动本地浏览器，仅用于本地复跑；本轮远程验收未运行该脚本，演示包已在远程浏览器核验。
+# 生产构建与离线演示包构建（6 admin 页面：dashboard/node/forward/tunnel/config/profile；含概览单点静态标记、整地区筛选、混合外部节点、完整路径目标类型标签与端口互联流程）
+# 注意：check.mjs 会启动本地浏览器，仅用于 CI 或明确允许本地浏览器的环境；本轮个人版验收未运行该脚本，也未做远程浏览器核验。
 (cd vite-frontend && pnpm run build)
 (cd vite-frontend && VITE_DEMO=true VITE_BASE=/flzx/demo/ pnpm exec vite build --outDir dist-demo && node scripts/demo/check.mjs dist-demo)
 ```
 
-Playwright 端到端测试的依赖安装与手动运行方式见 [`tests/e2e/README.md`](../e2e/README.md)。以下命令均为本地复跑入口，本轮远程验收未整套运行，也未在开发服务器启动本地浏览器。两组用例分别使用独立的临时内存库，不要共用已经改密或已有业务数据的面板：
+Playwright 端到端测试的依赖安装与手动运行方式见 [`tests/e2e/README.md`](../e2e/README.md)。以下命令为历史复跑入口：多数用例（普通用户/角色、四页地图、菱形/避让/引线）基于 PR #32 旧口径，个人版未运行也未按新行为全套改写，不作为本版通过记录。两组用例分别使用独立的临时内存库，不要共用已经改密或已有业务数据的面板：
 
 ```bash
 cd tests/e2e

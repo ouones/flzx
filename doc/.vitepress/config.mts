@@ -3,7 +3,7 @@ import { defineConfig } from "vitepress";
 export default defineConfig({
   lang: "zh-CN",
   title: "FLZX",
-  description: "轻量多用户流量转发面板",
+  description: "轻量个人流量转发面板",
   base: "/flzx/",
   cleanUrls: true,
   lastUpdated: true,
