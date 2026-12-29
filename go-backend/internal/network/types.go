@@ -75,8 +75,6 @@ type Segment struct {
 	ForwardName   string   `json:"forwardName"`
 	TunnelID      int64    `json:"tunnelId"`
 	TunnelName    string   `json:"tunnelName"`
-	UserID        int64    `json:"userId,omitempty"`
-	UserName      string   `json:"userName,omitempty"`
 	Strategy      string   `json:"strategy"`
 	Status        int      `json:"status"`
 	Paused        bool     `json:"paused"`
@@ -111,11 +109,9 @@ type SegmentResult struct {
 // Input is the data loaded inside one authorized read. The builder performs no
 // database access; DNS goes through Resolve so tests can supply fixed answers.
 type Input struct {
-	Context   context.Context
-	ActorID   int64
-	ActorRole int
-	ScopeKey  string
-	Now       int64
+	Context  context.Context
+	ScopeKey string
+	Now      int64
 
 	Forwards     []Forward
 	Ports        map[int64][]EntryPort
@@ -128,7 +124,7 @@ type Input struct {
 	// ResolveFor resolves a target name for one rule. When set it takes
 	// precedence over Resolve and lets the caller apply the rule owner's
 	// address validation and runtime resolution snapshot.
-	ResolveFor func(ctx context.Context, forwardID, ownerUserID int64, host string, port int) ([]string, error)
+	ResolveFor func(ctx context.Context, forwardID int64, host string, port int) ([]string, error)
 	// ResolveLocation resolves an address flag. ownerNodeID is non-zero for a
 	// rule entry explicitly owned by that server; targets pass zero and only
 	// inherit a manual override when the address has one unambiguous owner.
@@ -145,8 +141,6 @@ type GeoLocation struct {
 
 type Forward struct {
 	ID           int64
-	UserID       int64
-	UserName     string
 	Name         string
 	TunnelID     int64
 	TunnelName   string

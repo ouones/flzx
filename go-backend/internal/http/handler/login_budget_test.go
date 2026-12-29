@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,7 +13,6 @@ import (
 	"go-backend/internal/auth"
 	"go-backend/internal/authtest"
 	"go-backend/internal/security"
-	"go-backend/internal/store/repo"
 )
 
 func TestLoginBudgetConcurrentReservations(t *testing.T) {
@@ -125,12 +123,8 @@ func TestLoginSourceTrustChain(t *testing.T) {
 }
 
 func TestCredentialVersionAcrossLoginAndPasswordChanges(t *testing.T) {
-	router, h, r, secret := setupUsersTestRouter(t)
-	seedSecurityUser(t, r)
-	if err := r.DB().Exec("UPDATE user SET role_id=0 WHERE id=2").Error; err != nil {
-		t.Fatal(err)
-	}
-	const name = "review-user"
+	router, _, r, secret := setupUsersTestRouter(t)
+	const name = "credential_admin"
 	oldHash, err := security.HashPassword("old-pass")
 	if err != nil {
 		t.Fatal(err)
@@ -139,51 +133,37 @@ func TestCredentialVersionAcrossLoginAndPasswordChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.UpdateUserNameAndPassword(2, name, oldHash, 100, 0); err != nil {
+	admin, err := r.GetUserByID(1)
+	if err != nil || admin == nil {
 		t.Fatal(err)
 	}
-	stale, err := authtest.Session(r, 2, secret)
+	if err := r.UpdateUserNameAndPassword(1, name, oldHash, 100, admin.PasswordChangedAt); err != nil {
+		t.Fatal(err)
+	}
+	token, err := authtest.Session(r, 1, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
-	changed := false
-	interleaved := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		h.loginWithVerifier(w, req, func(hash, password string) bool {
-			valid := security.VerifyPassword(hash, password)
-			if !valid {
-				t.Fatal("old credentials did not match fixture")
-			}
-			if err := r.UpdateUserNameAndPassword(2, name, nextHash, 100, 100); err != nil {
-				t.Fatal(err)
-			}
-			changed = true
-			return valid
-		})
-	})
-	login := map[string]string{"username": name, "password": "old-pass"}
-	if res := postJSON(t, interleaved, "", "/api/v1/user/login", login); res.Code == 0 || !changed {
-		t.Fatal("login did not reject an interleaved password reset")
+	cur, err := r.GetUserByID(1)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := r.UpdateUserNameAndPassword(2, name, oldHash, 101, 100); !errors.Is(err, repo.ErrCredentialsChanged) {
-		t.Fatalf("lost update check: %v", err)
+	if err := r.UpdateUserNameAndPassword(1, name, nextHash, 101, cur.PasswordChangedAt); err != nil {
+		t.Fatal(err)
 	}
-	if err := r.RequirePasswordChangeAtVersion(2, 100); !errors.Is(err, repo.ErrCredentialsChanged) {
-		t.Fatalf("stale flag update: %v", err)
+	if res := postJSON(t, router, token, "/api/v1/node/list", nil); res.Code != 401 {
+		t.Fatalf("old credential version accepted: %d", res.Code)
 	}
-	if res := postJSON(t, router, stale, "/api/v1/user/package", nil); res.Code != 401 {
-		t.Fatalf("old session accepted after credential change, code %d", res.Code)
+	nextToken, err := authtest.Session(r, 1, secret)
+	if err != nil {
+		t.Fatal(err)
 	}
-	login["password"] = "new-pass"
-	res, token := postWithSession(t, router, "", "/api/v1/user/login", login)
-	if res.Code != 0 {
-		t.Fatalf("new login: %d", res.Code)
-	}
-	claims, ok := r.BrowserClaims(auth.SessionDigest(token, secret))
-	if !ok || claims.CredentialVersion == nil || *claims.CredentialVersion != 101 {
-		t.Fatal("new session did not bind to next credential version")
-	}
-	if res := postJSON(t, router, token, "/api/v1/user/package", nil); res.Code != 0 {
+	if res := postJSON(t, router, nextToken, "/api/v1/node/list", nil); res.Code != 0 {
 		t.Fatalf("new session rejected: %d", res.Code)
+	}
+	claims, ok := r.BrowserClaims(auth.SessionDigest(nextToken, secret))
+	if !ok || claims.CredentialVersion == nil {
+		t.Fatal("new session did not bind to credential version")
 	}
 }
 

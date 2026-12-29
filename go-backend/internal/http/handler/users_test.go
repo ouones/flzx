@@ -7,11 +7,12 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"go-backend/internal/auth"
 	"go-backend/internal/authtest"
+	"go-backend/internal/http/middleware"
 	"go-backend/internal/http/response"
+	"go-backend/internal/store/model"
 	"go-backend/internal/store/repo"
 )
 
@@ -30,7 +31,7 @@ func setupUsersTestRouter(t *testing.T) (http.Handler, *Handler, *repo.Repositor
 	h := New(r, secret)
 	mux := http.NewServeMux()
 	h.Register(mux)
-	return legacySessionMiddleware(r, secret, mux), h, r, secret
+	return middleware.BrowserSession(middleware.AuthOptions{BrowserClaims: h.BrowserClaims, SessionSecret: secret, GetUserAuthState: h.GetUserAuthState})(mux), h, r, secret
 }
 
 func postJSON(t *testing.T, router http.Handler, token, path string, body interface{}) response.R {
@@ -64,122 +65,32 @@ func postWithSession(t *testing.T, router http.Handler, token, path string, body
 	return out, ""
 }
 
-func TestMultiUserCRUDAndAccessControl(t *testing.T) {
+func TestUserManagementRoutesRemovedAndAdminWorks(t *testing.T) {
 	router, _, r, secret := setupUsersTestRouter(t)
 	adminToken, err := authtest.Session(r, 1, secret)
 	if err != nil {
 		t.Fatalf("admin token: %v", err)
 	}
-
-	// Seed a tunnel.
-	now := time.Now().UnixMilli()
-	if err := r.DB().Exec(`INSERT INTO tunnel(name,type,status,created_time,updated_time,inx) VALUES ('T1',1,1,?,?,1)`, now, now).Error; err != nil {
-		t.Fatalf("seed tunnel: %v", err)
-	}
-	tunnelID := mustLastInsertID(t, r, "tunnel")
-
-	// Admin creates user alice with tunnel.
-	createRes := postJSON(t, router, adminToken, "/api/v1/user/create", map[string]interface{}{
-		"user":          "alice",
-		"pwd":           "secret123",
-		"status":        1,
-		"expTime":       0,
-		"flow":          10,
-		"flowMiB":       0,
-		"flowResetTime": 1,
-		"num":           2,
-		"tunnelIds":     []int64{tunnelID},
-	})
-	if createRes.Code != 0 {
-		t.Fatalf("create user failed: %+v", createRes)
-	}
-
-	// Ordinary-user credentials no longer obtain a management session.
-	loginRes := postJSON(t, router, "", "/api/v1/user/login", map[string]interface{}{
-		"username": "alice",
-		"password": "secret123",
-	})
-	if loginRes.Code == 0 {
-		t.Fatalf("ordinary user login succeeded: %+v", loginRes)
-	}
-
-	// Admin lists users and deletes alice.
-	listRes := postJSON(t, router, adminToken, "/api/v1/user/list", nil)
-	if listRes.Code != 0 {
-		t.Fatalf("user/list failed: %+v", listRes)
-	}
-	listItems, _ := listRes.Data.([]interface{})
-	if len(listItems) != 1 {
-		t.Fatalf("expected 1 non-admin user, got %d", len(listItems))
-	}
-	aliceID := int64(listItems[0].(map[string]interface{})["id"].(float64))
-
-	if delRes := postJSON(t, router, adminToken, "/api/v1/user/delete", map[string]interface{}{"id": aliceID}); delRes.Code != 0 {
-		t.Fatalf("user/delete failed: %+v", delRes)
-	}
-}
-
-func TestUserLegacyQuotaAndExpiryFieldsAreIgnored(t *testing.T) {
-	router, h, r, secret := setupUsersTestRouter(t)
-	adminToken, err := authtest.Session(r, 1, secret)
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().UnixMilli()
-	if err := r.DB().Exec(`INSERT INTO tunnel(name,type,status,created_time,updated_time,inx) VALUES ('T1',1,1,?,?,1)`, now, now).Error; err != nil {
-		t.Fatalf("seed tunnel: %v", err)
-	}
-	tunnelID := mustLastInsertID(t, r, "tunnel")
-
-	// Creating a user accepts legacy quota/expiry fields but stores none of them.
-	if out := postJSON(t, router, adminToken, "/api/v1/user/create", map[string]interface{}{
-		"user": "bob", "pwd": "secret123", "status": 1,
-		"expTime": now - 1000, "flow": 0, "flowMiB": 10, "flowResetTime": 1, "num": 1,
-		"tunnelIds": []int64{tunnelID},
-	}); out.Code != 0 {
-		t.Fatalf("create bob: %+v", out)
-	}
-	bob, err := r.GetUserByUsername("bob")
-	if err != nil || bob == nil {
-		t.Fatalf("get bob: %v", err)
-	}
-	if err := r.DB().Exec(`INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, status, created_time, updated_time, inx) VALUES(?, 'bob', 'F1', ?, '1.1.1.1:80', 'fifo', 1, ?, ?, 1)`, bob.ID, tunnelID, now, now).Error; err != nil {
-		t.Fatalf("seed forward: %v", err)
-	}
-	fwdID := mustLastInsertID(t, r, "forward")
-
-	// Legacy counters no longer cap creation, pause rules, or block resume.
-	if err := h.checkForwardCreateAllowed(bob.ID, 1, tunnelID); err != nil {
-		t.Fatalf("create should be allowed: %v", err)
-	}
-	if err := r.DB().Exec("UPDATE user SET in_flow = 11534336, out_flow = 11534336 WHERE id = ?", bob.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	h.runResetAndExpiryJob(time.Now())
-	if status := mustQueryInt(t, r, "SELECT status FROM forward WHERE id = ?", fwdID); status != 1 {
-		t.Fatalf("quota/expiry conditions paused forward: status=%d", status)
-	}
-	if err := h.checkForwardResumeAllowed(bob.ID, 1, tunnelID); err != nil {
-		t.Fatalf("resume should be allowed: %v", err)
-	}
-	// Legacy user/reset endpoint was removed.
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/user/reset", bytes.NewReader([]byte(`{"id":1}`)))
-	req.Header.Set("Content-Type", "application/json")
-	authtest.Browser(req, adminToken)
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("removed user/reset endpoint status=%d", rec.Code)
-	}
-	// user/list does not expose quota/expiry controls.
-	listRes := postJSON(t, router, adminToken, "/api/v1/user/list", map[string]interface{}{})
-	if listRes.Code != 0 {
-		t.Fatalf("user/list failed: %+v", listRes)
-	}
-	item := listRes.Data.([]interface{})[0].(map[string]interface{})
-	for _, removed := range []string{"expTime", "flow", "flowMiB", "flowLimitBytes", "flowResetTime", "num", "overQuota", "expired"} {
-		if _, ok := item[removed]; ok {
-			t.Fatalf("user/list still exposes %s: %+v", removed, item)
+	for _, path := range []string{
+		"/api/v1/user/list", "/api/v1/user/create", "/api/v1/user/update", "/api/v1/user/delete",
+		"/api/v1/user/reset", "/api/v1/user/package",
+		"/api/v1/tunnel/user/tunnel", "/api/v1/tunnel/user/assign", "/api/v1/tunnel/user/list",
+		"/api/v1/tunnel/user/update", "/api/v1/tunnel/user/remove",
+	} {
+		req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader([]byte(`{}`)))
+		authtest.Browser(req, adminToken)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s: expected 404 after route removal, got %d", path, rec.Code)
 		}
+	}
+	// Only the seeded administrator exists; no ordinary account can be created.
+	var users int64
+	if err := r.DB().Model(&model.User{}).Count(&users).Error; err != nil || users != 1 {
+		t.Fatalf("expected single admin user, got %d err=%v", users, err)
+	}
+	if res := postJSON(t, router, adminToken, "/api/v1/node/list", map[string]interface{}{}); res.Code != 0 {
+		t.Fatalf("admin node/list failed: %+v", res)
 	}
 }

@@ -34,9 +34,9 @@ func TestIssue349_ForwardListFormatsIPv6EntryAddressesContract(t *testing.T) {
 	nodeBID := mustLastInsertID(t, repo, "issue349-entry-node-b")
 
 	if err := repo.DB().Exec(`
-		INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
-		VALUES(?, ?, ?, ?, ?, ?, 0, 0, ?, ?, 1, ?)
-	`, 1, "admin_user", "issue349-forward", tunnelID, "1.1.1.1:443", "fifo", now, now, 0).Error; err != nil {
+		INSERT INTO forward(name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
+		VALUES(?, ?, ?, ?, 0, 0, ?, ?, 1, ?)
+	`, "issue349-forward", tunnelID, "1.1.1.1:443", "fifo", now, now, 0).Error; err != nil {
 		t.Fatalf("insert forward: %v", err)
 	}
 	forwardID := mustLastInsertID(t, repo, "issue349-forward")

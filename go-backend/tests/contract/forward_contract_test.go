@@ -21,11 +21,6 @@ func TestForwardAndTunnelDiagnoseContracts(t *testing.T) {
 	now := time.Now().UnixMilli()
 
 	if err := repo.DB().Exec(`
-		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'normal_user','3c85cdebade1c51cf64ca9f3c09d182d',1,0,0,?,?,1)`, now, now).Error; err != nil {
-		t.Fatalf("insert user: %v", err)
-	}
-
-	if err := repo.DB().Exec(`
 		INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,?,?,?,?,?,?)`, "contract-tunnel", 1, now, now, 1, nil, 0).Error; err != nil {
 		t.Fatalf("insert tunnel: %v", err)
 	}
@@ -47,17 +42,17 @@ func TestForwardAndTunnelDiagnoseContracts(t *testing.T) {
 	}
 
 	if err := repo.DB().Exec(`
-		INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
-		VALUES(?, ?, ?, ?, ?, ?, 0, 0, ?, ?, 1, ?)
-	`, 1, "admin_user", "admin-forward", tunnelID, "1.1.1.1:443", "round", now, now, 0).Error; err != nil {
+		INSERT INTO forward(name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
+		VALUES(?, ?, ?, ?, 0, 0, ?, ?, 1, ?)
+	`, "admin-forward", tunnelID, "1.1.1.1:443", "round", now, now, 0).Error; err != nil {
 		t.Fatalf("insert admin forward: %v", err)
 	}
 	_ = mustLastInsertID(t, repo, "admin-forward")
 
 	if err := repo.DB().Exec(`
-		INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
-		VALUES(?, ?, ?, ?, ?, ?, 0, 0, ?, ?, 1, ?)
-	`, 2, "normal_user", "user-forward", tunnelID, "8.8.8.8:53", "round", now, now, 1).Error; err != nil {
+		INSERT INTO forward(name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
+		VALUES(?, ?, ?, ?, 0, 0, ?, ?, 1, ?)
+	`, "user-forward", tunnelID, "8.8.8.8:53", "round", now, now, 1).Error; err != nil {
 		t.Fatalf("insert user forward: %v", err)
 	}
 	userForwardID := mustLastInsertID(t, repo, "user-forward")
@@ -151,11 +146,6 @@ func TestForwardSwitchTunnelRollbackOnSyncFailure(t *testing.T) {
 		t.Fatalf("generate admin token: %v", err)
 	}
 
-	if err := repo.DB().Exec(`
-		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'switch_user','3c85cdebade1c51cf64ca9f3c09d182d',1,0,0,?,?,1)`, now, now).Error; err != nil {
-		t.Fatalf("insert user: %v", err)
-	}
-
 	insertTunnel := func(name string, inx int) int64 {
 		if err := repo.DB().Exec(`
 			INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,?,?,?,?,?,?)`, name, 1, now, now, 1, nil, inx).Error; err != nil {
@@ -186,16 +176,9 @@ func TestForwardSwitchTunnelRollbackOnSyncFailure(t *testing.T) {
 		t.Fatalf("insert chain_tunnel tunnelB: %v", err)
 	}
 
-	if err := repo.DB().Exec(`INSERT INTO user_tunnel(id,user_id,tunnel_id,status) VALUES (10,2,?,1)`, tunnelA).Error; err != nil {
-		t.Fatalf("insert user_tunnel A: %v", err)
-	}
-	if err := repo.DB().Exec(`INSERT INTO user_tunnel(id,user_id,tunnel_id,status) VALUES (11,2,?,1)`, tunnelB).Error; err != nil {
-		t.Fatalf("insert user_tunnel B: %v", err)
-	}
-
 	if err := repo.DB().Exec(`
-		INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
-		VALUES(2, 'switch_user', 'switch-forward', ?, '8.8.8.8:53', 'round', 0, 0, ?, ?, 1, 0)
+		INSERT INTO forward(name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
+		VALUES('switch-forward', ?, '8.8.8.8:53', 'round', 0, 0, ?, ?, 1, 0)
 	`, tunnelA, now, now).Error; err != nil {
 		t.Fatalf("insert forward: %v", err)
 	}
@@ -252,11 +235,6 @@ func TestForwardBatchChangeTunnelRollbackOnSyncFailure(t *testing.T) {
 	}
 
 	if err := repo.DB().Exec(`
-		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'batch_switch_user','3c85cdebade1c51cf64ca9f3c09d182d',1,0,0,?,?,1)`, now, now).Error; err != nil {
-		t.Fatalf("insert user: %v", err)
-	}
-
-	if err := repo.DB().Exec(`
 		INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES ('batch-switch-tunnel-a',1,?,?,1,NULL,0)`, now, now).Error; err != nil {
 		t.Fatalf("insert tunnel A: %v", err)
 	}
@@ -291,16 +269,9 @@ func TestForwardBatchChangeTunnelRollbackOnSyncFailure(t *testing.T) {
 		t.Fatalf("insert chain_tunnel B: %v", err)
 	}
 
-	if err := repo.DB().Exec(`INSERT INTO user_tunnel(id,user_id,tunnel_id,status) VALUES (20,2,?,1)`, tunnelA).Error; err != nil {
-		t.Fatalf("insert user_tunnel A: %v", err)
-	}
-	if err := repo.DB().Exec(`INSERT INTO user_tunnel(id,user_id,tunnel_id,status) VALUES (21,2,?,1)`, tunnelB).Error; err != nil {
-		t.Fatalf("insert user_tunnel B: %v", err)
-	}
-
 	if err := repo.DB().Exec(`
-		INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
-		VALUES(2, 'batch_switch_user', 'batch-switch-forward', ?, '1.1.1.1:443', 'round', 0, 0, ?, ?, 1, 0)
+		INSERT INTO forward(name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
+		VALUES('batch-switch-forward', ?, '1.1.1.1:443', 'round', 0, 0, ?, ?, 1, 0)
 	`, tunnelA, now, now).Error; err != nil {
 		t.Fatalf("insert forward: %v", err)
 	}

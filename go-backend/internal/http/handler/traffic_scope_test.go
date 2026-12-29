@@ -23,8 +23,8 @@ func TestTrafficScopesExposedByListsAndStatisticsAPI(t *testing.T) {
 		`INSERT INTO node(id, name, secret, server_ip, port, tcp_listen_addr, udp_listen_addr, created_time, updated_time, status) VALUES(2, 'node-b', 's2', '198.51.100.2', '30000-39999', '[::]', '[::]', ?, ?, 1)`,
 		`INSERT INTO tunnel(id,name,type,created_time,updated_time,status,in_ip,inx) VALUES (1,'zero-ratio',1,?,?,1,NULL,0)`,
 		`INSERT INTO tunnel(id,name,type,created_time,updated_time,status,in_ip,inx) VALUES (2,'triple-dual',1,?,?,1,NULL,0)`,
-		`INSERT INTO forward(id, user_id, user_name, name, tunnel_id, remote_addr, strategy, created_time, updated_time, status, inx) VALUES(20, 1, 'admin', 'f20', 1, '192.0.2.1:80', 'round', ?, ?, 1, 0)`,
-		`INSERT INTO forward(id, user_id, user_name, name, tunnel_id, remote_addr, strategy, created_time, updated_time, status, inx) VALUES(21, 1, 'admin', 'f21', 2, '192.0.2.2:80', 'round', ?, ?, 1, 1)`,
+		`INSERT INTO forward(id, name, tunnel_id, remote_addr, strategy, created_time, updated_time, status, inx) VALUES(20, 'f20', 1, '192.0.2.1:80', 'round', ?, ?, 1, 0)`,
+		`INSERT INTO forward(id, name, tunnel_id, remote_addr, strategy, created_time, updated_time, status, inx) VALUES(21, 'f21', 2, '192.0.2.2:80', 'round', ?, ?, 1, 1)`,
 		`INSERT INTO forward_port(forward_id, node_id, port) VALUES(20, 1, 30001)`,
 		`INSERT INTO forward_port(forward_id, node_id, port) VALUES(21, 1, 30002)`,
 		`INSERT INTO forward_port(forward_id, node_id, port) VALUES(21, 2, 30002)`,
@@ -139,8 +139,8 @@ func TestManualResetsPerScopeKeepStatusAndHistory(t *testing.T) {
 		`INSERT INTO node(id, name, secret, server_ip, port, tcp_listen_addr, udp_listen_addr, created_time, updated_time, status) VALUES(1, 'node-a', 's1', '198.51.100.1', '30000-39999', '[::]', '[::]', 1000, 1000, 1)`,
 		`INSERT INTO node(id, name, secret, server_ip, port, tcp_listen_addr, udp_listen_addr, created_time, updated_time, status) VALUES(2, 'node-b', 's2', '198.51.100.2', '30000-39999', '[::]', '[::]', 1000, 1000, 1)`,
 		`INSERT INTO tunnel(id,name,type,created_time,updated_time,status,in_ip,inx) VALUES (1,'t1',1,1000,1000,1,NULL,0)`,
-		`INSERT INTO forward(id, user_id, user_name, name, tunnel_id, remote_addr, strategy, created_time, updated_time, status, inx) VALUES(20, 1, 'admin', 'f20', 1, '192.0.2.1:80', 'round', 1000, 1000, 1, 0)`,
-		`INSERT INTO forward(id, user_id, user_name, name, tunnel_id, remote_addr, strategy, created_time, updated_time, status, inx) VALUES(21, 1, 'admin', 'f21', 1, '192.0.2.1:81', 'round', 1000, 1000, 1, 1)`,
+		`INSERT INTO forward(id, name, tunnel_id, remote_addr, strategy, created_time, updated_time, status, inx) VALUES(20, 'f20', 1, '192.0.2.1:80', 'round', 1000, 1000, 1, 0)`,
+		`INSERT INTO forward(id, name, tunnel_id, remote_addr, strategy, created_time, updated_time, status, inx) VALUES(21, 'f21', 1, '192.0.2.1:81', 'round', 1000, 1000, 1, 1)`,
 		`INSERT INTO forward_port(forward_id, node_id, port) VALUES(20, 1, 30001)`,
 		`INSERT INTO forward_port(forward_id, node_id, port) VALUES(21, 2, 30002)`,
 	} {
@@ -210,19 +210,6 @@ func TestManualResetsPerScopeKeepStatusAndHistory(t *testing.T) {
 			t.Fatalf("%s accepted missing object", path)
 		}
 	}
-	// Non-admin user is denied by the middleware allowlist.
-	if err := r.DB().Exec(`INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (5,'bob','pwd',1,0,0,1000,1000,1)`).Error; err != nil {
-		t.Fatal(err)
-	}
-	userToken, err := authtest.Session(r, 5, secret)
-	if err != nil {
-		t.Fatalf("user token: %v", err)
-	}
-	for _, path := range []string{"/api/v1/node/reset-flow", "/api/v1/tunnel/reset-flow"} {
-		if res := postJSON(t, router, userToken, path, map[string]interface{}{"id": 1}); res.Code == 0 {
-			t.Fatalf("non-admin %s accepted", path)
-		}
-	}
 }
 
 func TestRepeatedNodeReportingDoesNotDoubleCountScopes(t *testing.T) {
@@ -254,11 +241,6 @@ func TestRepeatedNodeReportingDoesNotDoubleCountScopes(t *testing.T) {
 	var tun model.Tunnel
 	if err := db.First(&tun, 10).Error; err != nil || tun.InFlow != 1500 || tun.OutFlow != 3000 {
 		t.Fatalf("tunnel real bytes: %+v %v", tun, err)
-	}
-	// User totals record real bytes without ratio or direction multipliers.
-	var u model.User
-	if err := db.First(&u, 2).Error; err != nil || u.InFlow != 1500 || u.OutFlow != 3000 {
-		t.Fatalf("user real bytes: %+v %v", u, err)
 	}
 	rows, err := a.h.repo.ListTrafficFlowsSince("global", 0, 0)
 	if err != nil || len(rows) != 1 || rows[0].InFlow != 1500 || rows[0].OutFlow != 3000 {

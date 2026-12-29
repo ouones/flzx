@@ -75,7 +75,7 @@ func BrowserSession(opts AuthOptions) func(http.Handler) http.Handler {
 					return
 				}
 				state, err := opts.GetUserAuthState(userID)
-				if err != nil || state == nil || state.Status != 1 || state.RoleID != claims.RoleID || state.RoleID != 0 || claims.RoleID != 0 || !claims.MatchesCredentialVersion(state.PasswordChangedAt) {
+				if err != nil || state == nil || state.Status != 1 || userID != 1 || !claims.MatchesCredentialVersion(state.PasswordChangedAt) {
 					if allowsOptionalAuth(r.URL.Path) {
 						next.ServeHTTP(w, r)
 						return
@@ -87,15 +87,6 @@ func BrowserSession(opts AuthOptions) func(http.Handler) http.Handler {
 					response.WriteJSON(w, response.Err(403, "请先修改默认用户名和密码"))
 					return
 				}
-			}
-
-			if claims.RoleID != 0 {
-				if allowsOptionalAuth(r.URL.Path) {
-					next.ServeHTTP(w, r)
-					return
-				}
-				response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
-				return
 			}
 
 			ctx := context.WithValue(r.Context(), ClaimsContextKey, claims)

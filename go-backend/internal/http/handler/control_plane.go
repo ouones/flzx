@@ -32,41 +32,11 @@ const (
 	diagnosisRequestTimeoutMsg = "诊断超时（2分钟）"
 )
 
-func (h *Handler) resolveForwardAccess(r *http.Request, forwardID int64) (*forwardRecord, int64, int, error) {
-	userID, roleID, err := userRoleFromRequest(r)
-	if err != nil {
-		return nil, 0, 0, err
-	}
-	forward, err := h.ensureForwardAccessByActor(userID, roleID, forwardID)
-	if err != nil {
-		return nil, userID, roleID, err
-	}
-	return forward, userID, roleID, nil
-}
-
-func (h *Handler) ensureForwardAccessByActor(actorUserID int64, actorRole int, forwardID int64) (*forwardRecord, error) {
-	forward, err := h.getForwardRecord(forwardID)
-	if err != nil {
+func (h *Handler) resolveForwardAccess(r *http.Request, forwardID int64) (*forwardRecord, error) {
+	if _, err := userIDFromRequest(r); err != nil {
 		return nil, err
 	}
-	if actorRole != 0 && forward.UserID != actorUserID {
-		return nil, errForwardNotFound
-	}
-	return forward, nil
-}
-
-func (h *Handler) ensureTunnelPermission(userID int64, roleID int, tunnelID int64) error {
-	if roleID == 0 {
-		return nil
-	}
-	ok, err := h.repo.UserTunnelExistsByUserAndTunnel(userID, tunnelID)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return errors.New("你没有该隧道的权限")
-	}
-	return nil
+	return h.getForwardRecord(forwardID)
 }
 
 func (h *Handler) getForwardRecord(forwardID int64) (*forwardRecord, error) {

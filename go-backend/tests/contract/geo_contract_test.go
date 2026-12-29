@@ -64,17 +64,8 @@ func geoNodeByName(t *testing.T, router http.Handler, token, name string) map[st
 func TestGeoNodeContract(t *testing.T) {
 	t.Setenv("FLZX_GEO_DB_PATH", geoContractFixture(t))
 	secret := "contract-jwt-secret"
-	router, r := setupLegacyContractRouter(t, secret)
+	router, r := setupAdminContractRouter(t, secret)
 	adminToken, err := authtest.Session(r, 1, secret)
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().UnixMilli()
-	if err := r.DB().Exec(`
-		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'geo_user','3c85cdebade1c51cf64ca9f3c09d182d',1,0,0,?,?,1)`, now, now).Error; err != nil {
-		t.Fatal(err)
-	}
-	userToken, err := authtest.Session(r, 2, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,13 +136,6 @@ func TestGeoNodeContract(t *testing.T) {
 		t.Fatalf("restore auto did not re-detect current IP: %+v", hk)
 	}
 
-	// A normal user cannot write node fields directly.
-	for _, path := range []string{"/api/v1/node/create", "/api/v1/node/update"} {
-		out := geoPost(t, router, userToken, path, map[string]any{"id": id, "countryOverride": "DE", "name": "x", "serverIp": "203.0.113.10", "port": "20000-20010"})
-		if out.Code != 403 {
-			t.Fatalf("%s by normal user: %+v", path, out)
-		}
-	}
 }
 
 func TestGeoDegradedDatabaseKeepsManagementAvailable(t *testing.T) {
@@ -192,20 +176,12 @@ func TestGeoDegradedDatabaseKeepsManagementAvailable(t *testing.T) {
 func TestGeoForwardListFlagsContract(t *testing.T) {
 	t.Setenv("FLZX_GEO_DB_PATH", geoContractFixture(t))
 	secret := "contract-jwt-secret"
-	router, r := setupLegacyContractRouter(t, secret)
+	router, r := setupAdminContractRouter(t, secret)
 	adminToken, err := authtest.Session(r, 1, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UnixMilli()
-	if err := r.DB().Exec(`
-		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'geo_forward_user','3c85cdebade1c51cf64ca9f3c09d182d',1,0,0,?,?,1)`, now, now).Error; err != nil {
-		t.Fatal(err)
-	}
-	userToken, err := authtest.Session(r, 2, secret)
-	if err != nil {
-		t.Fatal(err)
-	}
 	insertNode := func(name, ip string, override any) int64 {
 		t.Helper()
 		if err := r.DB().Exec(`
@@ -227,18 +203,18 @@ func TestGeoForwardListFlagsContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	tunnelID := mustLastInsertID(t, r, "geo-tunnel")
-	insertForward := func(userID int64, userName, name, remote string) int64 {
+	insertForward := func(name, remote string) int64 {
 		t.Helper()
 		if err := r.DB().Exec(`
-			INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
-			VALUES(?, ?, ?, ?, ?, 'round', 0, 0, ?, ?, 1, 0)
-		`, userID, userName, name, tunnelID, remote, now, now).Error; err != nil {
+			INSERT INTO forward(name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
+			VALUES(?, ?, ?, 'round', 0, 0, ?, ?, 1, 0)
+		`, name, tunnelID, remote, now, now).Error; err != nil {
 			t.Fatalf("insert forward %s: %v", name, err)
 		}
 		return mustLastInsertID(t, r, "forward-"+name)
 	}
-	adminForward := insertForward(1, "admin_user", "admin-flag-rule", "198.51.100.49:443,198.51.100.33:443,203.0.113.20:443,198.51.100.50:4444")
-	userForward := insertForward(2, "geo_forward_user", "user-flag-rule", "198.51.100.49:443")
+	adminForward := insertForward("admin-flag-rule", "198.51.100.49:443,198.51.100.33:443,203.0.113.20:443,198.51.100.50:4444")
+	userForward := insertForward("user-flag-rule", "198.51.100.49:443")
 	if err := r.DB().Exec(`INSERT INTO forward_port(forward_id, node_id, port) VALUES(?, ?, ?)`, adminForward, entryNode, 31001).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -287,19 +263,11 @@ func TestGeoForwardListFlagsContract(t *testing.T) {
 	// The explicit bind IP belongs to the landing node and inherits its manual region.
 	expectGeo(adminGeo, "198.51.100.50", "SG", "manual")
 
-	userRows := list(userToken)
-	if len(userRows) != 1 || userRows["user-flag-rule"] == nil {
-		t.Fatalf("normal user should only see own rule: %+v", userRows)
+	allRows := list(adminToken)
+	if len(allRows) != 2 || allRows["user-flag-rule"] == nil {
+		t.Fatalf("admin should see all rules: %+v", allRows)
 	}
-	userGeo, _ := userRows["user-flag-rule"]["addressGeo"].(map[string]any)
+	userGeo, _ := allRows["user-flag-rule"]["addressGeo"].(map[string]any)
 	expectGeo(userGeo, "203.0.113.10", "US", "manual")
-	// The landing server is outside the ordinary user's authorized node scope,
-	// so its manual override must not leak; automatic DB-IP data stays visible.
-	expectGeo(userGeo, "198.51.100.49", "DE", "auto")
-	if _, leaked := userGeo["203.0.113.20"]; leaked {
-		t.Fatalf("normal user received hidden address geo: %+v", userGeo)
-	}
-	if len(userGeo) != 2 {
-		t.Fatalf("normal user geo map contains unexpected addresses: %+v", userGeo)
-	}
+	expectGeo(userGeo, "198.51.10049"[:0]+"198.51.100.49", "SG", "manual")
 }

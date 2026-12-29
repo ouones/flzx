@@ -118,50 +118,6 @@ func TestConfigGetAllowsSensitiveKeysForAdmin(t *testing.T) {
 	assertHandlerConfigValue(t, resp, "jwt_secret", "jwt-secret")
 }
 
-func TestConfigGetRejectsOrdinaryUserSession(t *testing.T) {
-	router, r := setupConfigAccessTestRouter(t)
-	if _, err := r.CreateUser("bob", "hashed", 1, 1, 1); err != nil {
-		t.Fatalf("create bob: %v", err)
-	}
-	bob, err := r.GetUserByUsername("bob")
-	if err != nil || bob == nil {
-		t.Fatalf("lookup bob: %v", err)
-	}
-	userToken := mustConfigSession(t, r, bob.ID)
-
-	seedConfigValue(t, r, "ip", "https://internal-panel.example:6365")
-	seedConfigValue(t, r, "forward_group_order_map", `{"1":{}}`)
-	seedConfigValue(t, r, "captcha_enabled", "true")
-	seedConfigValue(t, r, "forward_compact_mode", "true")
-	seedConfigValue(t, r, "app_name", "FLZX")
-
-	// An ordinary session is not an authenticated management session:
-	// sensitive keys stay forbidden and non-public keys require login.
-	for _, blocked := range []string{"jwt_secret", "cloudflare_secret_key"} {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/config/get", bytes.NewBufferString(`{"name":"`+blocked+`"}`))
-		req.Header.Set("Content-Type", "application/json")
-		authtest.Browser(req, userToken)
-		resp := httptest.NewRecorder()
-		router.ServeHTTP(resp, req)
-		assertHandlerCodeMsg(t, resp, 403, "禁止访问敏感配置")
-	}
-	for _, name := range []string{"ip", "forward_group_order_map", "captcha_enabled", "forward_compact_mode", "latency_check_interval_seconds"} {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/config/get", bytes.NewBufferString(`{"name":"`+name+`"}`))
-		req.Header.Set("Content-Type", "application/json")
-		authtest.Browser(req, userToken)
-		resp := httptest.NewRecorder()
-		router.ServeHTTP(resp, req)
-		assertHandlerCodeMsg(t, resp, 401, "未登录或token已过期")
-	}
-
-	for _, path := range []string{"node/list", "node/install", "config/list", "config/update", "config/update-single", "user/package", "forward/list"} {
-		out := postRawJSON(t, router, userToken, "/api/v1/"+path, `{"id":1}`)
-		if out.Code != 401 || out.Data != nil {
-			t.Errorf("ordinary user session at %s: code=%d, want 401 without data", path, out.Code)
-		}
-	}
-}
-
 func TestConfigUpdateAllowsSensitiveKeysForAdmin(t *testing.T) {
 	router, r := setupConfigAccessTestRouter(t)
 	adminToken := mustConfigSession(t, r, 1)
@@ -399,9 +355,8 @@ func TestPublicAndAuthEndpointsSanitizeInternalErrors(t *testing.T) {
 			bytes.NewBufferString(`{"newUsername":"admin_next","currentPassword":"oldPassword1","newPassword":"newPassword1","confirmPassword":"newPassword1"}`))
 		req.Header.Set("Content-Type", "application/json")
 		ctx := context.WithValue(req.Context(), middleware.ClaimsContextKey, auth.Claims{
-			Sub:    "1",
-			User:   "admin_user",
-			RoleID: 0,
+			Sub:  "1",
+			User: "admin_user",
 		})
 		rec := httptest.NewRecorder()
 		h.updatePassword(rec, req.WithContext(ctx))

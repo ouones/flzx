@@ -2,7 +2,6 @@ package auth
 
 type UserAuthState struct {
 	ID                 int64
-	RoleID             int
 	Status             int
 	PasswordChangedAt  int64
 	MustChangePassword bool
@@ -14,7 +13,6 @@ type Claims struct {
 	Sub               string
 	Exp               int64
 	User              string
-	RoleID            int
 	CredentialVersion *int64
 }
 

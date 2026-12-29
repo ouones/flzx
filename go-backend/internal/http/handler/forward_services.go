@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/url"
@@ -11,6 +12,23 @@ import (
 	"go-backend/internal/store/model"
 )
 
+var errForwardActionDenied = errors.New("forward action denied")
+
+type forwardActionDeniedError struct {
+	msg string
+}
+
+func (e forwardActionDeniedError) Error() string { return e.msg }
+func (e forwardActionDeniedError) Unwrap() error { return errForwardActionDenied }
+
+func newForwardActionDeniedError(msg string) error {
+	return forwardActionDeniedError{msg: msg}
+}
+
+func newForwardActionDeniedErrorf(format string, args ...any) error {
+	return forwardActionDeniedError{msg: fmt.Sprintf(format, args...)}
+}
+
 type forwardControlAction string
 
 const (
@@ -18,23 +36,6 @@ const (
 	forwardActionResume forwardControlAction = "resume"
 	forwardActionDelete forwardControlAction = "delete"
 )
-
-// Check the rule owner's eligibility even when an administrator initiates a redeploy.
-func checkForwardRuntimeAccess(owner *model.User, grant *model.UserTunnel) error {
-	if owner == nil || owner.Status != 1 {
-		return newForwardActionDeniedError("转发所属账号已停用或不存在")
-	}
-	if owner.RoleID == 0 {
-		return nil
-	}
-	if grant == nil {
-		return newForwardActionDeniedError("转发所属用户没有该隧道的权限")
-	}
-	if grant.Status != 1 {
-		return newForwardActionDeniedError("该隧道权限已禁用，无法下发转发")
-	}
-	return nil
-}
 
 func (h *Handler) syncForwardServicesWithWarnings(forward *forwardRecord) ([]string, error) {
 	if h == nil || forward == nil {
@@ -44,21 +45,7 @@ func (h *Handler) syncForwardServicesWithWarnings(forward *forwardRecord) ([]str
 		return nil, err
 	}
 	if forward.Status == 1 && forward.PausePending == 0 {
-		owner, err := h.repo.GetUserByID(forward.UserID)
-		if err != nil {
-			return nil, err
-		}
-		var grant *model.UserTunnel
-		if owner != nil && owner.RoleID != 0 {
-			grant, err = h.repo.GetUserTunnelByUserAndTunnel(forward.UserID, forward.TunnelID)
-			if err != nil {
-				return nil, err
-			}
-		}
-		if err := checkForwardRuntimeAccess(owner, grant); err != nil {
-			return nil, err
-		}
-		if _, err := prepareForwardForRuntimeWithOwner(forward, owner, h.lookupForwardIPs); err != nil {
+		if _, err := prepareForwardForRuntime(forward); err != nil {
 			return nil, err
 		}
 	}
@@ -92,11 +79,11 @@ func (h *Handler) applyManualForwardStatusChange(forward *forwardRecord, targetS
 		if tunnel.Status != 1 {
 			return errors.New("隧道已禁用，无法恢复转发")
 		}
-		if _, err := h.prepareForwardForRuntime(cur); err != nil {
+		if _, err := prepareForwardForRuntime(cur); err != nil {
 			return err
 		}
 	}
-	if err := h.repo.SetManualForwardStatus(cur.UserID, cur.ID, targetStatus, now); err != nil {
+	if err := h.repo.SetManualForwardStatus(cur.ID, targetStatus, now); err != nil {
 		return err
 	}
 	appliedNodes, _, syncErr := h.syncRealmForwardControlNodes(cur, action, realmRenderOptions{requiredForwardID: cur.ID})
@@ -160,6 +147,132 @@ func (h *Handler) deleteForwardWithControl(forward *forwardRecord) error {
 		return err
 	}
 	return nil
+}
+
+// reconcilePauseForwardsLocked persists intent for every candidate before
+// issuing whole-node KernelApply RPCs and confirms each forward independently.
+// Only a newly persisted pause of a running rule triggers; resuming is always
+// an explicit administrator action.
+func (h *Handler) reconcilePauseForwardsLocked(forwards []forwardRecord, forcedReason *string, requirePausePending bool) {
+	if len(forwards) == 0 {
+		return
+	}
+	now := time.Now().UnixMilli()
+	plans := make([]autoForwardReconcilePlan, 0, len(forwards))
+	allNodeIDs := make([]int64, 0, len(forwards))
+	seenNodes := make(map[int64]struct{})
+
+	for i := range forwards {
+		cur, err := h.getForwardRecord(forwards[i].ID)
+		if err != nil || cur == nil {
+			continue
+		}
+		if requirePausePending && cur.PausePending == 0 {
+			continue
+		}
+		if cur.PauseReason == model.ForwardPauseReasonManual {
+			continue
+		}
+		var reason string
+		if forcedReason != nil {
+			reason = *forcedReason
+		} else {
+			tunnel, err := h.getTunnelRecord(cur.TunnelID)
+			if err != nil {
+				log.Printf("check forward eligibility id=%d: %v", cur.ID, err)
+				continue
+			}
+			if tunnel == nil || tunnel.Status != 1 {
+				reason = model.ForwardPauseReasonDisabled
+			}
+		}
+		if reason == model.ForwardPauseReasonNone {
+			continue
+		}
+		if cur.Status == 0 && cur.PausePending == 0 {
+			continue
+		}
+		if cur.PausePending == 0 || reason != cur.PauseReason {
+			if err := h.repo.MarkForwardPausePending(cur.ID, reason, now); err != nil {
+				log.Printf("apply pause forward=%d: %v", cur.ID, err)
+				continue
+			}
+		}
+		ports, err := h.listForwardPorts(cur.ID)
+		if err != nil {
+			log.Printf("apply pause forward=%d: %v", cur.ID, err)
+			continue
+		}
+		nodeIDs := forwardPortNodeIDs(ports)
+		for _, nid := range nodeIDs {
+			if _, ok := seenNodes[nid]; !ok {
+				seenNodes[nid] = struct{}{}
+				allNodeIDs = append(allNodeIDs, nid)
+			}
+		}
+		plans = append(plans, autoForwardReconcilePlan{
+			forward: cur,
+			action:  forwardActionPause,
+			status:  0,
+			reason:  reason,
+			nodeIDs: nodeIDs,
+		})
+	}
+	if len(plans) == 0 {
+		return
+	}
+	nodeErrors := make(map[int64]error, len(allNodeIDs))
+	for _, nodeID := range allNodeIDs {
+		warning, _, err := h.syncSingleRealmNode(nodeID, realmRenderOptions{})
+		if err != nil {
+			nodeErrors[nodeID] = err
+		} else if warning != "" {
+			nodeErrors[nodeID] = errors.New(warning)
+		}
+	}
+	for _, plan := range plans {
+		if plan.prepErr != nil {
+			log.Printf("apply %s forward=%d: %v", plan.action, plan.forward.ID, plan.prepErr)
+			continue
+		}
+		var failures []error
+		for _, nid := range plan.nodeIDs {
+			if err := nodeErrors[nid]; err != nil {
+				failures = append(failures, err)
+			}
+		}
+		if len(failures) > 0 {
+			log.Printf("apply %s forward=%d: %v", plan.action, plan.forward.ID, errors.Join(failures...))
+			continue
+		}
+		if err := h.repo.UpdateForwardStatusWithReason(plan.forward.ID, plan.status, plan.reason, now); err != nil {
+			log.Printf("apply %s forward=%d: %v", plan.action, plan.forward.ID, err)
+		}
+	}
+}
+
+func (h *Handler) retryPendingPauseForwards() {
+	if h == nil || h.repo == nil || h.wsServer == nil {
+		return
+	}
+	pending, err := h.repo.ListPendingPauseForwards()
+	if err != nil {
+		log.Printf("list pending forwards: %v", err)
+		return
+	}
+	if len(pending) == 0 {
+		return
+	}
+	h.reconcilePauseForwardsLocked(pending, nil, true)
+}
+
+type autoForwardReconcilePlan struct {
+	forward *forwardRecord
+	action  forwardControlAction
+	status  int
+	reason  string
+	nodeIDs []int64
+	prepErr error
 }
 
 // isNodeOfflineError returns true only when the node had no active connection

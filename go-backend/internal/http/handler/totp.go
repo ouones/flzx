@@ -150,14 +150,14 @@ func (h *Handler) finishFactorLogin(w http.ResponseWriter, r *http.Request) {
 	outcome := loginFailed
 	defer func() { finish(outcome) }()
 	user, err := h.repo.GetUserByID(t.uid)
-	if err != nil || user == nil || user.RoleID != 0 || user.Status != 1 || user.PasswordChangedAt != t.version {
+	if err != nil || user == nil || user.ID != 1 || user.Status != 1 || user.PasswordChangedAt != t.version {
 		if err == nil {
 			attempt.result("expired", "changed")
 		}
 		expiredChallenge(w)
 		return
 	}
-	attempt.identify(user.ID, user.RoleID, user.User)
+	attempt.identify(user.ID, user.User)
 	f, err := h.repo.GetTOTP(t.uid)
 	if err != nil || f == nil {
 		expiredChallenge(w)
@@ -177,7 +177,7 @@ func (h *Handler) finishFactorLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	outcome = loginSucceeded
-	h.loginBrowser(w, r, user.ID, user.RoleID, user.User, user.PasswordChangedAt, user.MustChangePassword != 0, attempt)
+	h.loginBrowser(w, r, user.ID, user.User, user.PasswordChangedAt, user.MustChangePassword != 0, attempt)
 }
 
 func (h *Handler) manageFactor(w http.ResponseWriter, r *http.Request) {

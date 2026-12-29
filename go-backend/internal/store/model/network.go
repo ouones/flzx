@@ -5,8 +5,6 @@ package model
 // loads node secrets, remarks or unrelated credentials.
 type NetworkForward struct {
 	ID           int64
-	UserID       int64
-	UserName     string
 	Name         string
 	TunnelID     int64
 	TunnelName   string

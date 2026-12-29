@@ -29,9 +29,8 @@ func (h *Handler) buildKernelApplyPayload(k *model.NodeKernel) (map[string]inter
 
 func withAdminClaims(req *http.Request) *http.Request {
 	return req.WithContext(context.WithValue(req.Context(), middleware.ClaimsContextKey, auth.Claims{
-		Sub:    "1",
-		User:   "admin",
-		RoleID: 0,
+		Sub:  "1",
+		User: "admin",
 	}))
 }
 
@@ -74,7 +73,7 @@ func TestRealmForwardRenderAndTraffic(t *testing.T) {
 		t.Fatal("realm with a forward should run")
 	}
 
-	if err := r.SetManualForwardStatus(forward.UserID, forward.ID, 0, time.Now().UnixMilli()); err != nil {
+	if err := r.SetManualForwardStatus(forward.ID, 0, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	paused, _, err := h.buildKernelApplyPayload(k)
@@ -84,7 +83,7 @@ func TestRealmForwardRenderAndTraffic(t *testing.T) {
 	if paused["enabled"] != false || len(paused["ports"].([]map[string]interface{})) != 0 {
 		t.Fatalf("paused payload still runs: %v", paused)
 	}
-	if err := r.SetManualForwardStatus(forward.UserID, forward.ID, 1, time.Now().UnixMilli()); err != nil {
+	if err := r.SetManualForwardStatus(forward.ID, 1, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 

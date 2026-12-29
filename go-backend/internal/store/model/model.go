@@ -8,14 +8,12 @@ import (
 
 // ─── Core Business Tables ────────────────────────────────────────────
 
-// User maps to the "user" table.
+// User maps to the "user" table. A fresh deployment contains only the single
+// administrator row (ID 1); there are no ordinary accounts or roles.
 type User struct {
 	ID                 int64         `gorm:"primaryKey;autoIncrement"`
 	User               string        `gorm:"column:user;type:varchar(100);not null"`
 	Pwd                string        `gorm:"type:varchar(100);not null"`
-	RoleID             int           `gorm:"column:role_id;not null"`
-	InFlow             int64         `gorm:"column:in_flow;not null;default:0"`
-	OutFlow            int64         `gorm:"column:out_flow;not null;default:0"`
 	CreatedTime        int64         `gorm:"column:created_time;not null"`
 	UpdatedTime        sql.NullInt64 `gorm:"column:updated_time"`
 	Status             int           `gorm:"not null"`
@@ -25,8 +23,8 @@ type User struct {
 
 func (User) TableName() string { return "user" }
 
-// Forward pause reasons distinguish manual pauses from administrative disable
-// pauses. Manual pauses stay paused until an administrator resumes them.
+// Forward pause reasons. Manual pauses stay paused until an administrator
+// resumes them.
 const (
 	ForwardPauseReasonNone     = ""
 	ForwardPauseReasonManual   = "manual"
@@ -36,8 +34,6 @@ const (
 // Forward maps to the "forward" table.
 type Forward struct {
 	ID                   int64  `gorm:"primaryKey;autoIncrement"`
-	UserID               int64  `gorm:"column:user_id;not null;index"`
-	UserName             string `gorm:"column:user_name;type:varchar(100);not null"`
 	Name                 string `gorm:"type:varchar(100);not null"`
 	TunnelID             int64  `gorm:"column:tunnel_id;not null;index"`
 	RemoteAddr           string `gorm:"column:remote_addr;type:text;not null"`
@@ -63,9 +59,9 @@ type PendingForwardCleanup struct {
 	ID        int64 `gorm:"primaryKey;autoIncrement"`
 	NodeID    int64 `gorm:"index;not null"`
 	ForwardID int64
-	// Preserve prior ownership until the node confirms a migration or
-	// removal and its final counters have been committed.
-	PreviousUserID   int64
+	// Preserve the previous tunnel until the node confirms a migration or
+	// removal and its final counters have been committed. Zero means the
+	// entry was never deployed and needs no accounting settlement.
 	PreviousTunnelID int64
 }
 
@@ -241,17 +237,6 @@ type NftCounterState struct {
 
 func (NftCounterState) TableName() string { return "nft_counter_state" }
 
-type StatisticsFlow struct {
-	ID          int64  `gorm:"primaryKey;autoIncrement" json:"id"`
-	UserID      int64  `gorm:"column:user_id;not null;index" json:"userId"`
-	Flow        int64  `gorm:"not null" json:"flow"`
-	TotalFlow   int64  `gorm:"column:total_flow;not null" json:"totalFlow"`
-	Time        string `gorm:"type:varchar(100);not null" json:"time"`
-	CreatedTime int64  `gorm:"column:created_time;not null;index" json:"-"`
-}
-
-func (StatisticsFlow) TableName() string { return "statistics_flow" }
-
 // TrafficFlow stores hourly real upload/download bytes per scope (global,
 // node, tunnel or forward). Cumulative totals live on each object; these
 // buckets are the history trend and survive manual counter resets.
@@ -297,15 +282,6 @@ type ChainTunnel struct {
 
 func (ChainTunnel) TableName() string { return "chain_tunnel" }
 
-type UserTunnel struct {
-	ID       int64 `gorm:"primaryKey;autoIncrement"`
-	UserID   int64 `gorm:"column:user_id;not null;uniqueIndex:idx_user_tunnel_unique"`
-	TunnelID int64 `gorm:"column:tunnel_id;not null;uniqueIndex:idx_user_tunnel_unique"`
-	Status   int   `gorm:"not null"`
-}
-
-func (UserTunnel) TableName() string { return "user_tunnel" }
-
 type ViteConfig struct {
 	ID    int64  `gorm:"primaryKey;autoIncrement" json:"id"`
 	Name  string `gorm:"type:varchar(200);not null;uniqueIndex" json:"name"`
@@ -327,8 +303,6 @@ func (SchemaVersion) TableName() string { return "schema_version" }
 // ForwardRecord is a minimal forward view used by control plane and flow accounting.
 type ForwardRecord struct {
 	ID                   int64
-	UserID               int64
-	UserName             string
 	Name                 string
 	TunnelID             int64
 	RemoteAddr           string
@@ -382,21 +356,4 @@ type ChainNodeRecord struct {
 	Protocol  string
 	Strategy  string
 	ConnectIP string
-}
-
-// ExpiredUserTunnel holds minimal info for an expired or disabled user_tunnel row.
-type ExpiredUserTunnel struct {
-	ID       int64
-	UserID   int64
-	TunnelID int64
-	Status   int
-}
-
-// UserTunnelDetail is a joined view of user_tunnel + tunnel.
-type UserTunnelDetail struct {
-	ID         int64
-	UserID     int64
-	TunnelID   int64
-	TunnelName string
-	Status     int
 }

@@ -142,17 +142,11 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 		now = time.Now().UnixMilli()
 	}
 	scope := ScopeFull
-	if in.ActorRole != 0 {
-		scope = ScopeVisible
-	}
 
 	forwards := make([]Forward, 0, len(in.Forwards))
 	for _, f := range in.Forwards {
 		if err := ctx.Err(); err != nil {
 			return Snapshot{}, err
-		}
-		if in.ActorRole != 0 && f.UserID != in.ActorID {
-			continue
 		}
 		if strings.TrimSpace(f.Strategy) == "" {
 			f.Strategy = "round"
@@ -167,21 +161,9 @@ func BuildSnapshotContext(ctx context.Context, in Input) (Snapshot, error) {
 		return forwards[i].ID < forwards[j].ID
 	})
 
-	// For normal users only nodes that are entry servers of their visible rules
-	// are exposed. Admins see all managed nodes, including unused ones.
-	visibleNodes := make(map[int64]Node)
-	if in.ActorRole == 0 {
-		for id, n := range in.Nodes {
-			visibleNodes[id] = n
-		}
-	} else {
-		for _, f := range forwards {
-			for _, p := range in.Ports[f.ID] {
-				if n, ok := in.Nodes[p.NodeID]; ok {
-					visibleNodes[p.NodeID] = n
-				}
-			}
-		}
+	visibleNodes := make(map[int64]Node, len(in.Nodes))
+	for id, n := range in.Nodes {
+		visibleNodes[id] = n
 	}
 
 	entriesByForward := make(map[int64][]*entryState)
@@ -625,8 +607,6 @@ func buildSegment(f Forward, tunnelName string, es *entryState, rt resolvedTarge
 		ForwardName:   f.Name,
 		TunnelID:      f.TunnelID,
 		TunnelName:    tunnelName,
-		UserID:        f.UserID,
-		UserName:      f.UserName,
 		Strategy:      f.Strategy,
 		Status:        f.Status,
 		Paused:        es.paused,
@@ -917,8 +897,6 @@ func nodeOffline(nodes map[int64]Node, nodeID int64) bool {
 func computeRevision(scope string, in Input, nodes []NodeRef, externalNodes []ExternalNode, segments []Segment, links []Link) string {
 	type hashPayload struct {
 		Scope         string         `json:"scope"`
-		ActorID       int64          `json:"actorId"`
-		ActorRole     int            `json:"actorRole"`
 		ScopeKey      string         `json:"scopeKey"`
 		Nodes         []NodeRef      `json:"nodes"`
 		ExternalNodes []ExternalNode `json:"externalNodes"`
@@ -951,8 +929,6 @@ func computeRevision(scope string, in Input, nodes []NodeRef, externalNodes []Ex
 	})
 	payload := hashPayload{
 		Scope:         scope,
-		ActorID:       in.ActorID,
-		ActorRole:     in.ActorRole,
 		ScopeKey:      in.ScopeKey,
 		Nodes:         canonicalNodes,
 		ExternalNodes: canonicalExternalNodes,

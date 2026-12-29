@@ -13,8 +13,7 @@ func (h *Handler) forwardBatchDelete(w http.ResponseWriter, r *http.Request) {
 	if ids == nil {
 		return
 	}
-	actorUserID, actorRole, err := userRoleFromRequest(r)
-	if err != nil {
+	if _, err := userIDFromRequest(r); err != nil {
 		response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
 		return
 	}
@@ -22,7 +21,7 @@ func (h *Handler) forwardBatchDelete(w http.ResponseWriter, r *http.Request) {
 	f := 0
 	failures := make([]batchFailureDetail, 0)
 	for _, id := range ids {
-		forward, accessErr := h.ensureForwardAccessByActor(actorUserID, actorRole, id)
+		forward, accessErr := h.getForwardRecord(id)
 		if accessErr != nil {
 			f++
 			failures = appendBatchFailure(failures, id, "", accessErr)
@@ -43,8 +42,7 @@ func (h *Handler) forwardBatchPause(w http.ResponseWriter, r *http.Request) {
 	if ids == nil {
 		return
 	}
-	actorUserID, actorRole, err := userRoleFromRequest(r)
-	if err != nil {
+	if _, err := userIDFromRequest(r); err != nil {
 		response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
 		return
 	}
@@ -52,22 +50,18 @@ func (h *Handler) forwardBatchPause(w http.ResponseWriter, r *http.Request) {
 	f := 0
 	failures := make([]batchFailureDetail, 0)
 	for _, id := range ids {
-		func() {
-			h.quotaControlMu.Lock()
-			defer h.quotaControlMu.Unlock()
-			forward, accessErr := h.ensureForwardAccessByActor(actorUserID, actorRole, id)
-			if accessErr != nil {
-				f++
-				failures = appendBatchFailure(failures, id, "", accessErr)
-				return
-			}
-			if err := h.applyManualForwardStatusChange(forward, 0, time.Now().UnixMilli()); err != nil {
-				f++
-				failures = appendBatchFailure(failures, id, forward.Name, err)
-				return
-			}
-			s++
-		}()
+		forward, accessErr := h.getForwardRecord(id)
+		if accessErr != nil {
+			f++
+			failures = appendBatchFailure(failures, id, "", accessErr)
+			continue
+		}
+		if err := h.applyManualForwardStatusChange(forward, 0, time.Now().UnixMilli()); err != nil {
+			f++
+			failures = appendBatchFailure(failures, id, forward.Name, err)
+			continue
+		}
+		s++
 	}
 	response.WriteJSON(w, response.OK(batchOperationResult{SuccessCount: s, FailCount: f, Failures: failures}))
 }
@@ -77,8 +71,7 @@ func (h *Handler) forwardBatchResume(w http.ResponseWriter, r *http.Request) {
 	if ids == nil {
 		return
 	}
-	actorUserID, actorRole, err := userRoleFromRequest(r)
-	if err != nil {
+	if _, err := userIDFromRequest(r); err != nil {
 		response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
 		return
 	}
@@ -87,38 +80,29 @@ func (h *Handler) forwardBatchResume(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UnixMilli()
 	failures := make([]batchFailureDetail, 0)
 	for _, id := range ids {
-		func() {
-			h.quotaControlMu.Lock()
-			defer h.quotaControlMu.Unlock()
-			forward, accessErr := h.ensureForwardAccessByActor(actorUserID, actorRole, id)
-			if accessErr != nil {
-				f++
-				failures = appendBatchFailure(failures, id, "", accessErr)
-				return
-			}
-			tunnel, tunnelErr := h.getTunnelRecord(forward.TunnelID)
-			if tunnelErr != nil {
-				f++
-				failures = appendBatchFailure(failures, id, forward.Name, errors.New("隧道不存在"))
-				return
-			}
-			if tunnel.Status != 1 {
-				f++
-				failures = appendBatchFailure(failures, id, forward.Name, errors.New("隧道已禁用，无法恢复转发"))
-				return
-			}
-			if accessErr := h.checkForwardResumeAllowed(forward.UserID, actorRole, forward.TunnelID); accessErr != nil {
-				f++
-				failures = appendBatchFailure(failures, id, forward.Name, accessErr)
-				return
-			}
-			if err := h.applyManualForwardStatusChange(forward, 1, now); err != nil {
-				f++
-				failures = appendBatchFailure(failures, id, forward.Name, err)
-				return
-			}
-			s++
-		}()
+		forward, accessErr := h.getForwardRecord(id)
+		if accessErr != nil {
+			f++
+			failures = appendBatchFailure(failures, id, "", accessErr)
+			continue
+		}
+		tunnel, tunnelErr := h.getTunnelRecord(forward.TunnelID)
+		if tunnelErr != nil {
+			f++
+			failures = appendBatchFailure(failures, id, forward.Name, errors.New("隧道不存在"))
+			continue
+		}
+		if tunnel.Status != 1 {
+			f++
+			failures = appendBatchFailure(failures, id, forward.Name, errors.New("隧道已禁用，无法恢复转发"))
+			continue
+		}
+		if err := h.applyManualForwardStatusChange(forward, 1, now); err != nil {
+			f++
+			failures = appendBatchFailure(failures, id, forward.Name, err)
+			continue
+		}
+		s++
 	}
 	response.WriteJSON(w, response.OK(batchOperationResult{SuccessCount: s, FailCount: f, Failures: failures}))
 }
@@ -128,14 +112,13 @@ func (h *Handler) forwardBatchRedeploy(w http.ResponseWriter, r *http.Request) {
 	if ids == nil {
 		return
 	}
-	actorUserID, actorRole, err := userRoleFromRequest(r)
-	if err != nil {
+	if _, err := userIDFromRequest(r); err != nil {
 		response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
 		return
 	}
 	var result batchOperationResult
 	for _, id := range ids {
-		forward, accessErr := h.ensureForwardAccessByActor(actorUserID, actorRole, id)
+		forward, accessErr := h.getForwardRecord(id)
 		if accessErr != nil {
 			result.recordDeployment(id, "", nil, accessErr)
 			continue
@@ -164,13 +147,8 @@ func (h *Handler) forwardBatchChangeTunnel(w http.ResponseWriter, r *http.Reques
 		response.WriteJSON(w, response.ErrDefault("请选择需要迁移的转发"))
 		return
 	}
-	actorUserID, actorRole, err := userRoleFromRequest(r)
-	if err != nil {
+	if _, err := userIDFromRequest(r); err != nil {
 		response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
-		return
-	}
-	if err := h.checkForwardActionAllowed(actorUserID, actorRole, req.TargetTunnelID, "迁移"); err != nil {
-		response.WriteJSON(w, response.ErrDefault(err.Error()))
 		return
 	}
 	targetTunnel, err := h.getTunnelRecord(req.TargetTunnelID)
@@ -184,10 +162,10 @@ func (h *Handler) forwardBatchChangeTunnel(w http.ResponseWriter, r *http.Reques
 	}
 	var result batchOperationResult
 	for _, id := range forwardIDs {
-		warnings, err := h.migrateForward(id, actorUserID, actorRole, req.TargetTunnelID)
+		warnings, err := h.migrateForward(id, req.TargetTunnelID)
 		var name string
 		if err != nil {
-			if f, e := h.ensureForwardAccessByActor(actorUserID, actorRole, id); e == nil {
+			if f, e := h.getForwardRecord(id); e == nil {
 				name = f.Name
 			}
 		}

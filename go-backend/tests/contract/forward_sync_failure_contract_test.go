@@ -101,10 +101,6 @@ func TestTunnelUpdateChangesEntryNodeAndCleansOldRealmRuntimeContract(t *testing
 	}
 
 	now := time.Now().UnixMilli()
-	if err := r.DB().Exec(`
-		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'issue281_user','pwd',1,0,0,?,?,1)`, now, now).Error; err != nil {
-		t.Fatalf("insert user: %v", err)
-	}
 
 	if err := r.DB().Exec(`
 		INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,?,?,?,?,?,?)`, "issue281-tunnel", 1, now, now, 1, nil, 0).Error; err != nil {
@@ -132,12 +128,9 @@ func TestTunnelUpdateChangesEntryNodeAndCleansOldRealmRuntimeContract(t *testing
 	if err := r.DB().Exec(`INSERT INTO chain_tunnel(tunnel_id, chain_type, node_id, port, strategy, inx) VALUES(?, '1', ?, 51001, 'round', 1)`, tunnelID, oldEntryNodeID).Error; err != nil {
 		t.Fatalf("insert old entry chain_tunnel: %v", err)
 	}
-	if err := r.DB().Exec(`INSERT INTO user_tunnel(id,user_id,tunnel_id,status) VALUES (281,2,?,1)`, tunnelID).Error; err != nil {
-		t.Fatalf("insert user_tunnel: %v", err)
-	}
 	if err := r.DB().Exec(`
-		INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
-		VALUES(2, 'issue281_user', 'issue281-forward', ?, '8.8.8.8:53', 'round', 0, 0, ?, ?, 1, 0)
+		INSERT INTO forward(name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
+		VALUES('issue281-forward', ?, '8.8.8.8:53', 'round', 0, 0, ?, ?, 1, 0)
 	`, tunnelID, now, now).Error; err != nil {
 		t.Fatalf("insert forward: %v", err)
 	}
@@ -227,10 +220,6 @@ func TestTunnelUpdateEntryTransitionsCleanupRealmRuntimeContract(t *testing.T) {
 	}
 
 	now := time.Now().UnixMilli()
-	if err := r.DB().Exec(`
-		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'issue281_transition_user','pwd',1,0,0,?,?,1)`, now, now).Error; err != nil {
-		t.Fatalf("insert user: %v", err)
-	}
 
 	if err := r.DB().Exec(`
 		INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,?,?,?,?,?,?)`, "issue281-transition-tunnel", 1, now, now, 1, nil, 0).Error; err != nil {
@@ -259,12 +248,9 @@ func TestTunnelUpdateEntryTransitionsCleanupRealmRuntimeContract(t *testing.T) {
 	if err := r.DB().Exec(`INSERT INTO chain_tunnel(tunnel_id, chain_type, node_id, port, strategy, inx) VALUES(?, '1', ?, 54001, 'round', 1)`, tunnelID, entryA).Error; err != nil {
 		t.Fatalf("insert initial entry chain_tunnel: %v", err)
 	}
-	if err := r.DB().Exec(`INSERT INTO user_tunnel(id,user_id,tunnel_id,status) VALUES (282,2,?,1)`, tunnelID).Error; err != nil {
-		t.Fatalf("insert user_tunnel: %v", err)
-	}
 	if err := r.DB().Exec(`
-		INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
-		VALUES(2, 'issue281_transition_user', 'issue281-transition-forward', ?, '1.1.1.1:443', 'round', 0, 0, ?, ?, 1, 0)
+		INSERT INTO forward(name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
+		VALUES('issue281-transition-forward', ?, '1.1.1.1:443', 'round', 0, 0, ?, ?, 1, 0)
 	`, tunnelID, now, now).Error; err != nil {
 		t.Fatalf("insert forward: %v", err)
 	}

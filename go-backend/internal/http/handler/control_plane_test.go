@@ -15,7 +15,7 @@ func TestIDHandlersRejectNonPostBeforeDecoding(t *testing.T) {
 	mux := http.NewServeMux()
 	(&Handler{}).Register(mux)
 	for _, path := range []string{
-		"user/delete", "tunnel/get", "tunnel/delete", "tunnel/delete-preview",
+		"tunnel/get", "tunnel/delete", "tunnel/delete-preview",
 		"tunnel/diagnose", "tunnel/diagnose/stream", "forward/diagnose", "forward/diagnose/stream",
 	} {
 		const ids = `{"id":1,"forwardId":1,"tunnelId":1}`

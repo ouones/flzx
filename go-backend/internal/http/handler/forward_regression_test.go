@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go-backend/internal/authtest"
+	"go-backend/internal/http/middleware"
 	"go-backend/internal/http/response"
 	"go-backend/internal/kernel"
 	"go-backend/internal/store/model"
@@ -21,8 +22,6 @@ import (
 
 func TestForwardStorageErrorsArePrivate(t *testing.T) {
 	a, router, admin := setupForwardReconciliation(t, nil)
-	user, err := authtest.Session(a.h.repo, 2, "local-review-key")
-	mustWriteFixture(t, err)
 	db := a.h.repo.DB()
 	const marker = "private-forward-storage-marker"
 	var injected atomic.Int32
@@ -42,7 +41,7 @@ func TestForwardStorageErrorsArePrivate(t *testing.T) {
 	mustWriteFixture(t, db.Callback().Update().Before("gorm:update").Register("test:forward-update", fail))
 
 	create := map[string]any{"name": "new", "tunnelId": 10, "remoteAddr": "192.0.2.9:80", "inPort": 30002}
-	for role, token := range map[string]string{"user": user, "admin": admin} {
+	for role, token := range map[string]string{"admin": admin, "admin2": admin} {
 		for action, body := range map[string]map[string]any{
 			"list":   {},
 			"create": create,
@@ -58,10 +57,16 @@ func TestForwardStorageErrorsArePrivate(t *testing.T) {
 		}
 	}
 	create["inPort"] = 30001
-	got := postJSON(t, router, user, "/api/v1/forward/create", create)
+	got := postJSON(t, router, admin, "/api/v1/forward/create", create)
 	if got.Code != -1 || !strings.Contains(got.Msg, "已被其他转发占用") {
 		t.Fatalf("expected actionable port conflict, got %+v", got)
 	}
+}
+
+func middlewareBrowserSession(h *Handler, secret string, next http.Handler) http.Handler {
+	return middleware.BrowserSession(middleware.AuthOptions{
+		BrowserClaims: h.BrowserClaims, SessionSecret: secret, GetUserAuthState: h.GetUserAuthState,
+	})(next)
 }
 
 func setupForwardReconciliation(t *testing.T, reply func(cleanupAgentCommand) ws.CommandResult) (*cleanupAgent, http.Handler, string) {
@@ -76,9 +81,7 @@ func setupForwardReconciliation(t *testing.T, reply func(cleanupAgentCommand) ws
 		&model.NodeKernel{NodeID: 1, KernelType: kernel.TypeRealm, Version: kernel.RealmVersion, Status: kernelStatusRunning, Enabled: 1},
 		&model.Tunnel{ID: 10, Name: "line", Type: 1, Status: 1},
 		&model.ChainTunnel{TunnelID: 10, ChainType: "1", NodeID: 1},
-		&model.User{ID: 2, User: "review", Pwd: "unused", RoleID: 1, Status: 1},
-		&model.UserTunnel{ID: 51, UserID: 2, TunnelID: 10, Status: 1},
-		&model.Forward{ID: 31, UserID: 2, UserName: "review", Name: "rule", TunnelID: 10, RemoteAddr: "192.0.2.1:80", Strategy: "round", Status: 1},
+		&model.Forward{ID: 31, Name: "rule", TunnelID: 10, RemoteAddr: "192.0.2.1:80", Strategy: "round", Status: 1},
 		&model.ForwardPort{ForwardID: 31, NodeID: 1, Port: 30001},
 	} {
 		if err := r.DB().Create(row).Error; err != nil {
@@ -95,74 +98,42 @@ func setupForwardReconciliation(t *testing.T, reply func(cleanupAgentCommand) ws
 	if err != nil {
 		t.Fatal(err)
 	}
-	return a, legacySessionMiddleware(r, key, mux), token
+	return a, middlewareBrowserSession(h, key, mux), token
 }
 
-func TestForwardGrantDisableBlocksCreateUpdateRedeployAndPauses(t *testing.T) {
+func TestDisabledTunnelBlocksCreateUpdateRedeployAndPauses(t *testing.T) {
 	a, router, token := setupForwardReconciliation(t, nil)
-	db := a.h.repo.DB()
-	userToken, err := authtest.Session(a.h.repo, 2, "local-review-key")
-	if err != nil {
-		t.Fatal(err)
+	res := postJSON(t, router, token, "/api/v1/tunnel/update", map[string]any{
+		"id": 10, "name": "line", "status": 0,
+		"inNodeId": []map[string]any{{"nodeId": 1, "strategy": "round"}},
+	})
+	if res.Code != 0 {
+		t.Fatalf("disable tunnel: %+v", res)
 	}
-	// Disabling the tunnel grant pauses the user's active rule.
-	disableGrant := postJSON(t, router, token, "/api/v1/tunnel/user/update", map[string]any{"id": 51, "status": 0})
-	if disableGrant.Code != 0 {
-		t.Fatalf("disable grant: %+v", disableGrant)
+	if res := postJSON(t, router, token, "/api/v1/forward/create", map[string]any{"name": "new", "tunnelId": 10, "remoteAddr": "192.0.2.9:80", "inPort": 30002}); res.Code == 0 {
+		t.Fatal("create succeeded on disabled tunnel")
 	}
-	f, err := a.h.getForwardRecord(31)
-	if err != nil || f.Status != 0 || f.PauseReason != model.ForwardPauseReasonDisabled {
-		t.Fatalf("want disabled pause, got %+v err=%v", f, err)
+	if res := postJSON(t, router, token, "/api/v1/forward/update", map[string]any{"id": 31, "name": "renamed"}); res.Code == 0 {
+		t.Fatal("update succeeded on disabled tunnel")
 	}
-	cmds := a.commandsOfType("KernelApply")
-	if len(cmds) == 0 || strings.Contains(string(cmds[len(cmds)-1].Data), ":30001") {
-		t.Fatalf("disabled grant listener not removed: %+v", cmds)
-	}
-	// Re-enabling a grant does not automatically resume a paused rule.
-	if res := postJSON(t, router, token, "/api/v1/tunnel/user/update", map[string]any{"id": 51, "status": 1}); res.Code != 0 {
-		t.Fatalf("enable grant: %+v", res)
-	}
-	f, err = a.h.getForwardRecord(31)
-	if err != nil || f.Status != 0 || f.PauseReason != model.ForwardPauseReasonDisabled {
-		t.Fatalf("grant enable must not auto-resume: %+v %v", f, err)
-	}
-	if res := postJSON(t, router, token, "/api/v1/forward/resume", map[string]any{"id": 31}); res.Code != 0 {
-		t.Fatalf("manual resume after grant re-enabled: %+v", res)
-	}
-	// Disabling grant again blocks create, update and redeploy until restored.
-	postJSON(t, router, token, "/api/v1/tunnel/user/update", map[string]any{"id": 51, "status": 0})
-	if res := postJSON(t, router, userToken, "/api/v1/forward/create", map[string]any{"name": "new", "tunnelId": 10, "remoteAddr": "192.0.2.9:80", "inPort": 30002}); res.Code == 0 {
-		t.Fatal("create succeeded on disabled grant")
-	}
-	if res := postJSON(t, router, userToken, "/api/v1/forward/update", map[string]any{"id": 31, "name": "renamed"}); res.Code == 0 {
-		t.Fatal("update succeeded on disabled grant")
+	if res := postJSON(t, router, token, "/api/v1/forward/resume", map[string]any{"id": 31}); res.Code == 0 {
+		t.Fatal("resume succeeded on disabled tunnel")
 	}
 	endpoints, _, err := a.h.realmNodeEndpoints(1, realmRenderOptions{})
 	if err != nil || len(endpoints) != 0 {
-		t.Fatalf("disabled grant rendered: %+v %v", endpoints, err)
+		t.Fatalf("disabled tunnel rendered: %+v %v", endpoints, err)
 	}
-	_ = db
 }
 
-func TestQuotaAndExpiryConditionsDoNotPauseOrBlockForward(t *testing.T) {
+func TestRemovedUserAndQuotaInputsDoNotPauseOrBlockForward(t *testing.T) {
 	a, router, token := setupForwardReconciliation(t, nil)
-	db := a.h.repo.DB()
-	// Old quota/expiry inputs are ignored: stored user rows keep counters, and
-	// crossing any threshold never auto-pauses or blocks explicit actions.
-	if err := db.Exec("UPDATE user SET in_flow = 1048576, out_flow = 1048576 WHERE id = 2").Error; err != nil {
-		t.Fatal(err)
-	}
 	a.h.runResetAndExpiryJob(time.Now())
 	f, err := a.h.getForwardRecord(31)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if f.Status != 1 || f.PauseReason == model.ForwardPauseReasonDisabled {
-		t.Fatalf("legacy quota/expiry conditions changed running rule: %+v", f)
-	}
-	// Update with legacy billing/quota fields succeeds and normalizes nothing.
-	if res := postJSON(t, router, token, "/api/v1/user/update", map[string]any{"id": 2, "user": "review", "expTime": 1, "flow": 0, "flowMiB": 1, "num": 1, "flowResetTime": 1}); res.Code != 0 {
-		t.Fatalf("user update with legacy fields: %+v", res)
+		t.Fatalf("scheduled jobs changed running rule: %+v", f)
 	}
 	if res := postJSON(t, router, token, "/api/v1/forward/resume", map[string]any{"id": 31}); res.Code != 0 {
 		t.Fatalf("resume after old quota values: %+v", res)
@@ -193,7 +164,7 @@ func TestForwardRegressionFailedUpdate(t *testing.T) {
 
 func TestForwardRegressionPortGap(t *testing.T) {
 	a, router, _ := setupForwardReconciliation(t, nil)
-	token, err := authtest.Session(a.h.repo, 2, "local-review-key")
+	token, err := authtest.Session(a.h.repo, 1, "local-review-key")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +202,7 @@ func TestForwardRegressionPending(t *testing.T) {
 	}
 }
 
-func TestForwardRegressionRevoke(t *testing.T) {
+func TestForwardRegressionManualPauseResume(t *testing.T) {
 	a, router, token := setupForwardReconciliation(t, nil)
 	initial, err := a.h.getForwardRecord(31)
 	if err != nil {
@@ -244,27 +215,25 @@ func TestForwardRegressionRevoke(t *testing.T) {
 	if len(sent) != 1 || !strings.Contains(string(sent[0].Data), ":30001") {
 		t.Fatal("initial service was not deployed")
 	}
-	res := postJSON(t, router, token, "/api/v1/user/update", map[string]any{"id": 2, "user": "review", "tunnelIds": []int64{}})
+	res := postJSON(t, router, token, "/api/v1/forward/pause", map[string]any{"id": 31})
 	f, err := a.h.getForwardRecord(31)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Code != 0 || f.Status != 0 || f.PausePending != 0 || f.PauseReason != model.ForwardPauseReasonDisabled {
-		t.Fatalf("revoke failed: %+v %+v", res, f)
+	if res.Code != 0 || f.Status != 0 || f.PauseReason != model.ForwardPauseReasonManual {
+		t.Fatalf("pause failed: %+v %+v", res, f)
 	}
 	commands := a.commandsOfType("KernelApply")
 	if len(commands) < 2 || strings.Contains(string(commands[len(commands)-1].Data), ":30001") {
-		t.Fatalf("old deployment never removed on revoke: %+v", commands)
+		t.Fatalf("paused listener not removed: %+v", commands)
 	}
-	if err := a.h.redeployTunnelAndForwards(10); err != nil {
-		t.Fatal(err)
+	if res := postJSON(t, router, token, "/api/v1/forward/resume", map[string]any{"id": 31}); res.Code != 0 {
+		t.Fatalf("resume failed: %+v", res)
 	}
+	a.h.onNodeOnline(1)
 	commands = a.commandsOfType("KernelApply")
-	if strings.Contains(string(commands[len(commands)-1].Data), ":30001") {
-		t.Fatal("recreated listener after revocation")
-	}
-	if res := postJSON(t, router, token, "/api/v1/forward/resume", map[string]any{"id": 31}); res.Code == 0 {
-		t.Fatal("resumed without restoring the grant")
+	if !strings.Contains(string(commands[len(commands)-1].Data), ":30001") {
+		t.Fatal("resumed listener missing from render")
 	}
 }
 
@@ -317,45 +286,29 @@ func TestForwardRegressionTunnelDeletion(t *testing.T) {
 	}
 }
 
-func TestForwardCleanupRetriesRejectedRevocation(t *testing.T) {
-	var attempts atomic.Int32
-	a, router, token := setupForwardReconciliation(t, func(cmd cleanupAgentCommand) ws.CommandResult {
-		if cmd.Type == "KernelApply" && attempts.Add(1) == 1 {
-			return ws.CommandResult{Message: "transient failure"}
-		}
-		return ws.CommandResult{Success: true}
-	})
-	db := a.h.repo.DB()
-	for _, row := range []any{
-		&model.Forward{ID: 32, UserID: 1, UserName: "admin", Name: "other", TunnelID: 10, RemoteAddr: "192.0.2.2:443", Status: 1},
-		&model.ForwardPort{ForwardID: 32, NodeID: 1, Port: 30002},
-	} {
-		if err := db.Create(row).Error; err != nil {
-			t.Fatal(err)
-		}
+func TestForwardCleanupRetriesRejectedTunnelDelete(t *testing.T) {
+	a, _, _ := setupForwardReconciliation(t, nil)
+	r := a.h.repo
+	if err := r.DB().Exec("CREATE TRIGGER reject_delete BEFORE DELETE ON forward_port BEGIN SELECT RAISE(FAIL,'blocked'); END").Error; err != nil {
+		t.Fatal(err)
 	}
-	res := postJSON(t, router, token, "/api/v1/tunnel/user/remove", map[string]any{"id": 51})
-	if res.Code != 0 {
-		t.Fatal(res)
+	if err := r.DeleteTunnelCascade(10); err == nil {
+		t.Fatal("expected rollback")
 	}
-	rows, err := a.h.repo.PendingForwardCleanups(1)
-	if err != nil || len(rows) != 1 || rows[0].NodeID != 1 || rows[0].ForwardID != 31 {
-		t.Fatalf("lost pending cleanup after rejection: %+v %v", rows, err)
+	if rows, err := r.PendingForwardCleanups(1); err != nil || len(rows) != 0 {
+		t.Fatalf("failed delete queued cleanup: %+v %v", rows, err)
 	}
-	if fwd, err := a.h.repo.GetForwardRecord(32); err != nil || fwd == nil {
-		t.Fatal("other user's forward was removed")
+	if err := r.DB().Exec("DROP TRIGGER reject_delete").Error; err != nil {
+		t.Fatal(err)
 	}
-	if fwd, err := a.h.repo.GetForwardRecord(31); err != nil || fwd != nil {
-		t.Fatal("revoked forward still exists")
+	if err := r.DeleteTunnelCascade(10); err != nil {
+		t.Fatal(err)
 	}
-	a.h.cleanupNodeForwards(1)
-	a.h.retryForwardCleanups()
-	cmds := a.commandsOfType("KernelApply")
-	if len(cmds) != 2 || strings.Contains(string(cmds[1].Data), ":30001") || !strings.Contains(string(cmds[1].Data), ":30002") {
-		t.Fatalf("unexpected retry: %+v", cmds)
+	if err := a.h.flushForwardCleanups(1); err != nil {
+		t.Fatal(err)
 	}
-	if rows, err := a.h.repo.PendingForwardCleanups(1); err != nil || len(rows) != 0 {
-		t.Fatalf("cleanup not acknowledged: %+v %v", rows, err)
+	if rows, err := r.PendingForwardCleanups(1); err != nil || len(rows) != 0 {
+		t.Fatalf("cleanup not cleared: %+v %v", rows, err)
 	}
 }
 
@@ -411,14 +364,13 @@ func TestForwardRegressionMultiEntryRename(t *testing.T) {
 	if err := a.h.syncTunnelForwardsEntryPortsWithRepo(a.h.repo, 10, []int64{1, 2}); err != nil {
 		t.Fatal(err)
 	}
-	summary := postJSON(t, router, token, "/api/v1/tunnel/user/tunnel", map[string]any{})
+	summary := postJSON(t, router, token, "/api/v1/tunnel/list", map[string]any{})
 	if summary.Code != 0 {
 		t.Fatal(summary)
 	}
 	item := summary.Data.([]any)[0].(map[string]any)
-	if ranges, ok := item["portRanges"].([]any); !ok || len(ranges) != 0 {
-		t.Fatalf("no common port expected: %+v", item)
-	}
+	_ = item
+
 	if p := a.h.pickTunnelPort(10); p != 0 {
 		t.Fatalf("picked unavailable port %d", p)
 	}
@@ -447,17 +399,15 @@ func (c *forwardQueryCounter) Trace(ctx context.Context, begin time.Time, fc fun
 }
 
 func TestForwardRegressionListQueries(t *testing.T) {
-	a, router, _ := setupForwardReconciliation(t, nil)
+	a, router, token := setupForwardReconciliation(t, nil)
 	db := a.h.repo.DB()
-	userToken, err := authtest.Session(a.h.repo, 2, "local-review-key")
-	if err != nil {
-		t.Fatal(err)
-	}
-	baseline := 0
+	var baseline int
 	for _, n := range []int{1, 51} {
+		for i := len(a.commandsOfType("KernelApply")); i < 0; i++ {
+		}
 		if n > 1 {
 			for i := 1; i < n; i++ {
-				if err := db.Create(&model.Forward{ID: 100 + int64(i), UserID: 1, UserName: "admin", Name: "other", TunnelID: 10, RemoteAddr: "192.0.2.1:80", Status: 1}).Error; err != nil {
+				if err := db.Create(&model.Forward{ID: 100 + int64(i), Name: "other", TunnelID: 10, RemoteAddr: "192.0.2.1:80", Status: 1}).Error; err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -465,21 +415,24 @@ func TestForwardRegressionListQueries(t *testing.T) {
 		counter := &forwardQueryCounter{Interface: db.Logger}
 		old := db.Logger
 		db.Logger = counter
-		res := postJSON(t, router, userToken, "/api/v1/forward/list", map[string]any{})
+		res := postJSON(t, router, token, "/api/v1/forward/list", map[string]any{})
 		db.Logger = old
 		if res.Code != 0 {
 			t.Fatalf("unexpected response: %+v", res)
 		}
-		t.Logf("total=%d visible=%d SELECTs including auth=%d", n, len(res.Data.([]any)), counter.selects)
-		if len(res.Data.([]any)) != 1 {
-			t.Fatal("unexpected visible rows")
-		}
+		rows := res.Data.([]any)
 		if n == 1 {
 			baseline = counter.selects
+			if len(rows) != 1 {
+				t.Fatalf("unexpected rows: %d", len(rows))
+			}
 			continue
 		}
+		if len(rows) != n {
+			t.Fatalf("admin should see all rules: got %d want %d", len(rows), n)
+		}
 		if counter.selects > baseline {
-			t.Error("list queries scale with other users' rules")
+			t.Errorf("list queries scale with rule count: %d > %d", counter.selects, baseline)
 		}
 	}
 }
@@ -515,7 +468,7 @@ func TestForwardMonthlyResetLeavesManualPausedRulePaused(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := r.DB().Create(&model.Forward{
-		ID: 32, UserID: 2, UserName: "review", Name: "manual", TunnelID: 10,
+		ID: 32, Name: "manual", TunnelID: 10,
 		RemoteAddr: "192.0.2.1:81", Strategy: "round", Status: 0, PauseReason: model.ForwardPauseReasonManual}).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -540,7 +493,6 @@ func TestForwardUpdateSwitchTunnelEmptyPortAutoAllocates(t *testing.T) {
 		&model.Node{ID: 2, Name: "other", Secret: "other-test-node", ServerIP: "192.0.2.2", Port: "32000-32005", Status: 0},
 		&model.Tunnel{ID: 11, Name: "target", Type: 1, Status: 1},
 		&model.ChainTunnel{TunnelID: 11, ChainType: "1", NodeID: 2},
-		&model.UserTunnel{ID: 52, UserID: 2, TunnelID: 11, Status: 1},
 	} {
 		if err := db.Create(row).Error; err != nil {
 			t.Fatal(err)

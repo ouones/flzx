@@ -19,7 +19,7 @@ import (
 func TestNetworkPortLinkAcceptanceNoRuleProbeTrafficOrBillingChanges(t *testing.T) {
 	t.Setenv("FLZX_GEO_DB_PATH", geoContractFixture(t))
 	secret := "contract-jwt-secret"
-	router, r := setupLegacyContractRouter(t, secret)
+	router, r := setupAdminContractRouter(t, secret)
 	server := httptest.NewServer(router)
 	controller := newLatencyMockController()
 	now := time.Now().UnixMilli()
@@ -29,11 +29,6 @@ func TestNetworkPortLinkAcceptanceNoRuleProbeTrafficOrBillingChanges(t *testing.
 		repo.LatencyCheckIntervalConfigKey: "180",
 	}, now); err != nil {
 		t.Fatalf("disable auto latency: %v", err)
-	}
-
-	if err := r.DB().Exec(`
-		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'ix_alice','3c85cdebade1c51cf64ca9f3c09d182d',1,777,888,?,?,1)`, now, now).Error; err != nil {
-		t.Fatalf("insert user: %v", err)
 	}
 
 	insertNode := func(name, ip string) int64 {
@@ -63,23 +58,17 @@ func TestNetworkPortLinkAcceptanceNoRuleProbeTrafficOrBillingChanges(t *testing.
 	}
 	hkTunnel := insertTunnel("ix-tunnel-hk", node120)
 	sgTunnel := insertTunnel("ix-tunnel-sg", node150)
-	for _, tunnelID := range []int64{hkTunnel, sgTunnel} {
-		if err := r.DB().Exec(`
-			INSERT INTO user_tunnel(user_id,tunnel_id,status) VALUES (2,?,1)`, tunnelID).Error; err != nil {
-			t.Fatalf("insert grant tunnel %d: %v", tunnelID, err)
-		}
-	}
 
-	insertForward := func(name string, tunnelID int64, remote, userName string, userID int64, inFlow, outFlow, rawIn, rawOut int64) int64 {
+	insertForward := func(name string, tunnelID int64, remote string, inFlow, outFlow int64) int64 {
 		t.Helper()
 		if err := r.DB().Exec(`
-			INSERT INTO forward(user_id,user_name,name,tunnel_id,remote_addr,strategy,in_flow,out_flow,created_time,updated_time,status,inx) VALUES (?,?,?,?,?,'round',?,?,?,?,1,0)`, userID, userName, name, tunnelID, remote, inFlow, outFlow, rawIn, rawOut, now, now).Error; err != nil {
+			INSERT INTO forward(name,tunnel_id,remote_addr,strategy,in_flow,out_flow,created_time,updated_time,status,inx) VALUES (?,?,?,'round',?,?,?,?,1,0)`, name, tunnelID, remote, inFlow, outFlow, now, now).Error; err != nil {
 			t.Fatalf("insert forward %s: %v", name, err)
 		}
 		return mustLastInsertID(t, r, name)
 	}
-	f1 := insertForward("120 -> 160", hkTunnel, "198.51.100.12:20001", "ix_alice", 2, 120, 80, 200, 160)
-	f2 := insertForward("150 -> 50", sgTunnel, "198.51.100.33:40001", "ix_alice", 2, 60, 40, 100, 80)
+	f1 := insertForward("120 -> 160", hkTunnel, "198.51.100.12:20001", 120, 80)
+	f2 := insertForward("150 -> 50", sgTunnel, "198.51.100.33:40001", 60, 40)
 	insertPort := func(forwardID, nodeID int64, port int) {
 		t.Helper()
 		if err := r.DB().Exec(`INSERT INTO forward_port(forward_id, node_id, port) VALUES(?, ?, ?)`, forwardID, nodeID, port).Error; err != nil {
@@ -108,7 +97,7 @@ func TestNetworkPortLinkAcceptanceNoRuleProbeTrafficOrBillingChanges(t *testing.
 	if err != nil {
 		t.Fatalf("admin session: %v", err)
 	}
-	aliceToken, err := authtest.Session(r, 2, secret)
+	aliceToken, err := authtest.Session(r, 1, secret)
 	if err != nil {
 		t.Fatalf("alice session: %v", err)
 	}
@@ -127,18 +116,6 @@ func TestNetworkPortLinkAcceptanceNoRuleProbeTrafficOrBillingChanges(t *testing.
 			t.Fatalf("marshal: %v", err)
 		}
 		return string(raw)
-	}
-	stablePackage := func() string {
-		t.Helper()
-		out := requestContractEnvelope(t, router, aliceToken, "/api/v1/user/package", map[string]any{})
-		if out.Code != 0 {
-			t.Fatalf("user/package code %d (%s)", out.Code, out.Msg)
-		}
-		data := out.Data.(map[string]interface{})
-		return asJSON(map[string]interface{}{
-			"userInfo":          data["userInfo"],
-			"tunnelPermissions": data["tunnelPermissions"],
-		})
 	}
 	forwardList := func() string {
 		t.Helper()
@@ -178,7 +155,6 @@ func TestNetworkPortLinkAcceptanceNoRuleProbeTrafficOrBillingChanges(t *testing.
 	beforeNodes := asJSON(beforeSnapshot["nodes"])
 	beforeExternal := asJSON(beforeSnapshot["externalNodes"])
 	beforeForwards := forwardList()
-	beforePackage := stablePackage()
 
 	entryIDFor := func(forwardID, nodeID int64, port int) string {
 		return fmt.Sprintf("f%d-n%d-p%d", forwardID, nodeID, port)
@@ -213,9 +189,6 @@ func TestNetworkPortLinkAcceptanceNoRuleProbeTrafficOrBillingChanges(t *testing.
 	}
 	if got := forwardList(); got != beforeForwards {
 		t.Fatalf("marking changed forward list:\nbefore=%s\nafter=%s", beforeForwards, got)
-	}
-	if got := stablePackage(); got != beforePackage {
-		t.Fatalf("marking changed user package flows:\nbefore=%s\nafter=%s", beforePackage, got)
 	}
 	links, _ := afterSnapshot["links"].([]interface{})
 	if len(links) != 1 {
@@ -259,7 +232,7 @@ func TestNetworkPortLinkAcceptanceNoRuleProbeTrafficOrBillingChanges(t *testing.
 	if got := asJSON(restored["results"]); got != beforeResults {
 		t.Fatalf("unlinking changed results")
 	}
-	if got := forwardList(); got != beforeForwards || stablePackage() != beforePackage {
-		t.Fatalf("unlinking changed rules, traffic or billing")
+	if got := forwardList(); got != beforeForwards {
+		t.Fatalf("unlinking changed rules or traffic")
 	}
 }

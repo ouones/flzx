@@ -24,8 +24,6 @@ const (
 var forwardRequestID = regexp.MustCompile(`^[a-zA-Z0-9_-]{16,128}$`)
 
 type forwardReplayKey struct {
-	user     int64
-	role     int
 	path, id string
 }
 
@@ -94,9 +92,8 @@ func (h *Handler) replayableForward(next http.HandlerFunc) http.HandlerFunc {
 			response.WriteJSON(w, response.ErrDefault("无效的转发请求标识"))
 			return
 		}
-		// The session middleware revalidates account status and role on every delivery.
-		user, role, err := userRoleFromRequest(r)
-		if err != nil {
+		// The session middleware revalidates the administrator session on every delivery.
+		if _, err := userIDFromRequest(r); err != nil {
 			response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
 			return
 		}
@@ -107,7 +104,7 @@ func (h *Handler) replayableForward(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		hash := sha256.Sum256(body)
-		key := forwardReplayKey{user: user, role: role, path: r.URL.Path, id: keys[0]}
+		key := forwardReplayKey{path: r.URL.Path, id: keys[0]}
 		entry, owner := h.forwardReplays.claim(key, hash, time.Now())
 		if entry == nil {
 			response.WriteJSON(w, response.ErrDefault("转发操作繁忙，请稍后重试"))

@@ -147,9 +147,9 @@ func TestPublicConfigGetAndAuthConfigContract(t *testing.T) {
 
 func TestUpdatePasswordStoresStrongHash(t *testing.T) {
 	router, r := setupContractRouter(t, "contract-jwt-secret")
-	seedBcryptUserWithStatus(t, r, 9104, "self-user", "self-old-pass", 1)
+	seedBcryptUserWithStatus(t, r, 1, "self-user", "self-old-pass", 1)
 	startedAt := time.Now().UnixMilli()
-	token, err := authtest.Session(r, 9104, "contract-jwt-secret")
+	token, err := authtest.Session(r, 1, "contract-jwt-secret")
 	if err != nil {
 		t.Fatalf("generate token: %v", err)
 	}
@@ -179,6 +179,8 @@ func TestMultiUserAndLimitRoutesRemoved(t *testing.T) {
 	}
 	for _, path := range []string{
 		"/api/v1/user/quota/reset",
+		"/api/v1/user/list", "/api/v1/user/create", "/api/v1/user/update", "/api/v1/user/delete", "/api/v1/user/reset", "/api/v1/user/package",
+		"/api/v1/tunnel/user/tunnel", "/api/v1/tunnel/user/assign", "/api/v1/tunnel/user/list", "/api/v1/tunnel/user/update", "/api/v1/tunnel/user/remove",
 		"/api/v1/user/subscription/list", "/api/v1/user/subscriptions", "/api/v1/subscription/list", "/api/v1/subscription/group/list", "/api/v1/inbound/sub/info",
 		"/api/v1/group/user/list", "/api/v1/group/tunnel/list", "/api/v1/group/permission/list",
 		"/api/v1/monitor/permission/list", "/api/v1/monitor/access",
@@ -276,7 +278,7 @@ func seedBcryptUserWithStatus(t *testing.T, r *repo.Repository, id int64, userna
 		t.Fatalf("hash password: %v", err)
 	}
 	if err := r.DB().Exec(`
-		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status,password_changed_at) VALUES (?,?,?,0,0,0,?,?,?,?)`, id, username, hash, now, now, status, changedAt).Error; err != nil {
+		INSERT OR REPLACE INTO user(id,user,pwd,created_time,updated_time,status,password_changed_at) VALUES (?,?,?,?,?,?,?)`, id, username, hash, now, now, status, changedAt).Error; err != nil {
 		t.Fatalf("seed user %s: %v", username, err)
 	}
 	return changedAt

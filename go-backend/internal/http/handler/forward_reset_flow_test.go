@@ -15,26 +15,22 @@ import (
 	"go-backend/internal/store/repo"
 )
 
-func TestForwardResetFlowPermissionsAndIsolation(t *testing.T) {
+func TestForwardResetFlowAdminOnly(t *testing.T) {
 	tests := []struct {
 		name        string
 		actorID     int64
-		actorRole   int
 		forwardID   int64
 		wantCode    int
 		wantInFlow  int64
 		wantOutFlow int64
 	}{
-		{name: "admin resets another user's rule", actorID: 1, actorRole: 0, forwardID: 20, wantCode: 0, wantInFlow: 0, wantOutFlow: 0},
-		{name: "owner resets own rule", actorID: 2, actorRole: 1, forwardID: 20, wantCode: 0, wantInFlow: 0, wantOutFlow: 0},
-		{name: "user cannot reset another user's rule", actorID: 3, actorRole: 1, forwardID: 20, wantCode: -1, wantInFlow: 111, wantOutFlow: 222},
-		{name: "missing rule is rejected", actorID: 1, actorRole: 0, forwardID: 999, wantCode: -1, wantInFlow: 111, wantOutFlow: 222},
-	}
+		{name: "admin resets rule", actorID: 1, forwardID: 20, wantCode: 0, wantInFlow: 0, wantOutFlow: 0},
+		{name: "missing rule is rejected", actorID: 1, forwardID: 999, wantCode: -1, wantInFlow: 111, wantOutFlow: 222}}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			h, r := setupForwardResetFlowHandler(t)
-			req := newForwardResetFlowRequest(t, http.MethodPost, tt.forwardID, tt.actorID, tt.actorRole)
+			req := newForwardResetFlowRequest(t, http.MethodPost, tt.forwardID, tt.actorID)
 			res := httptest.NewRecorder()
 
 			h.forwardResetFlow(res, req)
@@ -44,7 +40,6 @@ func TestForwardResetFlowPermissionsAndIsolation(t *testing.T) {
 			}
 			assertForwardResetFlowDBValue(t, r, "SELECT in_flow FROM forward WHERE id = 20", tt.wantInFlow)
 			assertForwardResetFlowDBValue(t, r, "SELECT out_flow FROM forward WHERE id = 20", tt.wantOutFlow)
-			assertForwardResetFlowDBValue(t, r, "SELECT in_flow FROM user WHERE id = 2", 700)
 		})
 	}
 }
@@ -53,7 +48,7 @@ func TestForwardResetFlowRejectsInvalidRequests(t *testing.T) {
 	h, _ := setupForwardResetFlowHandler(t)
 
 	t.Run("non post", func(t *testing.T) {
-		req := newForwardResetFlowRequest(t, http.MethodGet, 20, 1, 0)
+		req := newForwardResetFlowRequest(t, http.MethodGet, 20, 1)
 		res := httptest.NewRecorder()
 		h.forwardResetFlow(res, req)
 		if code := decodeForwardResetFlowCode(t, res); code != -1 {
@@ -62,7 +57,7 @@ func TestForwardResetFlowRejectsInvalidRequests(t *testing.T) {
 	})
 
 	t.Run("invalid id", func(t *testing.T) {
-		req := newForwardResetFlowRequest(t, http.MethodPost, 0, 1, 0)
+		req := newForwardResetFlowRequest(t, http.MethodPost, 0, 1)
 		res := httptest.NewRecorder()
 		h.forwardResetFlow(res, req)
 		if code := decodeForwardResetFlowCode(t, res); code != -1 {
@@ -80,11 +75,8 @@ func setupForwardResetFlowHandler(t *testing.T) (*Handler, *repo.Repository) {
 	t.Cleanup(func() { _ = r.Close() })
 
 	statements := []string{
-		`INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'owner','pwd',1,700,900,1000,1000,1)`,
-		`INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (3,'other','pwd',1,0,0,1000,1000,1)`,
 		`INSERT INTO tunnel(id,name,type,created_time,updated_time,status,in_ip,inx) VALUES (1,'tunnel',1,1000,1000,1,NULL,0)`,
-		`INSERT INTO user_tunnel(id,user_id,tunnel_id,status) VALUES (10,2,1,1)`,
-		`INSERT INTO forward(id, user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx) VALUES(20, 2, 'owner', 'target', 1, '127.0.0.1:80', 'fifo', 111, 222, 1000, 1000, 1, 0)`,
+		`INSERT INTO forward(id, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx) VALUES(20, 'target', 1, '127.0.0.1:80', 'fifo', 111, 222, 1000, 1000, 1, 0)`,
 	}
 	for _, statement := range statements {
 		if err := r.DB().Exec(statement).Error; err != nil {
@@ -94,14 +86,14 @@ func setupForwardResetFlowHandler(t *testing.T) (*Handler, *repo.Repository) {
 	return New(r, "test-secret"), r
 }
 
-func newForwardResetFlowRequest(t *testing.T, method string, forwardID, actorID int64, roleID int) *http.Request {
+func newForwardResetFlowRequest(t *testing.T, method string, forwardID, actorID int64) *http.Request {
 	t.Helper()
 	body, err := json.Marshal(map[string]int64{"id": forwardID})
 	if err != nil {
 		t.Fatalf("marshal request: %v", err)
 	}
 	req := httptest.NewRequest(method, "/api/v1/forward/reset-flow", bytes.NewReader(body))
-	claims := auth.Claims{Sub: strconv.FormatInt(actorID, 10), RoleID: roleID}
+	claims := auth.Claims{Sub: strconv.FormatInt(actorID, 10)}
 	return req.WithContext(context.WithValue(req.Context(), middleware.ClaimsContextKey, claims))
 }
 

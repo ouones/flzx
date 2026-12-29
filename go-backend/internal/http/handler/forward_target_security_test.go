@@ -54,9 +54,8 @@ func TestForwardRuntimeUsesAllocatedPort(t *testing.T) {
 
 func TestForwardRuntimeDoesNotMutateStoredRule(t *testing.T) {
 	_, h, r, _ := setupUsersTestRouter(t)
-	seedSecurityUser(t, r)
-	forward := &forwardRecord{UserID: 2, RemoteAddr: "192.0.2.20:443", Name: "user"}
-	prepared, err := h.prepareForwardForRuntime(forward)
+	forward := &forwardRecord{RemoteAddr: "192.0.2.20:443", Name: "rule"}
+	prepared, err := prepareForwardForRuntime(forward)
 	if err != nil || prepared == forward || !reflect.DeepEqual(prepared, forward) {
 		t.Fatalf("expected an independent runtime copy: %v", err)
 	}
@@ -65,25 +64,18 @@ func TestForwardRuntimeDoesNotMutateStoredRule(t *testing.T) {
 		t.Fatal("runtime altered the stored rule")
 	}
 	forward.RemoteAddr = "127.0.0.1:80"
-	if _, err := h.prepareForwardForRuntime(forward); err == nil {
-		t.Fatal("old unsafe user rule should be rejected during redeploy")
-	}
-	if _, _, err := h.prepareForwardDiagnosis(forward); err == nil {
-		t.Fatal("diagnosis must reject unsafe user targets")
+	if _, err := prepareForwardForRuntime(forward); err != nil {
+		t.Fatalf("admin private forwarding must remain available: %v", err)
 	}
 	if err := r.DB().Create(&model.Tunnel{ID: 1, Name: "sec-tunnel", Type: 1, Status: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := r.DB().Create(&model.Forward{ID: 1, UserID: 2, UserName: "user", Name: "unsafe", TunnelID: 1, RemoteAddr: "127.0.0.1:80", Strategy: "round", Status: 0}).Error; err != nil {
+	if err := r.DB().Create(&model.Forward{ID: 1, Name: "private", TunnelID: 1, RemoteAddr: "127.0.0.1:80", Strategy: "round", Status: 0}).Error; err != nil {
 		t.Fatal(err)
 	}
 	forward.ID = 1
 	forward.TunnelID = 1
-	if err := h.applyManualForwardStatusChange(forward, 1, time.Now().UnixMilli()); err == nil {
-		t.Fatal("resume must reject unsafe user targets")
-	}
-	forward.UserID = 1
-	if _, err := h.prepareForwardForRuntime(forward); err != nil {
-		t.Fatalf("admin private forwarding must remain available: %v", err)
+	if err := h.applyManualForwardStatusChange(forward, 1, time.Now().UnixMilli()); err != nil {
+		t.Fatalf("admin private forwarding must remain resumable: %v", err)
 	}
 }

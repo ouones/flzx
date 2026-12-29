@@ -76,15 +76,15 @@ func newAutoLatencyFixture(t *testing.T) *autoLatencyFixture {
 		t.Fatal(err)
 	}
 	if err := r.DB().Exec(`
-		INSERT INTO forward(id, user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
-		VALUES(72, 1, 'admin_user', 'auto-forward', 71, '203.0.113.5:443', 'round', 0, 0, ?, ?, 1, 0)
+		INSERT INTO forward(id, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
+		VALUES(72, 'auto-forward', 71, '203.0.113.5:443', 'round', 0, 0, ?, ?, 1, 0)
 	`, now, now).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := r.DB().Exec(`INSERT INTO forward_port(forward_id, node_id, port) VALUES(72, 70, 31001)`).Error; err != nil {
 		t.Fatal(err)
 	}
-	snap, err := h.buildNetworkSnapshot(1, 0, nil)
+	snap, err := h.buildNetworkSnapshot(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func startAutoProbe(t *testing.T, f *autoLatencyFixture, auto bool) (svc *latenc
 	*current = base
 	svc.now = func() time.Time { return *current }
 	setLatencyTestConfig(t, f.h.repo, map[bool]string{true: "true", false: "false"}[auto], "180")
-	snap, err := f.h.buildNetworkSnapshot(1, 0, nil)
+	snap, err := f.h.buildNetworkSnapshot(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func TestLatencyAutoProbeRejectsStaleEntrySaveAndGeneration(t *testing.T) {
 		base := time.UnixMilli(40_000_000)
 		svc.now = func() time.Time { return base }
 		setLatencyTestConfig(t, f.h.repo, "true", "180")
-		snap, err := f.h.buildNetworkSnapshot(1, 0, nil)
+		snap, err := f.h.buildNetworkSnapshot(nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -307,7 +307,7 @@ func TestLegacyBareChainProtocolsKeepTCPAndUDPAndExplicitMarkersStaySingle(t *te
 			if strings.Contains(cfg, "no_tcp") || strings.Contains(cfg, "use_udp = false") || !strings.Contains(cfg, "use_udp = true") {
 				t.Fatalf("legacy %q rendered config closed a protocol:\n%s", protocol, cfg)
 			}
-			snap, err := a.h.buildNetworkSnapshot(1, 0, nil)
+			snap, err := a.h.buildNetworkSnapshot(nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -354,7 +354,7 @@ func TestLegacyBareChainProtocolsKeepTCPAndUDPAndExplicitMarkersStaySingle(t *te
 			} else if !endpoints[0].NoTCP || endpoints[0].UseUDP == nil || !*endpoints[0].UseUDP {
 				t.Fatalf("expected udp-only endpoint: %+v", endpoints[0])
 			}
-			snap, err := a.h.buildNetworkSnapshot(1, 0, nil)
+			snap, err := a.h.buildNetworkSnapshot(nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -376,12 +376,11 @@ func TestLegacyBareChainProtocolsKeepTCPAndUDPAndExplicitMarkersStaySingle(t *te
 	}
 }
 
-func TestForwardListGeoHidesUnauthorizedManualCountries(t *testing.T) {
+func TestForwardListGeoShowsManualCountries(t *testing.T) {
 	f := newNetworkDomainFixture(t)
 	f.exec(`UPDATE node SET country_override = 'DE', extra_ips = '198.51.100.55' WHERE id = ?`, f.nodeHK)
-	f.exec(`UPDATE node SET extra_ips = '198.51.100.55' WHERE id = ?`, f.nodeHidden)
-	hiddenTarget := f.addForward(2, "alice_domain", "hidden target", f.tunnelHK, "203.0.113.30:443", f.nodeHK, 32001)
-	sharedTarget := f.addForward(2, "alice_domain", "shared target", f.tunnelHK, "198.51.100.55:443", f.nodeHK, 32002)
+	hiddenTarget := f.addForward("hidden target", f.tunnelHK, "203.0.113.30:443", f.nodeHK, 32001)
+	sharedTarget := f.addForward("shared target", f.tunnelHK, "198.51.100.55:443", f.nodeHK, 32002)
 	f.exec(`UPDATE forward_port SET in_ip = '192.0.2.10' WHERE forward_id = ?`, hiddenTarget)
 
 	out := postJSON(t, f.router, f.userToken, "/api/v1/forward/list", map[string]interface{}{})
@@ -405,21 +404,18 @@ func TestForwardListGeoHidesUnauthorizedManualCountries(t *testing.T) {
 	if loc, _ := entryGeo["192.0.2.10"].(map[string]interface{}); loc == nil || loc["countrySource"] != "manual" || loc["countryCode"] != "DE" {
 		t.Fatalf("explicit entry override must stay visible: %+v", entryGeo)
 	}
-	if loc, _ := entryGeo["203.0.113.30"].(map[string]interface{}); loc != nil && (loc["countrySource"] == "manual" || loc["countryCode"] == "US") {
-		t.Fatalf("hidden node manual country leaked: %+v", loc)
+	if loc, _ := entryGeo["203.0.113.30"].(map[string]interface{}); loc == nil || loc["countrySource"] != "manual" {
+		t.Fatalf("admin sees every node's manual country: %+v", loc)
 	}
 	sharedGeo := geoFor(sharedTarget)
-	if loc, _ := sharedGeo["198.51.100.55"].(map[string]interface{}); loc != nil && loc["countrySource"] == "manual" {
-		t.Fatalf("shared IP spread a manual override: %+v", loc)
-	}
-	if loc, _ := sharedGeo["198.51.100.55"].(map[string]interface{}); loc != nil && loc["countryCode"] == "US" {
-		t.Fatalf("hidden shared node override leaked: %+v", loc)
+	if loc, _ := sharedGeo["198.51.100.55"].(map[string]interface{}); loc == nil || loc["countrySource"] != "manual" {
+		t.Fatalf("admin sees manual override for shared node IP: %+v", loc)
 	}
 }
 
 func TestNetworkSnapshotRevisionIgnoresTrafficAndQuotaColumns(t *testing.T) {
 	f := newNetworkDomainFixture(t)
-	f.addForward(2, "alice_domain", "revision rule", f.tunnelHK, "198.51.100.8:22001", f.nodeHK, 33001)
+	f.addForward("revision rule", f.tunnelHK, "198.51.100.8:22001", f.nodeHK, 33001)
 	snapshot := func() map[string]interface{} {
 		t.Helper()
 		out := postJSON(t, f.router, f.userToken, "/api/v1/network/snapshot", map[string]interface{}{})
@@ -430,20 +426,20 @@ func TestNetworkSnapshotRevisionIgnoresTrafficAndQuotaColumns(t *testing.T) {
 	}
 	first := snapshot()
 	rev := first["revision"].(string)
-	f.exec(`UPDATE user SET in_flow = in_flow + 12345, out_flow = out_flow + 2345 WHERE id = 2`)
+	f.exec(`UPDATE forward SET in_flow = in_flow + 12345, out_flow = out_flow + 2345 WHERE id = ?`, first["segments"].([]interface{})[0].(map[string]interface{})["forwardId"])
 	if got := snapshot()["revision"].(string); got != rev {
-		t.Fatalf("user traffic changed revision: %s != %s", got, rev)
+		t.Fatalf("traffic totals changed revision: %s != %s", got, rev)
 	}
-	// Grant status still affects authorization/visibility and therefore revision.
-	f.exec(`UPDATE user_tunnel SET status = 0 WHERE user_id = 2 AND tunnel_id = ?`, f.tunnelHK)
+	// Tunnel status still affects visibility and therefore revision.
+	f.exec(`UPDATE tunnel SET status = 0 WHERE id = ?`, f.tunnelHK)
 	disabled := snapshot()
 	if disabled["revision"].(string) == rev {
-		t.Fatalf("grant disable must change revision")
+		t.Fatalf("tunnel disable must change revision")
 	}
-	f.exec(`UPDATE user_tunnel SET status = 1 WHERE user_id = 2 AND tunnel_id = ?`, f.tunnelHK)
+	f.exec(`UPDATE tunnel SET status = 1 WHERE id = ?`, f.tunnelHK)
 	restored := snapshot()
 	if restored["revision"].(string) == disabled["revision"].(string) {
-		t.Fatalf("grant restore must change revision")
+		t.Fatalf("tunnel restore must change revision")
 	}
 }
 
@@ -451,7 +447,7 @@ func TestNetworkRefreshProtectsExpensiveWorkBeforeGraphAndDNS(t *testing.T) {
 	router, h, token, seg := newLatencyRefreshRouter(t)
 	svc := h.ensureLatency()
 	var calls atomic.Int32
-	svc.actorCatalogProvider = func(context.Context, int64, int) (latencyCatalog, error) {
+	svc.catalogProvider = func(context.Context) (latencyCatalog, error) {
 		calls.Add(1)
 		return latencyCatalog{Revision: "rev-limit", Segments: []latencySegment{seg}}, nil
 	}
@@ -489,21 +485,21 @@ func TestNetworkRefreshProtectsExpensiveWorkBeforeGraphAndDNS(t *testing.T) {
 
 func TestNetworkSnapshotContextCancellationStopsWithoutTouchingStoredTargets(t *testing.T) {
 	f := newNetworkDomainFixture(t)
-	forwardID := f.addForward(2, "alice_domain", "cancel ip", f.tunnelHK, "198.51.100.8:22001", f.nodeHK, 34001)
+	forwardID := f.addForward("cancel ip", f.tunnelHK, "198.51.100.8:22001", f.nodeHK, 34001)
 	lookup := &controlledLookup{}
 	f.setLookup(lookup.lookup)
 
 	// An already-canceled context stops immediately and still leaves stored targets untouched.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := f.h.buildNetworkSnapshotContext(ctx, 2, 1, nil); !errors.Is(err, context.Canceled) {
+	if _, err := f.h.buildNetworkSnapshotContext(ctx, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("expected context cancellation, got %v", err)
 	}
 	var stored string
 	if err := f.h.repo.DB().Raw(`SELECT remote_addr FROM forward WHERE id = ?`, forwardID).Row().Scan(&stored); err != nil || stored != "198.51.100.8:22001" {
 		t.Fatalf("canceled snapshot rewrote stored target: %q err=%v", stored, err)
 	}
-	if _, err := f.h.buildNetworkSnapshotContext(context.Background(), 2, 1, nil); err != nil {
+	if _, err := f.h.buildNetworkSnapshotContext(context.Background(), nil); err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}
 }

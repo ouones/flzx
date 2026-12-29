@@ -82,33 +82,6 @@ func TestLastEntryDeletionRejectedBeforeUninstall(t *testing.T) {
 	}
 }
 
-func TestUserGrantFailureRollsBackAccount(t *testing.T) {
-	a, router, tok := setupForwardReconciliation(t, nil)
-	db := a.h.repo.DB()
-	mustWriteFixture(t, db.Exec("CREATE TRIGGER fail_grant BEFORE DELETE ON user_tunnel BEGIN SELECT RAISE(FAIL, 'grant unavailable'); END").Error)
-	res := postJSON(t, router, tok, "/api/v1/user/update", map[string]any{"id": 2, "user": "updated", "status": 0, "tunnelIds": []int64{}})
-	u, err := a.h.repo.GetUserByID(2)
-	mustWriteFixture(t, err)
-	if res.Code == 0 || u.Status != 1 || u.User != "review" {
-		t.Fatalf("partial account change: code=%d status=%d user=%q", res.Code, u.Status, u.User)
-	}
-	var n int64
-	mustWriteFixture(t, db.Model(&model.UserTunnel{}).Where("id=51").Count(&n).Error)
-	if n != 1 || len(a.commandsOfType("KernelApply")) != 0 {
-		t.Fatal("failed change had side effects")
-	}
-}
-
-func TestRenameReflectedInForwards(t *testing.T) {
-	a, router, tok := setupForwardReconciliation(t, nil)
-	res := postJSON(t, router, tok, "/api/v1/user/update", map[string]any{"id": 2, "user": "renamed", "status": 1})
-	rows, err := a.h.repo.ListForwards(2)
-	mustWriteFixture(t, err)
-	if res.Code != 0 || len(rows) != 1 || rows[0]["userName"] != "renamed" {
-		t.Fatalf("code=%d rows=%v", res.Code, rows)
-	}
-}
-
 func TestReorderRejectsPartialWrites(t *testing.T) {
 	for _, kind := range []string{"node", "tunnel"} {
 		t.Run(kind, func(t *testing.T) {
@@ -118,7 +91,7 @@ func TestReorderRejectsPartialWrites(t *testing.T) {
 			if kind == "node" {
 				mustWriteFixture(t, db.Create(&model.Node{ID: 2, Name: "extra", Secret: "test-extra", ServerIP: "192.0.2.2"}).Error)
 			} else {
-				seedMigrationTarget(t, a, false)
+				seedMigrationTarget(t, a)
 				first, second = 10, 11
 			}
 			mustWriteFixture(t, db.Exec("CREATE TRIGGER fail_reorder BEFORE UPDATE OF inx ON "+kind+" WHEN NEW.inx = 28 BEGIN SELECT RAISE(FAIL,'reorder'); END").Error)

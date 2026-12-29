@@ -19,19 +19,13 @@ func TestApplyTrafficAccountingRollsBackWhenFlowBatchFails(t *testing.T) {
 
 	now := time.Now()
 	nowMs := now.UnixMilli()
-	if err := r.DB().Create(&model.User{ID: 2, User: "flow-user", Pwd: "pwd", RoleID: 1, CreatedTime: nowMs, Status: 1}).Error; err != nil {
-		t.Fatalf("seed user: %v", err)
-	}
 	if err := r.DB().Create(&model.Tunnel{ID: 1, Name: "tunnel-1", Type: 1, CreatedTime: nowMs, UpdatedTime: nowMs, Status: 1}).Error; err != nil {
 		t.Fatalf("seed tunnel: %v", err)
 	}
-	if err := r.DB().Create(&model.UserTunnel{ID: 10, UserID: 2, TunnelID: 1, Status: 1}).Error; err != nil {
-		t.Fatalf("seed user tunnel: %v", err)
-	}
-	if err := r.DB().Create(&model.Forward{ID: 20, UserID: 2, UserName: "flow-user", Name: "forward-20", TunnelID: 1, RemoteAddr: "1.1.1.1:80", Strategy: "round", CreatedTime: nowMs, UpdatedTime: nowMs, Status: 1}).Error; err != nil {
+	if err := r.DB().Create(&model.Forward{ID: 20, Name: "forward-20", TunnelID: 1, RemoteAddr: "1.1.1.1:80", Strategy: "round", CreatedTime: nowMs, UpdatedTime: nowMs, Status: 1}).Error; err != nil {
 		t.Fatalf("seed forward: %v", err)
 	}
-	if err := r.DB().Create(&model.Forward{ID: 21, UserID: 2, UserName: "flow-user", Name: "forward-21", TunnelID: 1, RemoteAddr: "1.1.1.1:81", Strategy: "round", CreatedTime: nowMs, UpdatedTime: nowMs, Status: 1}).Error; err != nil {
+	if err := r.DB().Create(&model.Forward{ID: 21, Name: "forward-21", TunnelID: 1, RemoteAddr: "1.1.1.1:81", Strategy: "round", CreatedTime: nowMs, UpdatedTime: nowMs, Status: 1}).Error; err != nil {
 		t.Fatalf("seed second forward: %v", err)
 	}
 	if err := r.DB().Exec(`
@@ -46,8 +40,8 @@ func TestApplyTrafficAccountingRollsBackWhenFlowBatchFails(t *testing.T) {
 	}
 
 	if err := r.ApplyTrafficAccounting([]repo.FlowUploadCounterDelta{
-		{ForwardID: 20, UserID: 2, InFlow: 80, OutFlow: 120},
-		{ForwardID: 21, UserID: 2, InFlow: 30, OutFlow: 40},
+		{ForwardID: 20, InFlow: 80, OutFlow: 120},
+		{ForwardID: 21, InFlow: 30, OutFlow: 40},
 	}, nil, now); err == nil {
 		t.Fatal("expected ApplyTrafficAccounting to fail")
 	}
@@ -60,9 +54,6 @@ func TestApplyTrafficAccountingRollsBackWhenFlowBatchFails(t *testing.T) {
 	}
 	if got := mustQueryInt(t, r, `SELECT in_flow FROM forward WHERE id = 21`); got != 0 {
 		t.Fatalf("expected failed forward 21 delta to remain unapplied, got %d", got)
-	}
-	if got := mustQueryInt(t, r, `SELECT in_flow FROM user WHERE id = 2`); got != 0 {
-		t.Fatalf("expected user totals to roll back, got %d", got)
 	}
 }
 

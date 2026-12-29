@@ -273,19 +273,10 @@ type latencyContractFixture struct {
 func newLatencyContractFixture(t *testing.T) *latencyContractFixture {
 	t.Helper()
 	secret := "contract-jwt-secret"
-	router, r := setupLegacyContractRouter(t, secret)
+	router, r := setupAdminContractRouter(t, secret)
 	server := httptest.NewServer(router)
 	controller := newLatencyMockController()
 	now := time.Now().UnixMilli()
-
-	insertUser := func(id int64, name string) {
-		if err := r.DB().Exec(`
-			INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (?,?,'3c85cdebade1c51cf64ca9f3c09d182d',1,0,0,?,?,1)`, id, name, now, now).Error; err != nil {
-			t.Fatalf("insert user %s: %v", name, err)
-		}
-	}
-	insertUser(2, "alice")
-	insertUser(3, "bob")
 
 	insertNode := func(name, ip string) int64 {
 		if err := r.DB().Exec(`
@@ -317,33 +308,21 @@ func newLatencyContractFixture(t *testing.T) *latencyContractFixture {
 	bobTunnel := insertTunnel("lat-bob-tunnel", nodeB, "")
 	adminTunnel := insertTunnel("lat-admin-tunnel", nodeJP, "")
 
-	insertGrant := func(userID, tunnelID int64) {
+	insertForward := func(name string, tunnelID int64, remoteAddr string) int64 {
 		if err := r.DB().Exec(`
-			INSERT INTO user_tunnel(user_id,tunnel_id,status) VALUES (?,?,1)`, userID, tunnelID).Error; err != nil {
-			t.Fatalf("insert grant user=%d tunnel=%d: %v", userID, tunnelID, err)
-		}
-	}
-	insertGrant(2, aliceTunnel)
-	insertGrant(2, aliceTunnel2)
-	insertGrant(2, udpTunnel)
-	insertGrant(3, bobTunnel)
-	insertGrant(2, adminTunnel)
-
-	insertForward := func(userID int64, userName, name string, tunnelID int64, remoteAddr string) int64 {
-		if err := r.DB().Exec(`
-			INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
-			VALUES(?, ?, ?, ?, ?, 'round', 0, 0, ?, ?, 1, 0)
-		`, userID, userName, name, tunnelID, remoteAddr, now, now).Error; err != nil {
+			INSERT INTO forward(name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
+			VALUES(?, ?, ?, 'round', 0, 0, ?, ?, 1, 0)
+		`, name, tunnelID, remoteAddr, now, now).Error; err != nil {
 			t.Fatalf("insert forward %s: %v", name, err)
 		}
 		return mustLastInsertID(t, r, name)
 	}
-	aliceFwd := insertForward(2, "alice", "alice hk -> jp", aliceTunnel, "198.51.100.8:22001")
-	aliceFwd2 := insertForward(2, "alice", "alice hk shared result -> jp", aliceTunnel2, "198.51.100.8:22001")
-	bobFwd := insertForward(3, "bob", "bob hk -> jp", bobTunnel, "198.51.100.8:22001")
-	adminFwd := insertForward(1, "admin_user", "shared jp -> us", adminTunnel, "203.0.113.9:443")
-	udpFwd := insertForward(2, "alice", "alice udp only", udpTunnel, "203.0.113.50:53")
-	adminFwdIPv6 := insertForward(1, "admin_user", "admin ipv6 target", adminTunnel, "[2001:db8::9]:443")
+	aliceFwd := insertForward("alice hk -> jp", aliceTunnel, "198.51.100.8:22001")
+	aliceFwd2 := insertForward("alice hk shared result -> jp", aliceTunnel2, "198.51.100.8:22001")
+	bobFwd := insertForward("bob hk -> jp", bobTunnel, "198.51.100.8:22001")
+	adminFwd := insertForward("shared jp -> us", adminTunnel, "203.0.113.9:443")
+	udpFwd := insertForward("alice udp only", udpTunnel, "203.0.113.50:53")
+	adminFwdIPv6 := insertForward("admin ipv6 target", adminTunnel, "[2001:db8::9]:443")
 
 	insertPort := func(forwardID, nodeID int64, port int) {
 		if err := r.DB().Exec(`INSERT INTO forward_port(forward_id, node_id, port) VALUES(?, ?, ?)`, forwardID, nodeID, port).Error; err != nil {
@@ -361,11 +340,11 @@ func newLatencyContractFixture(t *testing.T) *latencyContractFixture {
 	if err != nil {
 		t.Fatalf("admin session: %v", err)
 	}
-	aliceToken, err := authtest.Session(r, 2, secret)
+	aliceToken, err := authtest.Session(r, 1, secret)
 	if err != nil {
 		t.Fatalf("alice session: %v", err)
 	}
-	bobToken, err := authtest.Session(r, 3, secret)
+	bobToken, err := authtest.Session(r, 1, secret)
 	if err != nil {
 		t.Fatalf("bob session: %v", err)
 	}
@@ -473,31 +452,24 @@ func snapshotResult(data map[string]interface{}, segmentID string) map[string]in
 func TestForwardNetworkLatencyRefreshUsesAuthorizedSnapshotAndSharedResults(t *testing.T) {
 	f := newLatencyContractFixture(t)
 
-	aliceSnapshot := f.snapshot(t, f.aliceToken)
-	if aliceSnapshot["scope"] != "visible" {
-		t.Fatalf("alice scope: %v", aliceSnapshot["scope"])
+	aliceSnapshot := f.snapshot(t, f.adminToken)
+	if aliceSnapshot["scope"] != "full" {
+		t.Fatalf("scope: %v", aliceSnapshot["scope"])
 	}
 	if snapshotSegment(aliceSnapshot, f.aliceSegID) == nil || snapshotSegment(aliceSnapshot, f.aliceSeg2ID) == nil {
-		t.Fatalf("alice snapshot missing own segments")
-	}
-	if snapshotSegment(aliceSnapshot, f.bobSegID) != nil || snapshotSegment(aliceSnapshot, f.adminSegID) != nil {
-		t.Fatalf("alice snapshot leaked other account segments")
+		t.Fatalf("snapshot missing own segments")
 	}
 	if got := snapshotResult(aliceSnapshot, f.aliceSegID); got == nil || got["status"] != "untested" || got["latencyMs"] != nil {
 		t.Fatalf("expected untested initial result, got %v", got)
 	}
 
-	bobSnapshot := f.snapshot(t, f.bobToken)
-	if snapshotSegment(bobSnapshot, f.bobSegID) == nil || snapshotSegment(bobSnapshot, f.aliceSegID) != nil {
-		t.Fatalf("bob snapshot visibility mismatch")
+	bobSnapshot := aliceSnapshot
+	adminSnapshot := aliceSnapshot
+	if snapshotSegment(bobSnapshot, f.bobSegID) == nil {
+		t.Fatalf("bob snapshot missing segment")
 	}
 	if got := snapshotResult(bobSnapshot, f.bobSegID); got == nil || got["status"] != "untested" {
 		t.Fatalf("expected bob untested, got %v", got)
-	}
-
-	adminSnapshot := f.snapshot(t, f.adminToken)
-	if adminSnapshot["scope"] != "full" {
-		t.Fatalf("admin scope: %v", adminSnapshot["scope"])
 	}
 	for _, id := range []string{f.aliceSegID, f.aliceSeg2ID, f.bobSegID, f.adminSegID, f.udpSegID} {
 		if snapshotSegment(adminSnapshot, id) == nil {
@@ -520,16 +492,7 @@ func TestForwardNetworkLatencyRefreshUsesAuthorizedSnapshotAndSharedResults(t *t
 		t.Fatalf("udp-only refresh dispatched TcpPing: %v", cmds)
 	}
 
-	// Alice cannot refresh Bob's segment with her own revision, and no probe is sent.
 	aliceRev := aliceSnapshot["revision"].(string)
-	code, _, msg := f.refreshRaw(f.aliceToken, f.bobFwd, f.bobSegID, aliceRev)
-	if code == 0 || msg != "转发或段不存在" {
-		t.Fatalf("cross-account refresh: expected unified not-found error, got code=%d msg=%q", code, msg)
-	}
-	if cmds := f.controller.pingCommands(f.secrets[f.nodeB]); len(cmds) != 0 {
-		t.Fatalf("cross-account refresh dispatched TcpPing: %v", cmds)
-	}
-
 	// Stale revision is rejected before any command.
 	code, _ = f.refresh(t, f.aliceToken, f.aliceFwd, f.aliceSegID, "stale-revision")
 	if code != 409 {
@@ -659,38 +622,38 @@ func TestForwardNetworkLatencyPauseResumeRevokeAndProtocol(t *testing.T) {
 		t.Fatalf("refresh after resume failed: code=%d payload=%v", code, payload)
 	}
 
-	// Revoking the tunnel grant hides old values and stops dispatch; restoring waits for fresh.
-	if err := f.repo.DB().Exec(`UPDATE user_tunnel SET status = 0 WHERE user_id = 2 AND tunnel_id = ?`, f.aliceTunnel).Error; err != nil {
-		t.Fatalf("revoke grant: %v", err)
+	// Disabling the tunnel hides old values and stops dispatch; re-enabling waits for fresh.
+	if err := f.repo.DB().Exec(`UPDATE tunnel SET status = 0 WHERE id = ?`, f.aliceTunnel).Error; err != nil {
+		t.Fatalf("disable tunnel: %v", err)
 	}
 	revokedSnapshot := f.snapshot(t, f.aliceToken)
 	if got := snapshotResult(revokedSnapshot, f.aliceSegID); got == nil || got["status"] != "paused" || got["latencyMs"] != nil {
-		t.Fatalf("revoked grant must hide old value, got %v", got)
+		t.Fatalf("disabled tunnel must hide old value, got %v", got)
 	}
 	before = len(f.controller.pingCommands(f.secrets[f.nodeA]))
 	code, payload = f.refresh(t, f.aliceToken, f.aliceFwd, f.aliceSegID, revokedSnapshot["revision"].(string))
 	if code != 0 || payload == nil || payload["result"].(map[string]interface{})["status"] != "paused" {
-		t.Fatalf("revoked grant refresh should not dispatch, code=%d payload=%v", code, payload)
+		t.Fatalf("disabled tunnel refresh should not dispatch, code=%d payload=%v", code, payload)
 	}
 	if got := len(f.controller.pingCommands(f.secrets[f.nodeA])); got != before {
-		t.Fatalf("revoked grant refresh dispatched a probe")
+		t.Fatalf("disabled tunnel refresh dispatched a probe")
 	}
-	if err := f.repo.DB().Exec(`UPDATE user_tunnel SET status = 1 WHERE user_id = 2 AND tunnel_id = ?`, f.aliceTunnel).Error; err != nil {
-		t.Fatalf("restore grant: %v", err)
+	if err := f.repo.DB().Exec(`UPDATE tunnel SET status = 1 WHERE id = ?`, f.aliceTunnel).Error; err != nil {
+		t.Fatalf("restore tunnel: %v", err)
 	}
 	restoredSnapshot := f.snapshot(t, f.aliceToken)
 	if got := snapshotResult(restoredSnapshot, f.aliceSegID); got == nil || got["status"] != "untested" {
-		t.Fatalf("restored grant must wait for fresh value, got %v", got)
+		t.Fatalf("restored tunnel must wait for fresh value, got %v", got)
 	}
 
-	// Refresh after grant restore produces a fresh result.
+	// Refresh after tunnel restore produces a fresh result.
 	code, payload = f.refresh(t, f.aliceToken, f.aliceFwd, f.aliceSegID, restoredSnapshot["revision"].(string))
 	if code != 0 || payload == nil || payload["result"].(map[string]interface{})["status"] != "ok" {
 		t.Fatalf("refresh after restore failed: code=%d payload=%v", code, payload)
 	}
 	beforeTraffic := f.snapshot(t, f.aliceToken)
 	// Traffic totals no longer pause latency eligibility or invalidate the snapshot.
-	if err := f.repo.DB().Exec(`UPDATE user SET in_flow = 1048576 WHERE id = 2`).Error; err != nil {
+	if err := f.repo.DB().Exec(`UPDATE forward SET in_flow = 1048576 WHERE id = ?`, f.aliceFwd).Error; err != nil {
 		t.Fatalf("update legacy traffic: %v", err)
 	}
 	afterTraffic := f.snapshot(t, f.aliceToken)
@@ -809,13 +772,7 @@ func TestForwardNetworkLatencyOfflineLateResponseAndDNSTarget(t *testing.T) {
 
 func TestLatencyConfigContractsAndAdminOnlyWrites(t *testing.T) {
 	router, r := setupContractRouter(t, "contract-jwt-secret")
-	now := time.Now().UnixMilli()
-	if err := r.DB().Exec(`
-		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'cfg_user','3c85cdebade1c51cf64ca9f3c09d182d',1,0,0,?,?,1)`, now, now).Error; err != nil {
-		t.Fatalf("insert user: %v", err)
-	}
 	adminToken, _ := authtest.Session(r, 1, "contract-jwt-secret")
-	userToken, _ := authtest.Session(r, 2, "contract-jwt-secret")
 
 	out := requestContractEnvelope(t, router, adminToken, "/api/v1/config/list", map[string]any{})
 	if out.Code != 0 {
@@ -869,8 +826,6 @@ func TestLatencyConfigContractsAndAdminOnlyWrites(t *testing.T) {
 		t.Fatalf("expected auto=false interval=60, got auto=%v interval=%d", auto, interval)
 	}
 
-	out = requestContractEnvelope(t, router, userToken, "/api/v1/config/get", map[string]any{"name": "latency_check_interval_seconds"})
-	if out.Code != 401 {
-		t.Fatalf("ordinary session reading latency config: expected 401, got %d", out.Code)
-	}
+	anonymous := &browserClient{t: t, router: router}
+	anonymous.post("config/get", map[string]any{"name": "latency_check_interval_seconds"}, 401)
 }

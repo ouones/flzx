@@ -13,7 +13,7 @@ import (
 // re-authorize a device that belonged to an earlier credential version.
 func liveSessions(tx *gorm.DB, now int64) *gorm.DB {
 	return tx.Model(&model.BrowserSession{}).
-		Where("expires_at_ms > ? AND (role_id <> 0 OR active_at_ms > ?)", now, now-auth.AdminIdle.Milliseconds())
+		Where("expires_at_ms > ? AND active_at_ms > ?", now, now-auth.AdminIdle.Milliseconds())
 }
 
 func (r *Repository) CreateBrowserSession(s *model.BrowserSession, oldHash string) error {
@@ -27,10 +27,13 @@ func (r *Repository) CreateLoginSession(s *model.BrowserSession, oldHash string,
 	}
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		var user model.User
-		if err := tx.Select("id", "role_id", "status", "password_changed_at").Where("id = ?", s.UserID).Take(&user).Error; err != nil {
+		if s.UserID != 1 {
+			return ErrCredentialsChanged
+		}
+		if err := tx.Select("id", "status", "password_changed_at").Where("id = ?", s.UserID).Take(&user).Error; err != nil {
 			return err
 		}
-		if user.PasswordChangedAt != s.Version || user.RoleID != s.RoleID || user.Status != 1 {
+		if user.PasswordChangedAt != s.Version || user.Status != 1 {
 			return ErrCredentialsChanged
 		}
 		if oldHash != "" {
@@ -58,13 +61,13 @@ func (r *Repository) BrowserClaims(hash string) (auth.Claims, bool) {
 	}
 	err := r.db.Table("browser_session AS s").
 		Select("s.*, u.user AS name").
-		Joins("JOIN user AS u ON s.user_id = u.id AND s.version = u.password_changed_at AND s.role_id = u.role_id").
-		Where("s.hash = ? AND u.status = 1 AND s.role_id = 0 AND u.role_id = 0 AND s.expires_at_ms > ? AND s.active_at_ms > ?", hash, time.Now().UnixMilli(), time.Now().Add(-auth.AdminIdle).UnixMilli()).
+		Joins("JOIN user AS u ON s.user_id = u.id AND s.version = u.password_changed_at").
+		Where("s.hash = ? AND s.user_id = 1 AND u.id = 1 AND u.status = 1 AND s.expires_at_ms > ? AND s.active_at_ms > ?", hash, time.Now().UnixMilli(), time.Now().Add(-auth.AdminIdle).UnixMilli()).
 		Take(&row).Error
 	if err != nil {
 		return auth.Claims{}, false
 	}
-	return auth.Claims{Sub: strconv.FormatInt(row.UserID, 10), RoleID: row.RoleID, User: row.Name, Exp: row.ExpiresAtMs / 1000, CredentialVersion: &row.Version, SessionHash: hash}, true
+	return auth.Claims{Sub: strconv.FormatInt(row.UserID, 10), User: row.Name, Exp: row.ExpiresAtMs / 1000, CredentialVersion: &row.Version, SessionHash: hash}, true
 }
 
 func (r *Repository) ListBrowserSessions(userID, version, now int64) ([]model.BrowserSession, error) {
@@ -109,5 +112,5 @@ func (r *Repository) PruneBrowserSessions(now int64) error {
 	if err := r.ensureReady(); err != nil {
 		return err
 	}
-	return r.db.Where("expires_at_ms <= ? OR (role_id = 0 AND active_at_ms <= ?)", now, now-auth.AdminIdle.Milliseconds()).Delete(&model.BrowserSession{}).Error
+	return r.db.Where("expires_at_ms <= ? OR active_at_ms <= ?", now, now-auth.AdminIdle.Milliseconds()).Delete(&model.BrowserSession{}).Error
 }

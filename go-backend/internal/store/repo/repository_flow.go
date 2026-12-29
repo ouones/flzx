@@ -12,7 +12,6 @@ import (
 
 type FlowUploadForwardMeta struct {
 	ForwardID int64
-	UserID    int64
 	TunnelID  int64
 }
 
@@ -73,7 +72,6 @@ func (r *Repository) getFlowUploadForwardMetas(nodeID int64, forwardIDs []int64)
 
 	type row struct {
 		ForwardID int64 `gorm:"column:forward_id"`
-		UserID    int64 `gorm:"column:user_id"`
 		TunnelID  int64 `gorm:"column:tunnel_id"`
 	}
 
@@ -81,7 +79,7 @@ func (r *Repository) getFlowUploadForwardMetas(nodeID int64, forwardIDs []int64)
 	for _, chunk := range chunkFlowUploadForwardIDs(ids) {
 		var rows []row
 		query := r.db.Table("forward AS f").
-			Select("f.id AS forward_id, f.user_id AS user_id, f.tunnel_id AS tunnel_id").
+			Select("f.id AS forward_id, f.tunnel_id AS tunnel_id").
 			Where("f.id IN ?", chunk)
 		if nodeID > 0 {
 			query = query.Where("EXISTS (SELECT 1 FROM forward_port fp WHERE fp.forward_id = f.id AND fp.node_id = ?)", nodeID)
@@ -93,7 +91,6 @@ func (r *Repository) getFlowUploadForwardMetas(nodeID int64, forwardIDs []int64)
 		for _, row := range rows {
 			out[row.ForwardID] = FlowUploadForwardMeta{
 				ForwardID: row.ForwardID,
-				UserID:    row.UserID,
 				TunnelID:  row.TunnelID,
 			}
 		}
@@ -138,16 +135,12 @@ func (r *Repository) MarkForwardPausePending(forwardID int64, pauseReason string
 	return res.Error
 }
 
-func (r *Repository) ListActiveForwardsByUserTunnel(userID, tunnelID int64) ([]model.ForwardRecord, error) {
+func (r *Repository) ListActiveForwards() ([]model.ForwardRecord, error) {
 	if err := r.ensureReady(); err != nil {
 		return nil, err
 	}
 	var forwards []model.Forward
-	query := r.db.Where("user_id = ? AND (status = 1 OR pause_pending = 1)", userID)
-	if tunnelID != 0 {
-		query = query.Where("tunnel_id = ?", tunnelID)
-	}
-	err := query.Order("id ASC").Find(&forwards).Error
+	err := r.db.Where("status = 1 OR pause_pending = 1").Order("id ASC").Find(&forwards).Error
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +220,6 @@ func applyFlowUploadDeltasTx(tx *gorm.DB, deltas []FlowUploadCounterDelta, now t
 	forwardTotals := make(map[int64][2]int64, len(deltas))
 	nodeTotals := make(map[int64][2]int64, len(deltas))
 	tunnelTotals := make(map[int64][2]int64, len(deltas))
-	userTotals := make(map[int64][2]int64, len(deltas))
 	add := func(totals map[int64][2]int64, id, in, out int64) {
 		if id <= 0 {
 			return
@@ -241,7 +233,6 @@ func applyFlowUploadDeltasTx(tx *gorm.DB, deltas []FlowUploadCounterDelta, now t
 		add(forwardTotals, delta.ForwardID, delta.InFlow, delta.OutFlow)
 		add(nodeTotals, delta.NodeID, delta.InFlow, delta.OutFlow)
 		add(tunnelTotals, delta.TunnelID, delta.InFlow, delta.OutFlow)
-		add(userTotals, delta.UserID, delta.InFlow, delta.OutFlow)
 	}
 
 	for _, forwardID := range sortedFlowUploadTargetIDs(forwardTotals) {
@@ -271,19 +262,6 @@ func applyFlowUploadDeltasTx(tx *gorm.DB, deltas []FlowUploadCounterDelta, now t
 			return err
 		}
 	}
-	for _, userID := range sortedFlowUploadTargetIDs(userTotals) {
-		total := userTotals[userID]
-		if err := tx.Model(&model.User{}).Where("id = ?", userID).UpdateColumns(map[string]interface{}{
-			"in_flow":  gorm.Expr("in_flow + ?", total[0]),
-			"out_flow": gorm.Expr("out_flow + ?", total[1]),
-		}).Error; err != nil {
-			return err
-		}
-		if err := recordStatisticsFlowDeltaTx(tx, userID, total[0]+total[1], now); err != nil {
-			return err
-		}
-	}
-
 	traffic := map[string]map[int64][2]int64{
 		TrafficFlowScopeGlobal:  {0: {0, 0}},
 		TrafficFlowScopeNode:    nodeTotals,
@@ -312,90 +290,4 @@ func applyFlowUploadDeltasTx(tx *gorm.DB, deltas []FlowUploadCounterDelta, now t
 
 func addDelta(current [2]int64, in, out int64) [2]int64 {
 	return [2]int64{current[0] + in, current[1] + out}
-}
-
-// ─── Statistics Queries ──────────────────────────────────────────────
-
-func recordStatisticsFlowDeltaTx(tx *gorm.DB, userID int64, deltaBytes int64, now time.Time) error {
-	if tx == nil || userID <= 0 || deltaBytes <= 0 {
-		return nil
-	}
-	if now.IsZero() {
-		now = time.Now()
-	}
-	loc := now.Location()
-	hourStart := time.Date(now.Year(), now.Month(), now.Day(), now.Hour(), 0, 0, 0, loc)
-	hourStartMs := hourStart.UnixMilli()
-	nextHourMs := hourStart.Add(time.Hour).UnixMilli()
-	hourLabel := hourStart.Format("15:00")
-
-	var u model.User
-	var totalFlow int64
-	err := tx.Select("in_flow, out_flow").Where("id = ?", userID).First(&u).Error
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return err
-	}
-	if err == nil {
-		totalFlow = u.InFlow + u.OutFlow
-	}
-
-	var existing model.StatisticsFlow
-	err = tx.Where("user_id = ? AND created_time >= ? AND created_time < ?", userID, hourStartMs, nextHourMs).
-		Order("id DESC").
-		First(&existing).Error
-	if err != nil {
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		row := model.StatisticsFlow{
-			UserID:      userID,
-			Flow:        deltaBytes,
-			TotalFlow:   totalFlow,
-			Time:        hourLabel,
-			CreatedTime: hourStartMs,
-		}
-		return tx.Create(&row).Error
-	}
-
-	return tx.Model(&model.StatisticsFlow{}).
-		Where("id = ?", existing.ID).
-		UpdateColumns(map[string]interface{}{
-			"flow":       gorm.Expr("flow + ?", deltaBytes),
-			"total_flow": totalFlow,
-		}).Error
-}
-
-func (r *Repository) ListStatisticsFlowsByUserSince(userID int64, sinceMs int64) ([]model.StatisticsFlow, error) {
-	if err := r.ensureReady(); err != nil {
-		return nil, err
-	}
-	var rows []model.StatisticsFlow
-	err := r.db.Where("user_id = ? AND created_time >= ?", userID, sinceMs).
-		Order("created_time ASC, id ASC").
-		Find(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	return rows, nil
-}
-
-func (r *Repository) ListStatisticsFlowsSince(sinceMs int64) ([]model.StatisticsFlow, error) {
-	if err := r.ensureReady(); err != nil {
-		return nil, err
-	}
-	var rows []model.StatisticsFlow
-	err := r.db.Where("created_time >= ?", sinceMs).
-		Order("created_time ASC, id ASC").
-		Find(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	return rows, nil
-}
-
-func (r *Repository) DeleteStatisticsFlowsBefore(cutoffMs int64) error {
-	if err := r.ensureReady(); err != nil {
-		return err
-	}
-	return r.db.Where("created_time < ?", cutoffMs).Delete(&model.StatisticsFlow{}).Error
 }

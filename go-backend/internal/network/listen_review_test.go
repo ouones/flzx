@@ -9,9 +9,9 @@ func TestBuildSnapshotListenAddressProtocolAndFamilyAlignment(t *testing.T) {
 		2: {ID: 2, Name: "dst", Status: 1, ServerIP: "198.51.100.8", ServerIPv4: "198.51.100.8", ServerIPv6: "2001:db8::8", TCPListenAddr: "0.0.0.0", UDPListenAddr: "[::]"},
 	}
 	in.Forwards = []Forward{
-		{ID: 1, UserID: 1, Name: "tcp v6", TunnelID: 10, RemoteAddr: "[2001:db8::8]:22001", Status: 1},
-		{ID: 2, UserID: 1, Name: "tcp v4", TunnelID: 10, RemoteAddr: "198.51.100.8:22001", Status: 1},
-		{ID: 103, UserID: 1, Name: "down", TunnelID: 11, RemoteAddr: "203.0.113.9:443", Status: 1},
+		{ID: 1, Name: "tcp v6", TunnelID: 10, RemoteAddr: "[2001:db8::8]:22001", Status: 1},
+		{ID: 2, Name: "tcp v4", TunnelID: 10, RemoteAddr: "198.51.100.8:22001", Status: 1},
+		{ID: 103, Name: "down", TunnelID: 11, RemoteAddr: "203.0.113.9:443", Status: 1},
 	}
 	in.Ports = map[int64][]EntryPort{
 		1:   {{ForwardID: 1, NodeID: 1, Port: 31001, Protocol: "tcp-only"}},
@@ -48,8 +48,8 @@ func TestBuildSnapshotSpecificListenAddressDoesNotExpandNodeAddresses(t *testing
 		2: {ID: 2, Name: "dst", Status: 1, ServerIP: "198.51.100.8", ServerIPv4: "198.51.100.8", TCPListenAddr: "127.0.0.1", UDPListenAddr: "127.0.0.1"},
 	}
 	in.Forwards = []Forward{
-		{ID: 1, UserID: 1, Name: "up", TunnelID: 10, RemoteAddr: "198.51.100.8:22001", Status: 1},
-		{ID: 103, UserID: 1, Name: "down", TunnelID: 11, RemoteAddr: "203.0.113.9:443", Status: 1},
+		{ID: 1, Name: "up", TunnelID: 10, RemoteAddr: "198.51.100.8:22001", Status: 1},
+		{ID: 103, Name: "down", TunnelID: 11, RemoteAddr: "203.0.113.9:443", Status: 1},
 	}
 	in.Ports = map[int64][]EntryPort{
 		1:   {{ForwardID: 1, NodeID: 1, Port: 31001}},

@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"go-backend/internal/network"
-	"go-backend/internal/store/model"
 	"go-backend/internal/store/repo"
 )
 
@@ -172,9 +171,8 @@ type latencyService struct {
 	autoInFlight        int
 	nodeInFlight        map[int64]int
 
-	catalogProvider      func(ctx context.Context) (latencyCatalog, error)
-	actorCatalogProvider func(ctx context.Context, userID int64, roleID int) (latencyCatalog, error)
-	validate             func(ctx context.Context, seg latencySegment) bool
+	catalogProvider func(ctx context.Context) (latencyCatalog, error)
+	validate        func(ctx context.Context, seg latencySegment) bool
 
 	wakeCh chan struct{}
 
@@ -216,7 +214,6 @@ func (h *Handler) ensureLatency() *latencyService {
 		if h.latency == nil {
 			svc := newLatencyService(h)
 			svc.catalogProvider = h.buildLatencyAdminCatalog
-			svc.actorCatalogProvider = h.buildLatencyActorCatalog
 			h.latency = svc
 		}
 	})
@@ -766,7 +763,7 @@ func (h *Handler) snapshotLatencyRuntime(seg latencySegment) (latencyAutoRuntime
 	}
 	return latencyAutoRuntimeToken{
 		ForwardUpdated: forward.UpdatedTime,
-		UserID:         forward.UserID,
+		UserID:         accountAdminID,
 		TunnelID:       forward.TunnelID,
 		RemoteAddr:     forward.RemoteAddr,
 		Status:         forward.Status,
@@ -1083,7 +1080,7 @@ func (h *Handler) checkLatencySegmentEligibility(seg latencySegment, nowMs int64
 	if err != nil || forward == nil {
 		return errForwardNotFound
 	}
-	if seg.UserID > 0 && forward.UserID != seg.UserID {
+	if seg.UserID > 0 && seg.UserID != accountAdminID {
 		return errForwardNotFound
 	}
 	if seg.TunnelID > 0 && forward.TunnelID != seg.TunnelID {
@@ -1099,25 +1096,10 @@ func (h *Handler) checkLatencySegmentEligibility(seg latencySegment, nowMs int64
 	if tunnel.Status != 1 {
 		return newForwardActionDeniedError("隧道已禁用，无法检测转发")
 	}
-	owner, err := h.repo.GetUserByID(forward.UserID)
-	if err != nil {
+	if _, err := prepareForwardForRuntime(forward); err != nil {
 		return err
 	}
-	if owner == nil {
-		return newForwardActionDeniedError("转发所属账号已停用或不存在")
-	}
-	var grant *model.UserTunnel
-	if owner.RoleID != 0 {
-		grantRow, gErr := h.repo.GetUserTunnelByUserAndTunnel(forward.UserID, forward.TunnelID)
-		if gErr != nil {
-			return gErr
-		}
-		if grantRow == nil {
-			return newForwardActionDeniedError("转发所属用户没有该隧道的权限")
-		}
-		grant = grantRow
-	}
-	return checkForwardRuntimeAccess(owner, grant)
+	return nil
 }
 
 func (h *Handler) latencySegmentTargetCurrent(seg latencySegment) (bool, error) {
@@ -1135,11 +1117,7 @@ func (h *Handler) latencySegmentTargetCurrentContext(ctx context.Context, seg la
 	if err != nil || forward == nil {
 		return false, errForwardNotFound
 	}
-	owner, err := h.repo.GetUserByID(forward.UserID)
-	if err != nil || owner == nil {
-		return false, newForwardActionDeniedError("转发所属账号已停用或不存在")
-	}
-	if _, err := prepareForwardForRuntimeWithOwner(forward, owner, nil); err != nil {
+	if _, err := prepareForwardForRuntime(forward); err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}

@@ -21,18 +21,13 @@ func seedTrafficScopeFixture(t *testing.T) trafficScopeSeed {
 	}
 	t.Cleanup(func() { _ = r.Close() })
 	base := time.Date(2026, 12, 2, 10, 15, 0, 0, time.UTC)
-	if err := r.DB().Exec(`INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'owner','pwd',1,0,0,?,?,1)`, base.UnixMilli(), base.UnixMilli()).Error; err != nil {
-		t.Fatalf("insert user: %v", err)
-	}
 	for _, statement := range []string{
 		`INSERT INTO node(id, name, secret, server_ip, port, tcp_listen_addr, udp_listen_addr, created_time, updated_time, status) VALUES(1, 'node-a', 's1', '198.51.100.1', '30000-39999', '[::]', '[::]', 1000, 1000, 1)`,
 		`INSERT INTO node(id, name, secret, server_ip, port, tcp_listen_addr, udp_listen_addr, created_time, updated_time, status) VALUES(2, 'node-b', 's2', '198.51.100.2', '30000-39999', '[::]', '[::]', 1000, 1000, 1)`,
 		`INSERT INTO tunnel(id,name,type,created_time,updated_time,status,in_ip,inx) VALUES (1,'t1',1,1000,1000,1,NULL,0)`,
 		`INSERT INTO tunnel(id,name,type,created_time,updated_time,status,in_ip,inx) VALUES (2,'t2',1,1000,1000,1,NULL,0)`,
-		`INSERT INTO user_tunnel(id,user_id,tunnel_id,status) VALUES (10,2,1,1)`,
-		`INSERT INTO user_tunnel(id,user_id,tunnel_id,status) VALUES (11,2,2,1)`,
-		`INSERT INTO forward(id,user_id,user_name,name,tunnel_id,remote_addr,strategy,in_flow,out_flow,created_time,updated_time,status,inx) VALUES (20,2,'owner','f20',1,'192.0.2.1:80','round',0,0,1000,1000,1,0)`,
-		`INSERT INTO forward(id,user_id,user_name,name,tunnel_id,remote_addr,strategy,in_flow,out_flow,created_time,updated_time,status,inx) VALUES (21,2,'owner','f21',2,'192.0.2.2:80','round',0,0,1000,1000,1,1)`,
+		`INSERT INTO forward(id,name,tunnel_id,remote_addr,strategy,in_flow,out_flow,created_time,updated_time,status,inx) VALUES (20,'f20',1,'192.0.2.1:80','round',0,0,1000,1000,1,0)`,
+		`INSERT INTO forward(id,name,tunnel_id,remote_addr,strategy,in_flow,out_flow,created_time,updated_time,status,inx) VALUES (21,'f21',2,'192.0.2.2:80','round',0,0,1000,1000,1,1)`,
 		`INSERT INTO forward_port(forward_id, node_id, port) VALUES(20, 1, 30001)`,
 		`INSERT INTO forward_port(forward_id, node_id, port) VALUES(21, 1, 30002)`,
 		`INSERT INTO forward_port(forward_id, node_id, port) VALUES(21, 2, 30002)`,
@@ -49,13 +44,13 @@ func TestTrafficScopeAccountingRecordsRawUploadDownloadPerObject(t *testing.T) {
 	r := f.repo
 
 	if err := r.ApplyTrafficAccounting([]FlowUploadCounterDelta{
-		{ForwardID: 20, NodeID: 1, TunnelID: 1, UserID: 2, InFlow: 1000, OutFlow: 2000},
-		{ForwardID: 21, NodeID: 1, TunnelID: 2, UserID: 2, InFlow: 100, OutFlow: 200},
+		{ForwardID: 20, NodeID: 1, TunnelID: 1, InFlow: 1000, OutFlow: 2000},
+		{ForwardID: 21, NodeID: 1, TunnelID: 2, InFlow: 100, OutFlow: 200},
 	}, nil, f.now); err != nil {
 		t.Fatalf("apply: %v", err)
 	}
 	if err := r.ApplyTrafficAccounting([]FlowUploadCounterDelta{
-		{ForwardID: 21, NodeID: 2, TunnelID: 2, UserID: 2, InFlow: 300, OutFlow: 400},
+		{ForwardID: 21, NodeID: 2, TunnelID: 2, InFlow: 300, OutFlow: 400},
 	}, nil, f.now.Add(time.Minute)); err != nil {
 		t.Fatalf("apply second node: %v", err)
 	}
@@ -76,8 +71,6 @@ func TestTrafficScopeAccountingRecordsRawUploadDownloadPerObject(t *testing.T) {
 		{`SELECT out_flow FROM tunnel WHERE id=1`, 2000},
 		{`SELECT in_flow FROM tunnel WHERE id=2`, 400},
 		{`SELECT out_flow FROM tunnel WHERE id=2`, 600},
-		{`SELECT in_flow FROM user WHERE id=2`, 1400},
-		{`SELECT out_flow FROM user WHERE id=2`, 2600},
 	}
 	for _, check := range checks {
 		if got := mustFlowBatchCount(t, r, check.query); got != check.want {

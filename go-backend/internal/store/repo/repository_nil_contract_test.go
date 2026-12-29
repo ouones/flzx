@@ -58,10 +58,6 @@ func TestUninitializedRepositoryReturnsSentinelWithoutPanic(t *testing.T) {
 			}
 			r.ClearInitialAdminCredentialsFile()
 
-			// Non-error helpers return safe zero values.
-			if got := r.GetUsernameByID(1); got != "" {
-				t.Fatalf("GetUsernameByID=%q, want empty", got)
-			}
 			if got := r.BeginTx(); got != nil {
 				t.Fatalf("BeginTx=%v, want nil", got)
 			}
@@ -105,8 +101,7 @@ func TestUninitializedRepositoryReturnsSentinelWithoutPanic(t *testing.T) {
 				{"ClaimKernelReceipt", func() error { _, err := r.ClaimKernelReceipt(1, "id"); return err }()},
 				{"OldestKernelSettlement", func() error { _, err := r.OldestKernelSettlement(1); return err }()},
 				{"FinishKernelSettlement", r.FinishKernelSettlement(1)},
-				{"SetManualForwardStatus", r.SetManualForwardStatus(1, 1, 0, 1)},
-				{"UpdateUserTunnel", r.UpdateUserTunnel(&model.UserTunnel{ID: 1})},
+				{"SetManualForwardStatus", r.SetManualForwardStatus(1, 0, 1)},
 				{"NextCounterSnapshot", func() error { _, err := r.NextCounterSnapshot(1, "nft"); return err }()},
 				{"ApplyCounterSnapshot", func() error { _, err := r.ApplyCounterSnapshot(1, "nft", 1, "e", nil); return err }()},
 				{"ListEnabledTunnelSummaries", func() error { _, err := r.ListEnabledTunnelSummaries(); return err }()},

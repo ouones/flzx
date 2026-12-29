@@ -10,8 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"go-backend/internal/store/model"
 )
 
 // DisableSafeRemoteAddrCheckForTesting allows bypassing the safety check during integration tests.
@@ -193,16 +191,6 @@ func isPublicForwardIP(ip net.IP) bool {
 	return true
 }
 
-// Preserve the user's domain in the database, but send only checked IPs to the
-// forwarding engine. This also checks old rules during redeploy and diagnosis.
-func (h *Handler) prepareForwardForRuntime(forward *forwardRecord) (*forwardRecord, error) {
-	user, err := h.repo.GetUserByID(forward.UserID)
-	if err != nil {
-		return nil, err
-	}
-	return prepareForwardForRuntimeWithOwner(forward, user, h.lookupForwardIPs)
-}
-
 var errForwardRuntimeInvalid = errors.New("invalid forward runtime target")
 
 type forwardRuntimeInvalidError struct {
@@ -212,24 +200,13 @@ type forwardRuntimeInvalidError struct {
 func (e forwardRuntimeInvalidError) Error() string { return e.msg }
 func (e forwardRuntimeInvalidError) Unwrap() error { return errForwardRuntimeInvalid }
 
-func prepareForwardForRuntimeWithOwner(forward *forwardRecord, owner *model.User, lookup func(string) ([]net.IP, error)) (*forwardRecord, error) {
-	if owner == nil {
-		return nil, forwardRuntimeInvalidError{msg: "转发所属用户不存在"}
+func prepareForwardForRuntime(forward *forwardRecord) (*forwardRecord, error) {
+	if forward == nil {
+		return nil, forwardRuntimeInvalidError{msg: "转发不存在"}
 	}
 	remote, err := normalizeForwardRemoteAddr(forward.RemoteAddr)
 	if err != nil {
 		return nil, forwardRuntimeInvalidError{msg: err.Error()}
-	}
-	if owner.RoleID != 0 && !DisableSafeRemoteAddrCheckForTesting {
-		for _, target := range strings.Split(remote, ",") {
-			host, _, _, parseErr := parseForwardTarget(target)
-			if parseErr != nil {
-				return nil, forwardRuntimeInvalidError{msg: parseErr.Error()}
-			}
-			if !isPublicForwardIP(net.ParseIP(host)) {
-				return nil, forwardRuntimeInvalidError{msg: fmt.Sprintf("普通用户的目标地址 %q 不允许指向本机、内网或特殊用途地址", target)}
-			}
-		}
 	}
 	copy := *forward
 	copy.RemoteAddr = remote

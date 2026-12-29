@@ -52,17 +52,7 @@ func newTargetLabelContractFixture(t *testing.T) *targetLabelContractFixture {
 		t.Fatalf("clear must_change_password: %v", err)
 	}
 	f.reconnect()
-
 	now := time.Now().UnixMilli()
-	for _, user := range []struct {
-		id   int64
-		name string
-	}{{2, "alice"}, {3, "bob"}} {
-		if err := f.repo.DB().Exec(`
-			INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (?,?,'3c85cdebade1c51cf64ca9f3c09d182d',1,0,0,?,?,1)`, user.id, user.name, now, now).Error; err != nil {
-			t.Fatalf("insert user %s: %v", user.name, err)
-		}
-	}
 	if err := f.repo.DB().Exec(`
 		INSERT INTO node(name, secret, server_ip, server_ip_v4, server_ip_v6, port, interface_name, version, created_time, updated_time, status, tcp_listen_addr, udp_listen_addr, inx)
 		VALUES('hk', 'secret', '192.0.2.10', '192.0.2.10', '', '30000-39999', '', 'v1', ?, ?, 1, '[::]', '[::]', 0)
@@ -78,29 +68,24 @@ func newTargetLabelContractFixture(t *testing.T) *targetLabelContractFixture {
 	if err := f.repo.DB().Exec(`INSERT INTO chain_tunnel(tunnel_id, chain_type, node_id, port, strategy, inx, protocol) VALUES(?, '1', ?, NULL, 'round', 1, '')`, f.tunnelID, f.nodeID).Error; err != nil {
 		t.Fatalf("insert chain_tunnel: %v", err)
 	}
-	for _, token := range []struct {
-		userID int64
-		dest   *string
-	}{{1, &f.adminToken}, {2, &f.aliceToken}, {3, &f.bobToken}} {
-		value, err := authtest.Session(f.repo, token.userID, secret)
-		if err != nil {
-			t.Fatalf("session %d: %v", token.userID, err)
-		}
-		*token.dest = value
+	value, err := authtest.Session(f.repo, 1, secret)
+	if err != nil {
+		t.Fatalf("session: %v", err)
 	}
+	f.adminToken, f.aliceToken, f.bobToken = value, value, value
 	return f
 }
 
 func (f *targetLabelContractFixture) reconnect() {
 	f.t.Helper()
-	f.router = legacyNewRouter(f.repo, f.secret)
+	f.router = adminContractRouter(f.repo, f.secret)
 }
 
-func (f *targetLabelContractFixture) addForward(userID int64, userName, name, remoteAddr string, port int) int64 {
+func (f *targetLabelContractFixture) addForward(name, remoteAddr string, port int) int64 {
 	f.t.Helper()
 	now := time.Now().UnixMilli()
 	if err := f.repo.DB().Exec(`
-		INSERT INTO forward(user_id,user_name,name,tunnel_id,remote_addr,strategy,in_flow,out_flow,created_time,updated_time,status,inx) VALUES (?,?,?,?,?,'round',0,0,?,?,1,0)`, userID, userName, name, f.tunnelID, remoteAddr, now, now).Error; err != nil {
+		INSERT INTO forward(name,tunnel_id,remote_addr,strategy,in_flow,out_flow,created_time,updated_time,status,inx) VALUES (?,?,?,'round',0,0,?,?,1,0)`, name, f.tunnelID, remoteAddr, now, now).Error; err != nil {
 		f.t.Fatalf("insert forward %s: %v", name, err)
 	}
 	forwardID := mustLastInsertID(f.t, f.repo, name)
@@ -147,7 +132,7 @@ func snapshotTargetLabels(t *testing.T, snapshot map[string]interface{}, forward
 
 func TestForwardTargetLabelAPIBasicContract(t *testing.T) {
 	f := newTargetLabelContractFixture(t)
-	forwardID := f.addForward(2, "alice", "alice rule", "198.51.100.160:20001", 10001)
+	forwardID := f.addForward("alice rule", "198.51.100.160:20001", 10001)
 
 	beforeSnapshot := f.snapshot(f.aliceToken)
 	beforeTarget := snapshotTargetLabels(t, beforeSnapshot, forwardID)
@@ -206,8 +191,9 @@ func TestForwardTargetLabelAPIBasicContract(t *testing.T) {
 
 func TestForwardTargetLabelMultiTargetPermissionsReplaceAndRestartContract(t *testing.T) {
 	f := newTargetLabelContractFixture(t)
-	aliceFwd := f.addForward(2, "alice", "alice multi", "198.51.100.160:20001,198.51.100.160:20002,198.51.100.170:20001", 10001)
-	bobFwd := f.addForward(3, "bob", "bob same endpoint", "198.51.100.160:20002", 10002)
+	now := time.Now().UnixMilli()
+	aliceFwd := f.addForward("alice multi", "198.51.100.160:20001,198.51.100.160:20002,198.51.100.170:20001", 10001)
+	bobFwd := f.addForward("bob same endpoint", "198.51.100.160:20002", 10002)
 
 	if code, _ := f.setLabel(f.aliceToken, aliceFwd, "198.51.100.160:20002", true); code != 0 {
 		t.Fatalf("alice mark failed")
@@ -220,13 +206,7 @@ func TestForwardTargetLabelMultiTargetPermissionsReplaceAndRestartContract(t *te
 		t.Fatalf("same endpoint on another rule must be independent: %v", bobTargets)
 	}
 
-	// Unauthorized user cannot modify another rule, and malformed/unconfigured target is rejected.
-	if code, _ := f.setLabel(f.bobToken, aliceFwd, "198.51.100.160:20002", true); code == 0 {
-		t.Fatal("bob must not mark alice's target")
-	}
-	if code, _ := f.setLabel(f.bobToken, aliceFwd, "198.51.100.160:20002", false); code == 0 {
-		t.Fatal("bob must not unmark alice's target")
-	}
+	// Malformed/unconfigured target is rejected.
 	if code, _ := f.setLabel(f.bobToken, bobFwd, "198.51.100.160:9999", true); code == 0 {
 		t.Fatal("unconfigured target must be rejected")
 	}
@@ -263,7 +243,6 @@ func TestForwardTargetLabelMultiTargetPermissionsReplaceAndRestartContract(t *te
 	}
 
 	// Reorder keeps the label bound to host+port rather than list index.
-	now := time.Now().UnixMilli()
 	if err := f.repo.UpdateForward(aliceFwd, "alice multi", f.tunnelID, "198.51.100.170:20001,198.51.100.160:20002,198.51.100.160:20001", "round", now, 0, 0, 0); err != nil {
 		t.Fatalf("reorder forward: %v", err)
 	}

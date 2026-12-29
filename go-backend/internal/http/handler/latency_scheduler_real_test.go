@@ -44,8 +44,8 @@ func TestLatencySchedulerUsesRealAuthorizedCatalogAndDefaultValidation(t *testin
 		t.Fatalf("insert chain: %v", err)
 	}
 	if err := a.h.repo.DB().Exec(`
-		INSERT INTO forward(id, user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
-		VALUES(60, 1, 'admin_user', 'lat-sched-forward', 50, '203.0.113.5:443', 'round', 0, 0, ?, ?, 1, 0)
+		INSERT INTO forward(id, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
+		VALUES(60, 'lat-sched-forward', 50, '203.0.113.5:443', 'round', 0, 0, ?, ?, 1, 0)
 	`, nowMs, nowMs).Error; err != nil {
 		t.Fatalf("insert forward: %v", err)
 	}
@@ -70,7 +70,7 @@ func TestLatencySchedulerUsesRealAuthorizedCatalogAndDefaultValidation(t *testin
 	if len(pings) != 1 || pings[0].Count != 1 || pings[0].IP != "203.0.113.5" || pings[0].Port != 443 {
 		t.Fatalf("expected one count=1 probe from real snapshot catalog, got %+v", pings)
 	}
-	snap, err := a.h.buildNetworkSnapshot(1, 0, nil)
+	snap, err := a.h.buildNetworkSnapshot(nil)
 	if err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}
@@ -80,7 +80,6 @@ func TestLatencySchedulerUsesRealAuthorizedCatalogAndDefaultValidation(t *testin
 	svcResult := svc.segmentResult(latencySegment{
 		ID:        snap.Segments[0].ID,
 		ForwardID: 60,
-		UserID:    1,
 		TunnelID:  50,
 		Key:       key,
 	}, current, 180)
@@ -93,7 +92,7 @@ func TestLatencySchedulerUsesRealAuthorizedCatalogAndDefaultValidation(t *testin
 	}
 }
 
-func TestLatencySchedulerIgnoresTrafficCountersForEligibleGrant(t *testing.T) {
+func TestLatencySchedulerIgnoresLegacyTrafficCounters(t *testing.T) {
 	var pings []latencySchedulerPingRequest
 	a := newCleanupAgentWithReply(t, func(command cleanupAgentCommand) ws.CommandResult {
 		if command.Type != "TcpPing" {
@@ -108,10 +107,6 @@ func TestLatencySchedulerIgnoresTrafficCountersForEligibleGrant(t *testing.T) {
 	})
 	nowMs := time.Now().UnixMilli()
 	if err := a.h.repo.DB().Exec(`
-		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'lat_user','unused',1,1048576,1048576,?,?,1)`, nowMs, nowMs).Error; err != nil {
-		t.Fatalf("insert user: %v", err)
-	}
-	if err := a.h.repo.DB().Exec(`
 		INSERT INTO tunnel(id,name,type,created_time,updated_time,status,in_ip,inx) VALUES (50,'lat-tunnel',1,?,?,1,NULL,0)`, nowMs, nowMs).Error; err != nil {
 		t.Fatalf("insert tunnel: %v", err)
 	}
@@ -119,19 +114,14 @@ func TestLatencySchedulerIgnoresTrafficCountersForEligibleGrant(t *testing.T) {
 		t.Fatalf("insert chain: %v", err)
 	}
 	if err := a.h.repo.DB().Exec(`
-		INSERT INTO user_tunnel(user_id,tunnel_id,status) VALUES (2,50,1)`).Error; err != nil {
-		t.Fatalf("insert grant: %v", err)
-	}
-	if err := a.h.repo.DB().Exec(`
-		INSERT INTO forward(id, user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
-		VALUES(60, 2, 'lat_user', 'lat-forward', 50, '203.0.113.5:443', 'round', 0, 0, ?, ?, 1, 0)
+		INSERT INTO forward(id, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
+		VALUES(60, 'lat-forward', 50, '203.0.113.5:443', 'round', 1048576, 1048576, ?, ?, 1, 0)
 	`, nowMs, nowMs).Error; err != nil {
 		t.Fatalf("insert forward: %v", err)
 	}
 	if err := a.h.repo.DB().Exec(`INSERT INTO forward_port(forward_id, node_id, port) VALUES(60, 1, 31001)`).Error; err != nil {
 		t.Fatalf("insert forward_port: %v", err)
 	}
-
 	svc := a.h.ensureLatency()
 	current := time.UnixMilli(30_000_000)
 	svc.now = func() time.Time { return current }
@@ -143,19 +133,18 @@ func TestLatencySchedulerIgnoresTrafficCountersForEligibleGrant(t *testing.T) {
 	svc.tick(context.Background(), current)
 	waitLatencyIdle(t, svc)
 	if len(pings) != 1 {
-		t.Fatalf("expected one auto probe despite legacy traffic totals, got %d", len(pings))
+		t.Fatalf("expected one auto probe despite traffic totals, got %d", len(pings))
 	}
-
-	// Disabling the grant pauses latency eligibility.
-	if err := a.h.repo.DB().Exec(`UPDATE user_tunnel SET status = 0 WHERE user_id = 2 AND tunnel_id = 50`).Error; err != nil {
+	// Disabling the tunnel pauses latency eligibility.
+	if err := a.h.repo.DB().Exec(`UPDATE tunnel SET status = 0 WHERE id = 50`).Error; err != nil {
 		t.Fatal(err)
 	}
-	snap, err := a.h.buildNetworkSnapshot(2, 1, nil)
+	snap, err := a.h.buildNetworkSnapshot(nil)
 	if err != nil {
 		t.Fatalf("snapshot: %v", err)
 	}
 	a.h.applyLatencyResults(&snap, current)
 	if len(snap.Segments) != 1 || snap.Results[snap.Segments[0].ID].Status != "paused" {
-		t.Fatalf("disabled-grant snapshot must be paused: %+v", snap.Results)
+		t.Fatalf("disabled-tunnel snapshot must be paused: %+v", snap.Results)
 	}
 }

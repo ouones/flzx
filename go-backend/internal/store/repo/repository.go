@@ -114,7 +114,6 @@ type FlowUploadCounterDelta struct {
 	ForwardID int64
 	NodeID    int64
 	TunnelID  int64
-	UserID    int64
 	InFlow    int64
 	OutFlow   int64
 }
@@ -237,7 +236,7 @@ func (r *Repository) seedData(db *gorm.DB) error {
 		}
 		adminUser := model.User{
 			ID: 1, User: adminUsername, Pwd: adminPwd,
-			RoleID: 0, InFlow: 0, OutFlow: 0, CreatedTime: 1748914865000,
+			CreatedTime:        1748914865000,
 			UpdatedTime:        sql.NullInt64{Int64: 1754011744252, Valid: true},
 			Status:             1,
 			PasswordChangedAt:  1748914865000,

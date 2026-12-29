@@ -26,13 +26,13 @@ func TestSessionMiddlewareContracts(t *testing.T) {
 			case auth.SessionDigest(admin, secret):
 				return auth.Claims{Sub: "1", SessionHash: hash, CredentialVersion: &version}, true
 			case auth.SessionDigest(user, secret):
-				return auth.Claims{Sub: "2", RoleID: 1, SessionHash: hash, CredentialVersion: &version}, true
+				return auth.Claims{Sub: "2", SessionHash: hash, CredentialVersion: &version}, true
 			default:
 				return auth.Claims{}, false
 			}
 		},
 		GetUserAuthState: func(uid int64) (*auth.UserAuthState, error) {
-			return &auth.UserAuthState{ID: uid, RoleID: int(uid - 1), Status: 1}, nil
+			return &auth.UserAuthState{ID: uid, Status: 1}, nil
 		},
 	})(next)
 	for _, tc := range []struct {
@@ -61,7 +61,7 @@ func TestSessionMiddlewareContracts(t *testing.T) {
 
 func TestLoginCookieValidatesThroughRouter(t *testing.T) {
 	router, r := setupContractRouter(t, "contract-jwt-secret")
-	seedBcryptUserWithStatus(t, r, 9110, "router-login-user", "router-login-pass", 1)
+	seedBcryptUserWithStatus(t, r, 1, "router-login-user", "router-login-pass", 1)
 
 	body := bytes.NewBufferString(`{"username":"router-login-user","password":"router-login-pass","captchaId":""}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/user/login", body)
@@ -86,7 +86,7 @@ func TestLoginCookieValidatesThroughRouter(t *testing.T) {
 		t.Fatal("expected only a browser session cookie")
 	}
 
-	checkReq := httptest.NewRequest(http.MethodPost, "/api/v1/tunnel/user/tunnel", nil)
+	checkReq := httptest.NewRequest(http.MethodPost, "/api/v1/session/current", nil)
 	authtest.Browser(checkReq, cookies[0].Value)
 	checkResp := httptest.NewRecorder()
 	router.ServeHTTP(checkResp, checkReq)
@@ -96,7 +96,7 @@ func TestLoginCookieValidatesThroughRouter(t *testing.T) {
 func TestLegacyMD5PasswordIsRejectedOnLogin(t *testing.T) {
 	router, r := setupContractRouter(t, "contract-jwt-secret")
 	if err := r.DB().Exec(`
-		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status,password_changed_at) VALUES (9101,'legacy-md5-user','3c85cdebade1c51cf64ca9f3c09d182d',0,0,0,1,1,1,1)`).Error; err != nil {
+		INSERT INTO user(id,user,pwd,created_time,updated_time,status,password_changed_at) VALUES (9101,'legacy-md5-user','3c85cdebade1c51cf64ca9f3c09d182d',1,1,1,1)`).Error; err != nil {
 		t.Fatalf("seed legacy md5 user: %v", err)
 	}
 
@@ -112,7 +112,7 @@ func TestLegacyMD5PasswordIsRejectedOnLogin(t *testing.T) {
 
 func TestDisabledUserIsRejectedOnLogin(t *testing.T) {
 	router, r := setupContractRouter(t, "contract-jwt-secret")
-	seedBcryptUserWithStatus(t, r, 9105, "disabled-user", "disabled-pass", 0)
+	seedBcryptUserWithStatus(t, r, 1, "disabled-user", "disabled-pass", 0)
 
 	body := bytes.NewBufferString(`{"username":"disabled-user","password":"disabled-pass","captchaId":""}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/user/login", body)

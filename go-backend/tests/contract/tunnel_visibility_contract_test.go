@@ -11,15 +11,10 @@ import (
 	"go-backend/internal/http/response"
 )
 
-func TestUserTunnelVisibleListContracts(t *testing.T) {
+func TestTunnelListVisibleToSingleAdmin(t *testing.T) {
 	secret := "contract-jwt-secret"
 	router, repo := setupContractRouter(t, secret)
 	now := time.Now().UnixMilli()
-
-	if err := repo.DB().Exec(`
-		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'normal_user','3c85cdebade1c51cf64ca9f3c09d182d',1,0,0,?,?,1)`, now, now).Error; err != nil {
-		t.Fatalf("insert user: %v", err)
-	}
 
 	insertTunnel := func(name string, status int, inx int64) int64 {
 		if err := repo.DB().Exec(`
@@ -28,53 +23,36 @@ func TestUserTunnelVisibleListContracts(t *testing.T) {
 		}
 		return mustLastInsertID(t, repo, name)
 	}
-
 	enabledA := insertTunnel("enabled-A", 1, 1)
 	enabledB := insertTunnel("enabled-B", 1, 2)
-	disabledC := insertTunnel("disabled-C", 0, 3)
-
-	if err := repo.DB().Exec(`
-		INSERT INTO user_tunnel(user_id,tunnel_id,status) VALUES (?,?,?)`, 2, enabledA, 100, 1000, 1, 2727251700000, 0).Error; err != nil {
-		t.Fatalf("insert user_tunnel enabledA: %v", err)
-	}
-	if err := repo.DB().Exec(`
-		INSERT INTO user_tunnel(user_id,tunnel_id,status) VALUES (?,?,?)`, 2, enabledB, 100, 1000, 1, 2727251700000, 1).Error; err != nil {
-		t.Fatalf("insert user_tunnel enabledB: %v", err)
-	}
-	if err := repo.DB().Exec(`
-		INSERT INTO user_tunnel(user_id,tunnel_id,status) VALUES (?,?,?)`, 2, disabledC, 100, 1000, 1, 2727251700000, 1).Error; err != nil {
-		t.Fatalf("insert user_tunnel disabledC: %v", err)
-	}
+	insertTunnel("disabled-C", 0, 3)
 
 	adminToken, err := authtest.Session(repo, 1, secret)
 	if err != nil {
 		t.Fatalf("generate admin token: %v", err)
 	}
-
-	t.Run("admin sees all enabled tunnels without user_tunnel rows", func(t *testing.T) {
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/tunnel/user/tunnel", nil)
-		authtest.Browser(req, adminToken)
-		res := httptest.NewRecorder()
-
-		router.ServeHTTP(res, req)
-
-		var out response.R
-		if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
-			t.Fatalf("decode response: %v", err)
-		}
-		if out.Code != 0 {
-			t.Fatalf("expected code 0, got %d (%s)", out.Code, out.Msg)
-		}
-
-		ids := collectTunnelIDs(t, out.Data)
-		if !ids[enabledA] || !ids[enabledB] {
-			t.Fatalf("expected enabled tunnels for admin, got %v", ids)
-		}
-		if ids[disabledC] {
-			t.Fatalf("did not expect disabled tunnel for admin")
-		}
-	})
-
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/tunnel/user/tunnel", nil)
+	authtest.Browser(req, adminToken)
+	res := httptest.NewRecorder()
+	router.ServeHTTP(res, req)
+	if res.Code != http.StatusNotFound {
+		t.Fatalf("removed tunnel/user/tunnel must return 404, got %d", res.Code)
+	}
+	req = httptest.NewRequest(http.MethodPost, "/api/v1/tunnel/list", nil)
+	authtest.Browser(req, adminToken)
+	res = httptest.NewRecorder()
+	router.ServeHTTP(res, req)
+	var out response.R
+	if err := json.NewDecoder(res.Body).Decode(&out); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if out.Code != 0 {
+		t.Fatalf("expected code 0, got %d (%s)", out.Code, out.Msg)
+	}
+	ids := collectTunnelIDs(t, out.Data)
+	if !ids[enabledA] || !ids[enabledB] {
+		t.Fatalf("expected all tunnels for admin, got %v", ids)
+	}
 }
 
 func collectTunnelIDs(t *testing.T, data interface{}) map[int64]bool {

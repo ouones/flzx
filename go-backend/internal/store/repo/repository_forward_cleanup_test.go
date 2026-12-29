@@ -74,9 +74,7 @@ func TestDeleteForwardCascadeSettledKeepsUnsettledNodeOwnershipOnly(t *testing.T
 		&model.NodeKernel{NodeID: 1, KernelType: "realm", Version: "2.9.6", Status: "running", Enabled: 1, CreatedTime: now, UpdatedTime: now},
 		&model.NodeKernel{NodeID: 2, KernelType: "realm", Version: "2.9.6", Status: "pending", Enabled: 1, CreatedTime: now, UpdatedTime: now},
 		&model.Tunnel{ID: 10, Name: "multi", Type: 1, Status: 1, CreatedTime: now, UpdatedTime: now},
-		&model.User{ID: 2, User: "alice", Pwd: "x", RoleID: 1, Status: 1, CreatedTime: now},
-		&model.UserTunnel{ID: 51, UserID: 2, TunnelID: 10, Status: 1},
-		&model.Forward{ID: 31, UserID: 2, UserName: "alice", Name: "f31", TunnelID: 10, RemoteAddr: "192.0.2.9:80", Strategy: "round", Status: 1, CreatedTime: now, UpdatedTime: now},
+		&model.Forward{ID: 31, Name: "f31", TunnelID: 10, RemoteAddr: "192.0.2.9:80", Strategy: "round", Status: 1, CreatedTime: now, UpdatedTime: now},
 		&model.ForwardPort{ForwardID: 31, NodeID: 1, Port: 30001},
 		&model.ForwardPort{ForwardID: 31, NodeID: 2, Port: 30001},
 	} {
@@ -97,7 +95,7 @@ func TestDeleteForwardCascadeSettledKeepsUnsettledNodeOwnershipOnly(t *testing.T
 		t.Fatalf("unsettled node 2 should have 1 pending cleanup, got %+v err=%v", rows2, err)
 	}
 	got := rows2[0]
-	if got.ForwardID != 31 || got.PreviousUserID != 2 || got.PreviousTunnelID != 10 {
+	if got.ForwardID != 31 || got.PreviousTunnelID != 10 {
 		t.Fatalf("unexpected preserved ownership meta: %+v", got)
 	}
 	// Node isolation: node 1 cannot resolve ownership metadata for forward 31, node 2 can.
@@ -106,7 +104,7 @@ func TestDeleteForwardCascadeSettledKeepsUnsettledNodeOwnershipOnly(t *testing.T
 		t.Fatalf("node 1 must not resolve node 2 pending cleanup: %+v %v", metas1, err)
 	}
 	metas2, err := r.NodeAccountingMetas(2, []int64{31})
-	if err != nil || len(metas2) != 1 || metas2[31].UserID != 2 || metas2[31].TunnelID != 10 {
+	if err != nil || len(metas2) != 1 || metas2[31].TunnelID != 10 {
 		t.Fatalf("node 2 failed to resolve original ownership meta: %+v %v", metas2, err)
 	}
 }

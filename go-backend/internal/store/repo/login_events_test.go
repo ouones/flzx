@@ -76,7 +76,7 @@ func TestLoginStatsUpgradeReadOnlyAndRetention(t *testing.T) {
 		t.Fatal("wrong retention", n, err)
 	}
 	var version model.SchemaVersion
-	if err = r.DB().First(&version).Error; err != nil || version.Version != 13 {
+	if err = r.DB().First(&version).Error; err != nil || version.Version != currentSchemaVersion {
 		t.Fatal("1.0.2 schema changed")
 	}
 	// A read-only copy can have URI metacharacters in the file name.

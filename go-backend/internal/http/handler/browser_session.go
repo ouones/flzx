@@ -27,15 +27,15 @@ func setBrowserCookie(w http.ResponseWriter, value string, maxAge int) {
 	http.SetCookie(w, &http.Cookie{Name: auth.BrowserCookie, Value: value, Path: "/", HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: maxAge})
 }
 
-func browserInfo(uid int64, role int, name string, required bool, expires int64) map[string]any {
-	return map[string]any{"userId": uid, "role_id": role, "name": name, "requirePasswordChange": required, "expiresAt": expires}
+func browserInfo(uid int64, name string, required bool, expires int64) map[string]any {
+	return map[string]any{"userId": uid, "name": name, "requirePasswordChange": required, "expiresAt": expires}
 }
 
-func (h *Handler) loginBrowser(w http.ResponseWriter, r *http.Request, uid int64, role int, name string, version int64, required bool, attempt *loginAttempt) {
+func (h *Handler) loginBrowser(w http.ResponseWriter, r *http.Request, uid int64, name string, version int64, required bool, attempt *loginAttempt) {
 	token := auth.OpaqueID()
 	now := time.Now()
 	old := auth.CookieDigest(r, h.jwtSecret)
-	s := model.BrowserSession{Hash: auth.SessionDigest(token, h.jwtSecret), DeviceID: auth.OpaqueID(), UserID: uid, RoleID: role, Version: version, Agent: truncateRunes(r.UserAgent(), 240), CreatedAtMs: now.UnixMilli(), ActiveAtMs: now.UnixMilli(), ExpiresAtMs: now.Add(auth.BrowserLifetime).UnixMilli()}
+	s := model.BrowserSession{Hash: auth.SessionDigest(token, h.jwtSecret), DeviceID: auth.OpaqueID(), UserID: uid, Version: version, Agent: truncateRunes(r.UserAgent(), 240), CreatedAtMs: now.UnixMilli(), ActiveAtMs: now.UnixMilli(), ExpiresAtMs: now.Add(auth.BrowserLifetime).UnixMilli()}
 	success := attempt.LoginEvent
 	success.At, success.Result, success.Reason = now.UnixMilli(), "success", "session"
 	if err := h.repo.CreateLoginSession(&s, old, &success); err != nil {
@@ -45,7 +45,7 @@ func (h *Handler) loginBrowser(w http.ResponseWriter, r *http.Request, uid int64
 	}
 	attempt.LoginEvent = success
 	setBrowserCookie(w, token, int(auth.BrowserLifetime.Seconds()))
-	response.WriteJSON(w, response.OK(browserInfo(uid, role, name, required, s.ExpiresAtMs)))
+	response.WriteJSON(w, response.OK(browserInfo(uid, name, required, s.ExpiresAtMs)))
 }
 
 func (h *Handler) browserSession(w http.ResponseWriter, r *http.Request) {
@@ -61,11 +61,11 @@ func (h *Handler) browserSession(w http.ResponseWriter, r *http.Request) {
 	switch action {
 	case "current":
 		user, e := h.repo.GetUserByID(id)
-		if e != nil || user == nil || !claims.MatchesCredentialVersion(user.PasswordChangedAt) {
+		if e != nil || user == nil || user.ID != 1 || !claims.MatchesCredentialVersion(user.PasswordChangedAt) {
 			response.WriteJSON(w, response.Err(401, "未登录或token已过期"))
 			return
 		}
-		response.WriteJSON(w, response.OK(browserInfo(id, user.RoleID, user.User, user.MustChangePassword != 0, claims.Exp*1000)))
+		response.WriteJSON(w, response.OK(browserInfo(id, user.User, user.MustChangePassword != 0, claims.Exp*1000)))
 		return
 	case "list":
 		devices, e := h.repo.ListBrowserSessions(id, *claims.CredentialVersion, now)

@@ -13,9 +13,9 @@ func domainBaseInput() Input {
 		3: {ID: 3, Name: "US", Status: 1, ServerIP: "203.0.113.9", ServerIPv4: "203.0.113.9", CountryCode: "US", CountrySource: "auto"},
 	}
 	in.Forwards = []Forward{
-		{ID: 1, UserID: 2, UserName: "alice", Name: "up", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.77:22001", Status: 1},
-		{ID: 2, UserID: 2, UserName: "alice", Name: "jp down", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Status: 1},
-		{ID: 3, UserID: 2, UserName: "alice", Name: "us down", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Status: 1},
+		{ID: 1, Name: "up", TunnelID: 10, TunnelName: "hk", RemoteAddr: "198.51.100.77:22001", Status: 1},
+		{ID: 2, Name: "jp down", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Status: 1},
+		{ID: 3, Name: "us down", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Status: 1},
 	}
 	in.Ports = map[int64][]EntryPort{
 		1: {{ForwardID: 1, NodeID: 1, Port: 31001}},
@@ -75,7 +75,7 @@ func TestBuildSnapshotLegacyDomainTargetsAreNeverResolved(t *testing.T) {
 		called = true
 		return []string{"198.51.100.8"}, nil
 	}
-	in.ResolveFor = func(context.Context, int64, int64, string, int) ([]string, error) {
+	in.ResolveFor = func(context.Context, int64, string, int) ([]string, error) {
 		called = true
 		return []string{"198.51.100.8"}, nil
 	}
@@ -107,33 +107,25 @@ func TestBuildSnapshotIPv6TargetMatchesDownstreamEntry(t *testing.T) {
 	}
 }
 
-func TestBuildSnapshotVisibleScopeDoesNotLeakHiddenEntry(t *testing.T) {
+func TestBuildSnapshotIncludesAllRulesAndNodes(t *testing.T) {
 	in := domainBaseInput()
-	in.ActorID = 2
-	in.ActorRole = 1
-	// Only alice's rule 1 is visible; admin rule 4 is hidden on node 3.
 	in.Forwards = []Forward{
-		{ID: 1, UserID: 2, Name: "alice up", TunnelID: 10, TunnelName: "hk", RemoteAddr: "203.0.113.9:22001", Status: 1},
-		{ID: 4, UserID: 1, Name: "hidden admin", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Status: 1},
+		{ID: 1, Name: "up", TunnelID: 10, TunnelName: "hk", RemoteAddr: "203.0.113.9:22001", Status: 1},
+		{ID: 4, Name: "down", TunnelID: 11, TunnelName: "jp", RemoteAddr: "203.0.113.9:443", Status: 1},
 	}
 	in.Ports = map[int64][]EntryPort{
 		1: {{ForwardID: 1, NodeID: 1, Port: 31001}},
 		4: {{ForwardID: 4, NodeID: 3, Port: 22001}},
 	}
 	s := BuildSnapshot(in)
-	if s.Scope != ScopeVisible {
-		t.Fatalf("expected visible scope, got %q", s.Scope)
+	if s.Scope != ScopeFull {
+		t.Fatalf("expected full scope, got %q", s.Scope)
 	}
 	seg := filterSegmentsByForward(s.Segments, 1)[0]
-	if len(s.Links) != 0 || seg.LinkState == LinkLinked {
-		t.Fatalf("visible target pointing to hidden entry must not link or leak hidden rule: %+v links=%+v", seg, s.Links)
+	if seg.LinkState != LinkLinked || len(s.Links) != 1 || seg.Target.NodeID == nil {
+		t.Fatalf("full snapshot should link to matching entry: %+v links=%+v", seg, s.Links)
 	}
-	if seg.Target.NodeID != nil {
-		t.Fatalf("hidden node must not be attached to visible target: %+v", seg.Target)
-	}
-	for _, node := range s.Nodes {
-		if node.ID != 1 {
-			t.Fatalf("hidden node leaked: %+v", s.Nodes)
-		}
+	if len(s.Nodes) != 3 {
+		t.Fatalf("full snapshot includes all nodes, got %+v", s.Nodes)
 	}
 }
