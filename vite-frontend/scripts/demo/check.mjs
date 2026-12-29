@@ -234,6 +234,51 @@ const portLinkFlow = await evaluate(`(async () => {
   return document.querySelectorAll('[data-testid="network-manual-link"]').length === 0 ? 'ok' : 'link remained';
 })()`);
 if (portLinkFlow !== "ok") problems.push(`admin #/forward: demo port-link flow failed: ${portLinkFlow}`);
+
+// Forward target IX entry label: mark/unmark from the existing rule detail and
+// show the descriptive label beside the snapshot target type in complete path.
+const targetLabelFlow = await evaluate(`(async () => {
+  const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const buttons = () => [...document.querySelectorAll('button')];
+  const openButton = () => document.querySelector('button[aria-label="打开规则 小明 · 家里 NAS"]');
+  const escape = async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await sleep(350);
+  };
+  if (!openButton()) {
+    buttons().find(b => b.getAttribute('aria-label') === '完整路径')?.click();
+    await sleep(400);
+  }
+  if (!openButton()) return 'missing rule action';
+  openButton().click();
+  await sleep(400);
+  const findRow = () => [...document.querySelectorAll('[data-testid="forward-target-row"]')]
+    .find(el => el.innerText.includes('203.0.113.50:8080'));
+  const row = findRow();
+  if (!row) return 'missing target row';
+  const toggle = row.querySelector('[data-testid="forward-target-ix-toggle"]');
+  if (!toggle || toggle.innerText.trim() !== '标记 IX 入口') return 'unexpected initial toggle';
+  toggle.click();
+  for (let i = 0; i < 25 && !document.querySelector('[data-testid="network-branch-target-ix"]'); i++) await sleep(100);
+  const marks = [...document.querySelectorAll('[data-testid="network-branch-target-ix"]')];
+  if (marks.length !== 1 || marks[0].innerText.trim() !== 'IX 入口') return 'label count ' + marks.length;
+  await escape();
+  const branch = [...document.querySelectorAll('[data-testid="network-branch"]')]
+    .find(el => el.innerText.includes('203.0.113.50:8080'));
+  if (!branch) return 'missing target branch';
+  const type = branch.querySelector('[data-testid="network-branch-target-type"]')?.innerText.trim();
+  if (type !== '外部节点') return 'unexpected target type ' + type;
+  if (!branch.querySelector('[data-testid="network-branch-target-ix"]')) return 'ix label not beside target';
+  openButton().click();
+  await sleep(400);
+  const toggleAgain = findRow()?.querySelector('[data-testid="forward-target-ix-toggle"]');
+  if (!toggleAgain || toggleAgain.innerText.trim() !== '取消 IX 入口') return 'toggle did not reflect saved label';
+  toggleAgain.click();
+  for (let i = 0; i < 25 && document.querySelector('[data-testid="network-branch-target-ix"]'); i++) await sleep(100);
+  await escape();
+  return document.querySelectorAll('[data-testid="network-branch-target-ix"]').length === 0 ? 'ok' : 'label remained';
+})()`);
+if (targetLabelFlow !== "ok") problems.push(`admin #/forward: demo target label flow failed: ${targetLabelFlow}`);
 await page("Emulation.clearDeviceMetricsOverride");
 
 // A toolbar can fit the viewport while its actual text field shrinks to zero.

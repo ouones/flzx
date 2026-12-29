@@ -44,6 +44,16 @@ export const splitAddressEntries = (value: string): string[] => {
     .filter((item) => item);
 };
 
+/** Split configured targets exactly like the backend snapshot builder. */
+export const splitForwardTargets = (value: string): string[] => {
+  return value
+    .replace(/\r/g, ",")
+    .replace(/\n/g, ",")
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item) => item);
+};
+
 const formatAddressWithPort = (ip: string, port: number): string => {
   if (ip.includes(":") && !ip.startsWith("[")) {
     return `[${ip}]:${port}`;

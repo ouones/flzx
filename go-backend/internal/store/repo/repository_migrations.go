@@ -47,7 +47,7 @@ func initializeSchema(db *gorm.DB) error {
 					}
 				}
 			}
-			for _, table := range []any{&model.LoginEvent{}, &model.TelegramSettings{}, &model.ForwardPortLink{}} {
+			for _, table := range []any{&model.LoginEvent{}, &model.TelegramSettings{}, &model.ForwardPortLink{}, &model.ForwardTargetLabel{}} {
 				if !tx.Migrator().HasTable(table) {
 					if err := tx.Migrator().CreateTable(table); err != nil {
 						return err
@@ -79,6 +79,7 @@ func initializeSchema(db *gorm.DB) error {
 			&model.Forward{},
 			&model.ForwardPort{},
 			&model.ForwardPortLink{},
+			&model.ForwardTargetLabel{},
 			&model.PendingForwardCleanup{},
 			&model.PendingKernelSettlement{},
 			&model.Node{},

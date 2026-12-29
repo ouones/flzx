@@ -66,6 +66,7 @@ type Target struct {
 	CountrySource    string `json:"countrySource,omitempty"`
 	CountryName      string `json:"countryName,omitempty"`
 	ResolutionSource string `json:"resolutionSource,omitempty"`
+	IXEntry          bool   `json:"ixEntry,omitempty"`
 }
 
 type Segment struct {
@@ -116,11 +117,12 @@ type Input struct {
 	ScopeKey  string
 	Now       int64
 
-	Forwards  []Forward
-	Ports     map[int64][]EntryPort
-	Nodes     map[int64]Node
-	Tunnels   map[int64]Tunnel
-	PortLinks []PortLink
+	Forwards     []Forward
+	Ports        map[int64][]EntryPort
+	Nodes        map[int64]Node
+	Tunnels      map[int64]Tunnel
+	PortLinks    []PortLink
+	TargetLabels []TargetLabel
 
 	Resolve Resolver
 	// ResolveFor resolves a target name for one rule. When set it takes
@@ -167,6 +169,12 @@ type PortLink struct {
 	DownstreamForwardID int64
 	DownstreamNodeID    int64
 	DownstreamPort      int
+}
+
+type TargetLabel struct {
+	ForwardID int64
+	Host      string
+	Port      int
 }
 
 type EntryPort struct {

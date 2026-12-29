@@ -2,10 +2,16 @@ import type { ReactNode } from "react";
 import type { Forward } from "@/pages/forward/types";
 import type { PortLinkMarkerInfo } from "@/pages/forward/port-link";
 
+import { useEffect, useState } from "react";
+
 import { ActionSheet } from "@/components/action-sheet";
 import { formatDate } from "@/components/page-kit";
-import { formatInAddress, hasMultipleAddresses } from "@/pages/forward/address";
-import { AddressLines } from "@/pages/forward/address-flags";
+import {
+  formatInAddress,
+  hasMultipleAddresses,
+  splitForwardTargets,
+} from "@/pages/forward/address";
+import { AddressLine, AddressLines } from "@/pages/forward/address-flags";
 import {
   getForwardFlowText,
   getStatusDisplay,
@@ -15,8 +21,19 @@ import {
 import { UNCATEGORIZED_FORWARD_TUNNEL_NAME } from "@/pages/forward/grouping";
 import { ForwardLatencyDetails } from "@/pages/forward/segment-latency-view";
 
+export interface ForwardTargetIxState {
+  target: string;
+  ixEntry: boolean;
+}
+
 export interface ForwardActionSheetProps {
   forward: Forward | null;
+  targetIxStates?: ForwardTargetIxState[];
+  onToggleIxEntry?: (
+    forward: Forward,
+    target: string,
+    ixEntry: boolean,
+  ) => Promise<void> | void;
   onClose: () => void;
   onEdit: (forward: Forward) => void;
   onToggleService: (forward: Forward) => Promise<void>;
@@ -38,6 +55,8 @@ export interface ForwardActionSheetProps {
 /** Detail drawer and per-rule action sheet for a single forward rule. */
 export function ForwardActionSheet({
   forward,
+  targetIxStates,
+  onToggleIxEntry,
   onClose,
   onEdit,
   onToggleService,
@@ -50,6 +69,29 @@ export function ForwardActionSheet({
   portLinks = [],
   onUnmarkPortLink,
 }: ForwardActionSheetProps) {
+  const [pendingTarget, setPendingTarget] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPendingTarget(null);
+  }, [forward?.id]);
+
+  const configuredTargets = forward
+    ? splitForwardTargets(forward.remoteAddr)
+    : [];
+  const targetStates =
+    targetIxStates && targetIxStates.length > 0
+      ? targetIxStates
+      : configuredTargets.map((target) => ({ target, ixEntry: false }));
+  const toggleIxEntry = async (target: string, ixEntry: boolean) => {
+    if (!forward || !onToggleIxEntry || pendingTarget) return;
+    setPendingTarget(target);
+    try {
+      await onToggleIxEntry(forward, target, ixEntry);
+    } finally {
+      setPendingTarget(null);
+    }
+  };
+
   const rows: Array<[string, ReactNode]> = forward
     ? ([
         [
@@ -63,12 +105,56 @@ export function ForwardActionSheet({
         ],
         [
           "目标",
-          <AddressLines
-            key="target"
-            locations={forward.addressGeo}
-            port={null}
-            value={forward.remoteAddr}
-          />,
+          targetStates.length > 0 ? (
+            <div
+              key="target"
+              className="flex min-w-0 max-w-full flex-col items-end gap-1.5"
+            >
+              {targetStates.map((item, index) => (
+                <div
+                  key={`${item.target}-${index}`}
+                  className="flex max-w-full flex-wrap items-center justify-end gap-1.5"
+                  data-testid="forward-target-row"
+                >
+                  <AddressLine
+                    entry={item.target}
+                    locations={forward.addressGeo}
+                    port={null}
+                  />
+                  {onToggleIxEntry && (
+                    <button
+                      aria-label={`${item.ixEntry ? "取消" : "标记"} IX 入口 ${item.target}`}
+                      aria-pressed={item.ixEntry}
+                      className={`shrink-0 rounded-md border px-2 py-0.5 text-[0.7rem] transition-colors disabled:cursor-wait disabled:opacity-60 ${
+                        item.ixEntry
+                          ? "border-primary/50 bg-primary/5 text-primary"
+                          : "border-divider text-default-600 hover:bg-default-100"
+                      }`}
+                      data-testid="forward-target-ix-toggle"
+                      disabled={pendingTarget === item.target}
+                      type="button"
+                      onClick={() =>
+                        void toggleIxEntry(item.target, !item.ixEntry)
+                      }
+                    >
+                      {pendingTarget === item.target
+                        ? "保存中..."
+                        : item.ixEntry
+                          ? "取消 IX 入口"
+                          : "标记 IX 入口"}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <AddressLines
+              key="target"
+              locations={forward.addressGeo}
+              port={null}
+              value={forward.remoteAddr}
+            />
+          ),
         ],
         ["隧道", forward.tunnelName || UNCATEGORIZED_FORWARD_TUNNEL_NAME],
         hasMultipleAddresses(forward.remoteAddr)

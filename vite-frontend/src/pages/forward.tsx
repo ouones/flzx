@@ -11,6 +11,7 @@ import {
   getNodeList,
   getTunnelList,
   getUserPackage,
+  setForwardTargetLabel,
   userTunnel,
 } from "@/api";
 import { BatchActionResultModal } from "@/components/batch-action-result-modal";
@@ -57,6 +58,7 @@ import {
   ForwardTableView,
   getAddressCount,
 } from "@/pages/forward/forward-views";
+import { splitForwardTargets } from "@/pages/forward/address";
 import { mapForwardApiItems } from "@/pages/forward/grouping";
 import { withNetworkLatency } from "@/pages/forward/network-latency-context";
 import { NetworkPathView } from "@/pages/forward/network-path-view";
@@ -492,6 +494,50 @@ export default function ForwardPage() {
     () => buildPortLinkMarkers(networkSnapshot, sheetForwardId),
     [networkSnapshot, sheetForwardId],
   );
+  const sheetTargetIxStates = useMemo(() => {
+    if (!sheetForward) return [];
+    const markedByIndex = new Map<number, boolean>();
+
+    for (const seg of networkSnapshot?.segments ?? []) {
+      if (seg.forwardId !== sheetForward.id) continue;
+      const index = seg.target.index;
+      const marked = seg.target.ixEntry === true;
+
+      if (!markedByIndex.has(index) || marked) {
+        markedByIndex.set(index, marked);
+      }
+    }
+
+    return splitForwardTargets(sheetForward.remoteAddr).map(
+      (target, index) => ({
+        target,
+        ixEntry: markedByIndex.get(index) === true,
+      }),
+    );
+  }, [networkSnapshot, sheetForward]);
+  const handleToggleTargetIxEntry = async (
+    forward: Forward,
+    target: string,
+    ixEntry: boolean,
+  ) => {
+    try {
+      const res = await setForwardTargetLabel({
+        forwardId: forward.id,
+        target,
+        ixEntry,
+      });
+
+      if (res.code !== 0) {
+        toast.error(res.msg || "设置 IX 入口标签失败");
+
+        return;
+      }
+      toast.success(ixEntry ? "已标记 IX 入口" : "已取消 IX 入口");
+      await reloadNetworkSnapshot();
+    } catch {
+      toast.error("设置 IX 入口标签失败");
+    }
+  };
   const handleMarkPortLink = (forward: Forward) => {
     setSheetForwardId(null);
     setMarkForward(forward);
@@ -747,6 +793,7 @@ export default function ForwardPage() {
       <ForwardActionSheet
         forward={sheetForward}
         portLinks={sheetPortLinks}
+        targetIxStates={sheetTargetIxStates}
         onClose={() => setSheetForwardId(null)}
         onCopyToClipboard={copyToClipboard}
         onDelete={handleDelete}
@@ -755,6 +802,7 @@ export default function ForwardPage() {
         onMarkPortLink={handleMarkPortLink}
         onResetFlow={handleResetFlow}
         onShowAddressModal={showAddressModal}
+        onToggleIxEntry={handleToggleTargetIxEntry}
         onToggleService={handleServiceToggle}
         onUnmarkPortLink={handleRequestUnmarkPortLink}
       />

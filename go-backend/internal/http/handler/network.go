@@ -222,21 +222,39 @@ func (h *Handler) buildNetworkSnapshotContextWithRepo(ctx context.Context, r *re
 			DownstreamPort:      row.DownstreamPort,
 		})
 	}
+	var labelRows []model.ForwardTargetLabel
+	if roleID == 0 {
+		labelRows, err = r.ListNetworkForwardTargetLabels(nil)
+	} else {
+		labelRows, err = r.ListNetworkForwardTargetLabels(forwardIDs)
+	}
+	if err != nil {
+		return network.Snapshot{}, err
+	}
+	targetLabels := make([]network.TargetLabel, 0, len(labelRows))
+	for _, row := range labelRows {
+		targetLabels = append(targetLabels, network.TargetLabel{
+			ForwardID: row.ForwardID,
+			Host:      row.TargetHost,
+			Port:      row.TargetPort,
+		})
+	}
 	domainResolver, err := h.newNetworkResolverWithRepo(r, forwards, prefetched)
 	if err != nil {
 		return network.Snapshot{}, err
 	}
 	snap, err := network.BuildSnapshotContext(ctx, network.Input{
-		Context:    ctx,
-		ActorID:    userID,
-		ActorRole:  roleID,
-		ScopeKey:   scopeKey,
-		Forwards:   networkForwards,
-		Ports:      networkPorts,
-		Nodes:      nodeMap,
-		Tunnels:    tunnelMap,
-		PortLinks:  portLinks,
-		ResolveFor: domainResolver.resolve,
+		Context:      ctx,
+		ActorID:      userID,
+		ActorRole:    roleID,
+		ScopeKey:     scopeKey,
+		Forwards:     networkForwards,
+		Ports:        networkPorts,
+		Nodes:        nodeMap,
+		Tunnels:      tunnelMap,
+		PortLinks:    portLinks,
+		TargetLabels: targetLabels,
+		ResolveFor:   domainResolver.resolve,
 		ResolveLocation: func(host string, ownerNodeID int64) network.GeoLocation {
 			var location geo.Location
 			if ownerNodeID != 0 {

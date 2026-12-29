@@ -83,6 +83,7 @@ type tunnelForwardMigrationPlan struct {
 	forward        *forwardRecord
 	oldPorts       []forwardPortRecord
 	oldLinks       []model.ForwardPortLink
+	oldLabels      []model.ForwardTargetLabel
 	targetTunnelID int64
 	targetPort     int
 	targetNodes    []int64
@@ -596,6 +597,7 @@ func (h *Handler) applyTunnelDeleteForwardMigration(plan *tunnelForwardMigration
 	}
 
 	var oldLinks []model.ForwardPortLink
+	var oldLabels []model.ForwardTargetLabel
 	err := func() error {
 		h.forwardPortMu.Lock()
 		defer h.forwardPortMu.Unlock()
@@ -603,16 +605,17 @@ func (h *Handler) applyTunnelDeleteForwardMigration(plan *tunnelForwardMigration
 			return err
 		}
 		var saveErr error
-		oldLinks, saveErr = h.saveForwardChange(plan.forward, plan.targetTunnelID, forwardPortEntries(plan.targetNodes, plan.targetPort, ""), nil)
+		oldLinks, oldLabels, saveErr = h.saveForwardChange(plan.forward, plan.targetTunnelID, forwardPortEntries(plan.targetNodes, plan.targetPort, ""), nil)
 		return saveErr
 	}()
 	if err != nil {
 		return nil, err
 	}
 	plan.oldLinks = oldLinks
+	plan.oldLabels = oldLabels
 	warnings, err := h.deployForwardChange(plan.forward, plan.oldPorts, plan.keptNodeIDs, plan.removedNodeIDs)
 	if err != nil {
-		err = errors.Join(err, h.rollbackForwardMutationWithRelease(plan.forward, plan.oldPorts, oldLinks, nil, nil))
+		err = errors.Join(err, h.rollbackForwardMutationWithRelease(plan.forward, plan.oldPorts, oldLinks, oldLabels, nil, nil))
 	}
 	return warnings, err
 }
@@ -621,7 +624,7 @@ func (h *Handler) rollbackTunnelForwardMigrationPlans(plans []tunnelForwardMigra
 	var failures []error
 	for i := len(plans) - 1; i >= 0; i-- {
 		plan := plans[i]
-		if err := h.rollbackForwardMutationWithRelease(plan.forward, plan.oldPorts, plan.oldLinks, nil, nil); err != nil {
+		if err := h.rollbackForwardMutationWithRelease(plan.forward, plan.oldPorts, plan.oldLinks, plan.oldLabels, nil, nil); err != nil {
 			failures = append(failures, fmt.Errorf("转发 %d 回滚失败: %w", plan.forward.ID, err))
 		}
 	}

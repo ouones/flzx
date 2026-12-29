@@ -312,6 +312,19 @@ export function NetworkPathView({
     </Chip>
   );
 
+  const targetIxEntryLabel = (ixEntry: boolean) =>
+    ixEntry ? (
+      <Chip
+        className="shrink-0 font-sans"
+        color="primary"
+        data-testid="network-branch-target-ix"
+        size="sm"
+        variant="flat"
+      >
+        {tr("IX 入口")}
+      </Chip>
+    ) : null;
+
   const renderRule = (member: PathRuleEntry, options: { inCycle: boolean }) => {
     const selected = selectedEntryId === member.entryId;
     const sharedCount = sharedCountByEntry.get(member.entryId) ?? 0;
@@ -492,7 +505,12 @@ export function NetworkPathView({
                       {!(
                         branch.segment.target.kind === "domain" &&
                         branch.segment.target.ip
-                      ) && targetTypeLabel(branch.targetManaged)}
+                      ) && (
+                        <>
+                          {targetTypeLabel(branch.targetManaged)}
+                          {targetIxEntryLabel(branch.ixEntry)}
+                        </>
+                      )}
                     </div>
                     {branch.segment.target.kind === "domain" &&
                       branch.segment.target.ip && (
@@ -504,6 +522,7 @@ export function NetworkPathView({
                             → {branch.targetAddress}
                           </span>
                           {targetTypeLabel(branch.targetManaged)}
+                          {targetIxEntryLabel(branch.ixEntry)}
                         </div>
                       )}
                     {branch.downstreamNodeName && (

@@ -65,6 +65,26 @@ export function InlineAddress({
   );
 }
 
+/** One configured address with its location flag, for per-target actions. */
+export function AddressLine({
+  entry,
+  port,
+  locations,
+}: {
+  entry: string;
+  port: number | null;
+  locations?: Record<string, GeoLocation>;
+}) {
+  return (
+    <span className="inline-flex min-w-0 max-w-full items-center gap-1">
+      <LocationFlag locations={locations} raw={entry} />
+      <span className="min-w-0 break-all font-mono">
+        {formatInAddress(entry, port ?? 0) || entry}
+      </span>
+    </span>
+  );
+}
+
 /** Every address on its own line, keeping copy text unchanged. */
 export function AddressLines({
   value,
