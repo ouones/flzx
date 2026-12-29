@@ -45,9 +45,6 @@ func TestRealmForwardRenderAndTraffic(t *testing.T) {
 
 	nodeID := seedRelayTargetNode(t, r, "entry", "198.51.100.7")
 	tunnelID := seedTunnelForNftables(t, h, "realm-tunnel", nodeID)
-	if err := r.DB().Exec(`UPDATE tunnel SET flow = 1 WHERE id = ?`, tunnelID).Error; err != nil {
-		t.Fatal(err)
-	}
 	forward := seedForwardForNftables(t, h, tunnelID, nodeID, "1.1.1.1:443,2.2.2.2:443")
 
 	tunnel, err := h.getTunnelRecord(tunnelID)
@@ -128,9 +125,6 @@ func TestRealmForwardCreateConcurrentPortSerialization(t *testing.T) {
 		t.Fatal(err)
 	}
 	tunnelID := seedTunnelForNftables(t, h, "realm-concurrent-tunnel", nodeID)
-	if err := r.DB().Exec(`UPDATE tunnel SET flow = 1 WHERE id = ?`, tunnelID).Error; err != nil {
-		t.Fatal(err)
-	}
 
 	doCreate := func(body map[string]interface{}) (int, string, map[string]interface{}) {
 		raw, _ := json.Marshal(body)

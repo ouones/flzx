@@ -15,8 +15,6 @@ export interface Tunnel {
   type: number; // 1: 端口转发
   inNodeId: ChainTunnel[]; // 入口节点列表
   inIp: string;
-  flow: number; // 1: 单向, 2: 双向
-  trafficRatio: number;
   ipPreference?: string;
   status: number;
   inFlow?: number;
@@ -39,8 +37,6 @@ export interface TunnelForm {
   name: string;
   type: number;
   inNodeId: ChainTunnel[];
-  flow: number;
-  trafficRatio: number;
   inIp: string; // 入口IP
   ipPreference: string;
   status: number;

@@ -36,9 +36,7 @@ func TestIssue313_EntryPortCrossTunnelConflictContract(t *testing.T) {
 	entryB2 := insertNode("issue313-entry-b2", "10.100.0.3", "2000-2010")
 
 	if err := repo.DB().Exec(`
-		INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, "issue313-tunnel-a", 1.0, 1, 1, now, now, 1, nil, 0).Error; err != nil {
+		INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,?,?,?,?,?,?)`, "issue313-tunnel-a", 1, now, now, 1, nil, 0).Error; err != nil {
 		t.Fatalf("insert tunnel a: %v", err)
 	}
 	tunnelAID := mustLastInsertID(t, repo, "issue313-tunnel-a")
@@ -48,9 +46,7 @@ func TestIssue313_EntryPortCrossTunnelConflictContract(t *testing.T) {
 	}
 
 	if err := repo.DB().Exec(`
-		INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, "issue313-tunnel-b", 1.0, 1, 1, now, now, 1, nil, 0).Error; err != nil {
+		INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,?,?,?,?,?,?)`, "issue313-tunnel-b", 1, now, now, 1, nil, 0).Error; err != nil {
 		t.Fatalf("insert tunnel b: %v", err)
 	}
 	tunnelBID := mustLastInsertID(t, repo, "issue313-tunnel-b")
@@ -59,7 +55,7 @@ func TestIssue313_EntryPortCrossTunnelConflictContract(t *testing.T) {
 		t.Fatalf("insert chain_tunnel entry b1: %v", err)
 	}
 
-	if err := repo.DB().Exec(`INSERT INTO user_tunnel(id, user_id, tunnel_id, num, flow, in_flow, out_flow, flow_reset_time, exp_time, status) VALUES(3131, 1, ?, 999, 99999, 0, 0, 1, 2727251700000, 1)`, tunnelAID).Error; err != nil {
+	if err := repo.DB().Exec(`INSERT INTO user_tunnel(id,user_id,tunnel_id,status) VALUES (3131,1,?,1)`, tunnelAID).Error; err != nil {
 		t.Fatalf("insert user_tunnel for tunnel a: %v", err)
 	}
 
@@ -75,7 +71,7 @@ func TestIssue313_EntryPortCrossTunnelConflictContract(t *testing.T) {
 		t.Fatalf("insert forward_port a: %v", err)
 	}
 
-	if err := repo.DB().Exec(`INSERT INTO user_tunnel(id, user_id, tunnel_id, num, flow, in_flow, out_flow, flow_reset_time, exp_time, status) VALUES(3132, 1, ?, 999, 99999, 0, 0, 1, 2727251700000, 1)`, tunnelBID).Error; err != nil {
+	if err := repo.DB().Exec(`INSERT INTO user_tunnel(id,user_id,tunnel_id,status) VALUES (3132,1,?,1)`, tunnelBID).Error; err != nil {
 		t.Fatalf("insert user_tunnel for tunnel b: %v", err)
 	}
 

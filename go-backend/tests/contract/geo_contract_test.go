@@ -71,9 +71,7 @@ func TestGeoNodeContract(t *testing.T) {
 	}
 	now := time.Now().UnixMilli()
 	if err := r.DB().Exec(`
-		INSERT INTO user(id, user, pwd, role_id, exp_time, flow, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-		VALUES(2, 'geo_user', '3c85cdebade1c51cf64ca9f3c09d182d', 1, 2727251700000, 99999, 0, 0, 1, 99999, ?, ?, 1)
-	`, now, now).Error; err != nil {
+		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'geo_user','3c85cdebade1c51cf64ca9f3c09d182d',1,0,0,?,?,1)`, now, now).Error; err != nil {
 		t.Fatal(err)
 	}
 	userToken, err := authtest.Session(r, 2, secret)
@@ -201,9 +199,7 @@ func TestGeoForwardListFlagsContract(t *testing.T) {
 	}
 	now := time.Now().UnixMilli()
 	if err := r.DB().Exec(`
-		INSERT INTO user(id, user, pwd, role_id, exp_time, flow, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-		VALUES(2, 'geo_forward_user', '3c85cdebade1c51cf64ca9f3c09d182d', 1, 2727251700000, 99999, 0, 0, 1, 99999, ?, ?, 1)
-	`, now, now).Error; err != nil {
+		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'geo_forward_user','3c85cdebade1c51cf64ca9f3c09d182d',1,0,0,?,?,1)`, now, now).Error; err != nil {
 		t.Fatal(err)
 	}
 	userToken, err := authtest.Session(r, 2, secret)
@@ -227,9 +223,7 @@ func TestGeoForwardListFlagsContract(t *testing.T) {
 	_ = insertNode("other", "203.0.113.20", nil)
 	_ = landingNode
 	if err := r.DB().Exec(`
-		INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-		VALUES('geo-tunnel', 1, 1, 1, ?, ?, 1, NULL, 0)
-	`, now, now).Error; err != nil {
+		INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES ('geo-tunnel',1,?,?,1,NULL,0)`, now, now).Error; err != nil {
 		t.Fatal(err)
 	}
 	tunnelID := mustLastInsertID(t, r, "geo-tunnel")

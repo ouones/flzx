@@ -54,9 +54,7 @@ func setupPortLinkFixture(t *testing.T) portLinkFixture {
 
 	insertUser := func(id int64, name string, roleID int) {
 		if err := r.DB().Exec(`
-			INSERT INTO user(id, user, pwd, role_id, exp_time, flow, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-			VALUES(?, ?, '3c85cdebade1c51cf64ca9f3c09d182d', ?, 2727251700000, 99999, 0, 0, 1, 99999, ?, ?, 1)
-		`, id, name, roleID, now, now).Error; err != nil {
+			INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (?,?,'3c85cdebade1c51cf64ca9f3c09d182d',?,0,0,?,?,1)`, id, name, roleID, now, now).Error; err != nil {
 			t.Fatalf("insert user %s: %v", name, err)
 		}
 	}
@@ -79,9 +77,7 @@ func setupPortLinkFixture(t *testing.T) portLinkFixture {
 
 	insertTunnel := func(name string, nodeID int64) int64 {
 		if err := r.DB().Exec(`
-			INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-			VALUES(?, 1.0, 1, 99999, ?, ?, 1, NULL, 0)
-		`, name, now, now).Error; err != nil {
+			INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,1,?,?,1,NULL,0)`, name, now, now).Error; err != nil {
 			t.Fatalf("insert tunnel %s: %v", name, err)
 		}
 		id := mustLastInsertID(t, r, name)

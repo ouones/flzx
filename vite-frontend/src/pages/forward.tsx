@@ -1,4 +1,3 @@
-import type { UserPackageApiData } from "@/api";
 import type { Forward, Node, Tunnel } from "@/pages/forward/types";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -11,7 +10,6 @@ import {
   getForwardList,
   getNodeList,
   getTunnelList,
-  getUserPackage,
   setForwardTargetLabel,
   userTunnel,
 } from "@/api";
@@ -49,7 +47,6 @@ import { ForwardFormModal } from "@/pages/forward/forward-form-modal";
 import {
   ForwardCompactListView,
   ForwardGroupedListView,
-  ForwardQuotaBanner,
   ForwardTableView,
   getAddressCount,
 } from "@/pages/forward/forward-views";
@@ -91,20 +88,6 @@ export default function ForwardPage() {
   const tokenUserId = getUserId();
   const tokenRoleId = getRoleId();
   const isAdmin = tokenRoleId === 0;
-  const [userQuota, setUserQuota] = useState<
-    UserPackageApiData["userInfo"] | null
-  >(null);
-
-  useEffect(() => {
-    if (isAdmin) return;
-    getUserPackage()
-      .then((res) => {
-        if (res.code === 0 && res.data?.userInfo) {
-          setUserQuota(res.data.userInfo);
-        }
-      })
-      .catch(() => {});
-  }, [isAdmin]);
 
   const [viewMode, setViewMode] = useLocalStorageState<
     "path" | "list" | "table"
@@ -581,13 +564,6 @@ export default function ForwardPage() {
     { snapshot: networkSnapshot, refreshSegment },
     <PageShell>
       <PageHeader primary={addAction} title={tr("转发规则")} />
-
-      {!isAdmin && userQuota && (
-        <ForwardQuotaBanner
-          forwardCount={forwards.length}
-          userQuota={userQuota}
-        />
-      )}
 
       {selectMode ? (
         <SelectionBar

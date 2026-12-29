@@ -71,7 +71,7 @@ func TestForwardRuntimeDoesNotMutateStoredRule(t *testing.T) {
 	if _, _, err := h.prepareForwardDiagnosis(forward); err == nil {
 		t.Fatal("diagnosis must reject unsafe user targets")
 	}
-	if err := r.DB().Create(&model.Tunnel{ID: 1, Name: "sec-tunnel", Type: 1, Flow: 1, TrafficRatio: 1, Status: 1}).Error; err != nil {
+	if err := r.DB().Create(&model.Tunnel{ID: 1, Name: "sec-tunnel", Type: 1, Status: 1}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := r.DB().Create(&model.Forward{ID: 1, UserID: 2, UserName: "user", Name: "unsafe", TunnelID: 1, RemoteAddr: "127.0.0.1:80", Strategy: "round", Status: 0}).Error; err != nil {

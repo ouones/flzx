@@ -11,22 +11,21 @@ func (r *Repository) ListNetworkForwards(userID int64) ([]model.NetworkForward, 
 		return nil, err
 	}
 	type row struct {
-		ID            int64
-		UserID        int64
-		UserName      string
-		Name          string
-		TunnelID      int64
-		TunnelName    string
-		RemoteAddr    string
-		Strategy      string
-		Status        int
-		PauseReason   string
-		PausePending  int
-		ResumePending int
-		Inx           int
+		ID           int64
+		UserID       int64
+		UserName     string
+		Name         string
+		TunnelID     int64
+		TunnelName   string
+		RemoteAddr   string
+		Strategy     string
+		Status       int
+		PauseReason  string
+		PausePending int
+		Inx          int
 	}
 	query := r.db.Model(&model.Forward{}).
-		Select(`forward.id, forward.user_id, COALESCE(NULLIF("user"."user", ''), forward.user_name) AS user_name, forward.name, forward.tunnel_id, COALESCE(tunnel.name, '') AS tunnel_name, forward.remote_addr, COALESCE(NULLIF(forward.strategy, ''), 'round') AS strategy, forward.status, COALESCE(forward.pause_reason, '') AS pause_reason, forward.pause_pending, forward.resume_pending, forward.inx`).
+		Select(`forward.id, forward.user_id, COALESCE(NULLIF("user"."user", ''), forward.user_name) AS user_name, forward.name, forward.tunnel_id, COALESCE(tunnel.name, '') AS tunnel_name, forward.remote_addr, COALESCE(NULLIF(forward.strategy, ''), 'round') AS strategy, forward.status, COALESCE(forward.pause_reason, '') AS pause_reason, forward.pause_pending, forward.inx`).
 		Joins("LEFT JOIN tunnel ON tunnel.id = forward.tunnel_id").
 		Joins(`LEFT JOIN "user" ON "user".id = forward.user_id`)
 	if userID != 0 {
@@ -39,19 +38,18 @@ func (r *Repository) ListNetworkForwards(userID int64) ([]model.NetworkForward, 
 	out := make([]model.NetworkForward, 0, len(rows))
 	for _, item := range rows {
 		out = append(out, model.NetworkForward{
-			ID:            item.ID,
-			UserID:        item.UserID,
-			UserName:      item.UserName,
-			Name:          item.Name,
-			TunnelID:      item.TunnelID,
-			TunnelName:    item.TunnelName,
-			RemoteAddr:    item.RemoteAddr,
-			Strategy:      item.Strategy,
-			Status:        item.Status,
-			PauseReason:   item.PauseReason,
-			PausePending:  item.PausePending,
-			ResumePending: item.ResumePending,
-			Inx:           item.Inx,
+			ID:           item.ID,
+			UserID:       item.UserID,
+			UserName:     item.UserName,
+			Name:         item.Name,
+			TunnelID:     item.TunnelID,
+			TunnelName:   item.TunnelName,
+			RemoteAddr:   item.RemoteAddr,
+			Strategy:     item.Strategy,
+			Status:       item.Status,
+			PauseReason:  item.PauseReason,
+			PausePending: item.PausePending,
+			Inx:          item.Inx,
 		})
 	}
 	return out, nil

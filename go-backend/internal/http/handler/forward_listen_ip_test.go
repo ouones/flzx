@@ -34,8 +34,7 @@ func TestTunnelListenOptions(t *testing.T) {
 	}
 	addTunnel := func(name, inIP string, entries ...int64) int64 {
 		if err := db.Exec(`
-			INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-			VALUES(?, 1.0, 1, 99999, ?, ?, 1, ?, 0)`, name, now, now, inIP).Error; err != nil {
+			INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,1,?,?,1,?,0)`, name, now, now, inIP).Error; err != nil {
 			t.Fatal(err)
 		}
 		var id int64

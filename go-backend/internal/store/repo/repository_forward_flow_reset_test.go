@@ -14,21 +14,15 @@ func TestResetForwardFlowOnlyUpdatesSelectedForward(t *testing.T) {
 
 	const originalUpdated int64 = 1000
 	if err := r.DB().Exec(`
-		INSERT INTO user(id, user, pwd, role_id, exp_time, flow, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-		VALUES(2, 'owner', 'pwd', 1, 0, 100, 700, 900, 0, 10, 1000, 1000, 1)
-	`).Error; err != nil {
+		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'owner','pwd',1,700,900,1000,1000,1)`).Error; err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
 	if err := r.DB().Exec(`
-		INSERT INTO tunnel(id, name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-		VALUES(1, 'tunnel', 1, 1, 1, 1000, 1000, 1, NULL, 0)
-	`).Error; err != nil {
+		INSERT INTO tunnel(id,name,type,created_time,updated_time,status,in_ip,inx) VALUES (1,'tunnel',1,1000,1000,1,NULL,0)`).Error; err != nil {
 		t.Fatalf("insert tunnel: %v", err)
 	}
 	if err := r.DB().Exec(`
-		INSERT INTO user_tunnel(id, user_id, tunnel_id, num, flow, in_flow, out_flow, flow_reset_time, exp_time, status)
-		VALUES(10, 2, 1, 10, 100, 500, 600, 0, 0, 1)
-	`).Error; err != nil {
+		INSERT INTO user_tunnel(id,user_id,tunnel_id,status) VALUES (10,2,1,1)`).Error; err != nil {
 		t.Fatalf("insert user tunnel: %v", err)
 	}
 	if err := r.DB().Exec(`
@@ -52,8 +46,6 @@ func TestResetForwardFlowOnlyUpdatesSelectedForward(t *testing.T) {
 	assertForwardFlowResetValue(t, r, "SELECT out_flow FROM forward WHERE id = 21", 444)
 	assertForwardFlowResetValue(t, r, "SELECT in_flow FROM user WHERE id = 2", 700)
 	assertForwardFlowResetValue(t, r, "SELECT out_flow FROM user WHERE id = 2", 900)
-	assertForwardFlowResetValue(t, r, "SELECT in_flow FROM user_tunnel WHERE id = 10", 500)
-	assertForwardFlowResetValue(t, r, "SELECT out_flow FROM user_tunnel WHERE id = 10", 600)
 }
 
 func TestResetForwardFlowRejectsUninitializedRepository(t *testing.T) {

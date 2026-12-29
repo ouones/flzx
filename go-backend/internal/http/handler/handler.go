@@ -49,23 +49,21 @@ type Handler struct {
 	wsServer  *ws.Server
 	geoDB     *geo.DB
 
-	quotaControlMu        sync.Mutex
-	forwardReplays        forwardReplayCache
-	forwardUpdates        sync.Map // forward ID -> struct{} while runtime changes can still roll back
-	forwardSaveVersion    atomic.Uint64
-	forwardPortMu         sync.Mutex
-	forwardCleanupMu      sync.Mutex
-	forwardLookup         func(string) ([]net.IP, error)
-	realmDNS              realmDNSCache
-	filterReports         sync.Map // node ID -> last protocol filter report
-	agentChecks           sync.Map // at most one pending upgrade health check per node
-	nodeLocksMu           sync.Mutex
-	nodeLocks             map[int64]*nodeLockEntry
-	reservedTunnelSlotsMu sync.Mutex
-	reservedTunnelSlots   map[userTunnelSlotKey]int64
-	reservedPortsMu       sync.Mutex
-	reservedPortSeq       uint64
-	reservedPorts         map[uint64]forwardPortReservation
+	quotaControlMu     sync.Mutex
+	forwardReplays     forwardReplayCache
+	forwardUpdates     sync.Map // forward ID -> struct{} while runtime changes can still roll back
+	forwardSaveVersion atomic.Uint64
+	forwardPortMu      sync.Mutex
+	forwardCleanupMu   sync.Mutex
+	forwardLookup      func(string) ([]net.IP, error)
+	realmDNS           realmDNSCache
+	filterReports      sync.Map // node ID -> last protocol filter report
+	agentChecks        sync.Map // at most one pending upgrade health check per node
+	nodeLocksMu        sync.Mutex
+	nodeLocks          map[int64]*nodeLockEntry
+	reservedPortsMu    sync.Mutex
+	reservedPortSeq    uint64
+	reservedPorts      map[uint64]forwardPortReservation
 
 	jobsMu      sync.Mutex
 	jobsCancel  context.CancelFunc
@@ -210,7 +208,6 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("/api/v1/user/create", h.userCreate)
 	mux.HandleFunc("/api/v1/user/update", h.userUpdate)
 	mux.HandleFunc("/api/v1/user/delete", h.userDelete)
-	mux.HandleFunc("/api/v1/user/reset", h.userResetFlow)
 	mux.HandleFunc("/api/v1/user/package", h.userPackage)
 	mux.HandleFunc("/api/v1/node/list", h.nodeList)
 	mux.HandleFunc("/api/v1/node/reset-flow", h.nodeResetFlow)
@@ -971,6 +968,16 @@ func decodeJSONWithLimit(body io.ReadCloser, out interface{}, maxBytes int64) er
 }
 
 func decodeJSONWithOptions(body io.ReadCloser, out interface{}, maxBytes int64, useNumber bool) error {
+	return decodeJSONBody(body, out, maxBytes, useNumber, true)
+}
+
+// decodeJSONLenient ignores removed legacy billing/quota fields that older
+// clients may still send to user and tunnel-grant mutations.
+func decodeJSONLenient(body io.ReadCloser, out interface{}) error {
+	return decodeJSONBody(body, out, defaultMaxJSONBodyBytes, false, false)
+}
+
+func decodeJSONBody(body io.ReadCloser, out interface{}, maxBytes int64, useNumber, strict bool) error {
 	if body == nil {
 		return io.EOF
 	}
@@ -986,7 +993,9 @@ func decodeJSONWithOptions(body io.ReadCloser, out interface{}, maxBytes int64, 
 		return errRequestBodyTooLarge
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
+	if strict {
+		decoder.DisallowUnknownFields()
+	}
 	if useNumber {
 		decoder.UseNumber()
 	}

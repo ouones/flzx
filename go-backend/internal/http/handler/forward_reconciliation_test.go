@@ -34,16 +34,11 @@ func setupPartialForward(t *testing.T, offlineFirst bool) (*cleanupAgent, time.T
 	if err := r.ReplaceForwardPorts(31, ports); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.DB().Model(&model.User{}).Where("id=2").Updates(map[string]any{
-		"flow_reset_at": now.AddDate(0, -1, 0).UnixMilli(), "flow_reset_time": 1, "flow_mib": 1, "in_flow": 1048576,
-	}).Error; err != nil {
-		t.Fatal(err)
-	}
 	return a, now
 }
 
 func TestForwardPausedRedeployOfflineEntryFirst(t *testing.T) {
-	for _, reason := range []string{model.ForwardPauseReasonManual, model.ForwardPauseReasonQuota} {
+	for _, reason := range []string{model.ForwardPauseReasonManual, model.ForwardPauseReasonDisabled} {
 		t.Run(reason, func(t *testing.T) {
 			a, now := setupPartialForward(t, true)
 			r := a.h.repo
@@ -61,7 +56,10 @@ func TestForwardPausedRedeployOfflineEntryFirst(t *testing.T) {
 			if len(cmds) != 1 || strings.Contains(string(cmds[0].Data), ":30001") {
 				t.Fatalf("online entry should render without paused forward: %+v", cmds)
 			}
-			if reason == model.ForwardPauseReasonQuota {
+			if reason == model.ForwardPauseReasonDisabled {
+				if err := r.DB().Model(&model.UserTunnel{}).Where("id = 51").Update("status", 0).Error; err != nil {
+					t.Fatal(err)
+				}
 				count := len(cmds)
 				a.h.retryPendingPauseForwards()
 				if len(a.commandsOfType("KernelApply")) == count {
@@ -72,62 +70,76 @@ func TestForwardPausedRedeployOfflineEntryFirst(t *testing.T) {
 	}
 }
 
-func TestForwardPartialPauseAndResumeReverseDirection(t *testing.T) {
-	a, now := setupPartialForward(t, false)
+func TestForwardPartialPauseReverseDirectionWithoutQuotaSideEffects(t *testing.T) {
+	a, _ := setupPartialForward(t, false)
 	h := a.h
-	assertPending := func(pause, resume int) {
+	assertPending := func(status, pause int) {
 		t.Helper()
 		f, err := h.getForwardRecord(31)
-		if err != nil || f.PausePending != pause || f.ResumePending != resume {
-			t.Fatalf("want pending pause=%d resume=%d, got %+v %v", pause, resume, f, err)
+		if err != nil || f.Status != status || f.PausePending != pause {
+			t.Fatalf("want status=%d pending pause=%d, got %+v %v", status, pause, f, err)
 		}
 	}
-	h.enforceUserForwardFlowLimit(2)
-	assertPending(1, 0)
+	if err := h.repo.DB().Model(&model.UserTunnel{}).Where("id = 51").Update("status", 0).Error; err != nil {
+		t.Fatal(err)
+	}
+	h.pauseUserForwardsOnTunnelWithReason(2, 0, model.ForwardPauseReasonDisabled)
+	assertPending(1, 1)
 	cmds := a.commandsOfType("KernelApply")
 	if len(cmds) == 0 || strings.Contains(string(cmds[len(cmds)-1].Data), ":30001") {
 		t.Fatalf("online entry not paused: %+v", cmds)
 	}
-	pauses := len(cmds)
-
-	h.runResetAndExpiryJob(now)
-	assertPending(0, 1)
-	cmds = a.commandsOfType("KernelApply")
-	if len(cmds) <= pauses || !strings.Contains(string(cmds[len(cmds)-1].Data), ":30001") {
-		t.Fatalf("online entry not resumed after reset: %+v", cmds)
-	}
-	resumedCount := len(cmds)
-
+	// Traffic updates never resume or pause a rule once quota controls are gone.
 	if err := h.repo.DB().Model(&model.User{}).Where("id=2").Update("in_flow", 1048576).Error; err != nil {
 		t.Fatal(err)
 	}
-	h.enforceUserForwardFlowLimit(2)
-	assertPending(1, 0)
-	cmds = a.commandsOfType("KernelApply")
-	if len(cmds) <= resumedCount || strings.Contains(string(cmds[len(cmds)-1].Data), ":30001") {
-		t.Fatalf("entry still active after exceeding quota again: %+v", cmds)
-	}
+	a.h.runResetAndExpiryJob(time.Now())
+	assertPending(1, 1)
 	// The offline entry is removed. The remaining entry can now confirm the pause.
 	if err := h.repo.ReplaceForwardPorts(31, []forwardPortReplaceEntry{{NodeID: 1, Port: 30001}}); err != nil {
 		t.Fatal(err)
 	}
 	h.retryPendingPauseForwards()
 	assertPending(0, 0)
-	if f, err := h.getForwardRecord(31); err != nil || f.Status != 0 || f.PauseReason != model.ForwardPauseReasonQuota {
+	if f, err := h.getForwardRecord(31); err != nil || f.PauseReason != model.ForwardPauseReasonDisabled {
 		t.Fatalf("pause not confirmed: %+v %v", f, err)
 	}
 }
 
-func TestForwardRealmOfflineResetKeepsPending(t *testing.T) {
-	a, now := setupPartialForward(t, false)
-	r := a.h.repo
-	if err := r.UpdateForwardStatusWithReason(31, 0, model.ForwardPauseReasonQuota, now.Add(-time.Hour).UnixMilli()); err != nil {
+func TestManualPauseStaysPausedAfterFlowResetAndResumeWorks(t *testing.T) {
+	a, _, _ := setupForwardReconciliation(t, nil)
+	h := a.h
+	now := time.Now()
+	if err := h.repo.SetManualForwardStatus(2, 31, 0, now.UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
-	a.h.runResetAndExpiryJob(now)
-	f, err := a.h.getForwardRecord(31)
-	if err != nil || f.Status != 0 || f.ResumePending != 1 || len(a.commandsOfType("KernelApply")) != 1 {
-		t.Fatalf("incomplete realm apply: %+v %v", f, err)
+	f, err := h.getForwardRecord(31)
+	if err != nil || f.Status != 0 || f.PauseReason != model.ForwardPauseReasonManual {
+		t.Fatalf("manual pause: %+v %v", f, err)
+	}
+	// Crossing old quota/expiry conditions has no effect on a running rule.
+	if err := h.repo.DB().Exec("UPDATE user SET in_flow = 1048576, out_flow = 1048576 WHERE id = 2").Error; err != nil {
+		t.Fatal(err)
+	}
+	h.runResetAndExpiryJob(now)
+	if err := h.repo.ResetForwardFlow(31, now.Add(time.Minute).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	f, err = h.getForwardRecord(31)
+	if err != nil || f.Status != 0 || f.PauseReason != model.ForwardPauseReasonManual {
+		t.Fatalf("manual pause changed after flow reset: %+v %v", f, err)
+	}
+	// Manual resume after explicit admin action works again.
+	if err := h.applyManualForwardStatusChange(f, 1, now.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	f, err = h.getForwardRecord(31)
+	if err != nil || f.Status != 1 || f.PauseReason != model.ForwardPauseReasonNone {
+		t.Fatalf("manual resume: %+v %v", f, err)
+	}
+	cmds := a.commandsOfType("KernelApply")
+	if len(cmds) == 0 || !strings.Contains(string(cmds[len(cmds)-1].Data), ":30001") {
+		t.Fatalf("resumed rule not rendered: %+v", cmds)
 	}
 }
 

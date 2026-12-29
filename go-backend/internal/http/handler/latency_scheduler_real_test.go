@@ -37,9 +37,7 @@ func TestLatencySchedulerUsesRealAuthorizedCatalogAndDefaultValidation(t *testin
 	})
 	nowMs := time.Now().UnixMilli()
 	if err := a.h.repo.DB().Exec(`
-		INSERT INTO tunnel(id, name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-		VALUES(50, 'lat-sched-tunnel', 1.0, 1, 1, ?, ?, 1, NULL, 0)
-	`, nowMs, nowMs).Error; err != nil {
+		INSERT INTO tunnel(id,name,type,created_time,updated_time,status,in_ip,inx) VALUES (50,'lat-sched-tunnel',1,?,?,1,NULL,0)`, nowMs, nowMs).Error; err != nil {
 		t.Fatalf("insert tunnel: %v", err)
 	}
 	if err := a.h.repo.DB().Exec(`INSERT INTO chain_tunnel(tunnel_id, chain_type, node_id, port, strategy, inx, protocol) VALUES(50, '1', 1, NULL, 'round', 1, '')`).Error; err != nil {
@@ -95,7 +93,7 @@ func TestLatencySchedulerUsesRealAuthorizedCatalogAndDefaultValidation(t *testin
 	}
 }
 
-func TestLatencySchedulerStopsForExhaustedQuotaAndResumesWithFreshResult(t *testing.T) {
+func TestLatencySchedulerIgnoresTrafficCountersForEligibleGrant(t *testing.T) {
 	var pings []latencySchedulerPingRequest
 	a := newCleanupAgentWithReply(t, func(command cleanupAgentCommand) ws.CommandResult {
 		if command.Type != "TcpPing" {
@@ -106,38 +104,27 @@ func TestLatencySchedulerStopsForExhaustedQuotaAndResumesWithFreshResult(t *test
 			t.Errorf("decode TcpPing: %v", err)
 		}
 		pings = append(pings, req)
-		return ws.CommandResult{
-			Success: true,
-			Data: map[string]interface{}{
-				"success": true, "averageTime": 6.5, "packetLoss": 0,
-			},
-		}
+		return ws.CommandResult{Success: true, Data: map[string]interface{}{"success": true, "averageTime": 6.5, "packetLoss": 0}}
 	})
 	nowMs := time.Now().UnixMilli()
 	if err := a.h.repo.DB().Exec(`
-		INSERT INTO user(id, user, pwd, role_id, exp_time, flow, flow_mib, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-		VALUES(2, 'lat_quota_user', 'unused', 1, 2727251700000, 0, 1, 1048576, 0, 1, 100, ?, ?, 1)
-	`, nowMs, nowMs).Error; err != nil {
+		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'lat_user','unused',1,1048576,1048576,?,?,1)`, nowMs, nowMs).Error; err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
 	if err := a.h.repo.DB().Exec(`
-		INSERT INTO tunnel(id, name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-		VALUES(50, 'lat-quota-tunnel', 1.0, 1, 1, ?, ?, 1, NULL, 0)
-	`, nowMs, nowMs).Error; err != nil {
+		INSERT INTO tunnel(id,name,type,created_time,updated_time,status,in_ip,inx) VALUES (50,'lat-tunnel',1,?,?,1,NULL,0)`, nowMs, nowMs).Error; err != nil {
 		t.Fatalf("insert tunnel: %v", err)
 	}
 	if err := a.h.repo.DB().Exec(`INSERT INTO chain_tunnel(tunnel_id, chain_type, node_id, port, strategy, inx, protocol) VALUES(50, '1', 1, NULL, 'round', 1, '')`).Error; err != nil {
 		t.Fatalf("insert chain: %v", err)
 	}
 	if err := a.h.repo.DB().Exec(`
-		INSERT INTO user_tunnel(user_id, tunnel_id, num, flow, flow_mib, in_flow, out_flow, flow_reset_time, exp_time, status)
-		VALUES(2, 50, 10, 0, 0, 0, 0, 1, 2727251700000, 1)
-	`).Error; err != nil {
+		INSERT INTO user_tunnel(user_id,tunnel_id,status) VALUES (2,50,1)`).Error; err != nil {
 		t.Fatalf("insert grant: %v", err)
 	}
 	if err := a.h.repo.DB().Exec(`
 		INSERT INTO forward(id, user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
-		VALUES(60, 2, 'lat_quota_user', 'lat-quota-forward', 50, '203.0.113.5:443', 'round', 0, 0, ?, ?, 1, 0)
+		VALUES(60, 2, 'lat_user', 'lat-forward', 50, '203.0.113.5:443', 'round', 0, 0, ?, ?, 1, 0)
 	`, nowMs, nowMs).Error; err != nil {
 		t.Fatalf("insert forward: %v", err)
 	}
@@ -150,14 +137,18 @@ func TestLatencySchedulerStopsForExhaustedQuotaAndResumesWithFreshResult(t *test
 	svc.now = func() time.Time { return current }
 	key := latencyProbeKey{SourceNodeID: 1, TargetIP: "203.0.113.5", TargetPort: 443, Protocol: "tcp"}
 	offset := key.stableOffset(180 * time.Second)
-
 	svc.tick(context.Background(), current)
 	waitLatencyIdle(t, svc)
 	current = current.Add(offset)
 	svc.tick(context.Background(), current)
 	waitLatencyIdle(t, svc)
-	if len(pings) != 0 {
-		t.Fatalf("exhausted quota auto-dispatched %d probes", len(pings))
+	if len(pings) != 1 {
+		t.Fatalf("expected one auto probe despite legacy traffic totals, got %d", len(pings))
+	}
+
+	// Disabling the grant pauses latency eligibility.
+	if err := a.h.repo.DB().Exec(`UPDATE user_tunnel SET status = 0 WHERE user_id = 2 AND tunnel_id = 50`).Error; err != nil {
+		t.Fatal(err)
 	}
 	snap, err := a.h.buildNetworkSnapshot(2, 1, nil)
 	if err != nil {
@@ -165,29 +156,6 @@ func TestLatencySchedulerStopsForExhaustedQuotaAndResumesWithFreshResult(t *test
 	}
 	a.h.applyLatencyResults(&snap, current)
 	if len(snap.Segments) != 1 || snap.Results[snap.Segments[0].ID].Status != "paused" {
-		t.Fatalf("quota-exhausted snapshot must be paused: %+v", snap.Results)
-	}
-
-	// Resetting usage allows a fresh scheduled result on the next due cycle.
-	if err := a.h.repo.DB().Exec(`UPDATE user SET in_flow = 0, out_flow = 0 WHERE id = 2`).Error; err != nil {
-		t.Fatalf("reset quota: %v", err)
-	}
-	current = current.Add(10 * time.Second)
-	svc.tick(context.Background(), current)
-	waitLatencyIdle(t, svc)
-	current = current.Add(offset)
-	svc.tick(context.Background(), current)
-	waitLatencyIdle(t, svc)
-	if len(pings) != 1 {
-		t.Fatalf("expected one auto probe after quota reset, got %d", len(pings))
-	}
-	snap, err = a.h.buildNetworkSnapshot(2, 1, nil)
-	if err != nil {
-		t.Fatalf("snapshot after reset: %v", err)
-	}
-	a.h.applyLatencyResults(&snap, current)
-	result := snap.Results[snap.Segments[0].ID]
-	if result.Status != "ok" || result.LatencyMs == nil || *result.LatencyMs != 6.5 {
-		t.Fatalf("expected fresh ok result after quota reset, got %+v", result)
+		t.Fatalf("disabled-grant snapshot must be paused: %+v", snap.Results)
 	}
 }

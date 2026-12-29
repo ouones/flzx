@@ -3,7 +3,6 @@ import type {
   SensorDescriptor,
   SensorOptions,
 } from "@dnd-kit/core";
-import type { UserPackageApiData } from "@/api";
 import type {
   Forward,
   ForwardGroupCollapsedMap,
@@ -17,7 +16,7 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable";
 
-import { formatDate, ListGroup, ListRow } from "@/components/page-kit";
+import { ListGroup, ListRow } from "@/components/page-kit";
 import { useI18n } from "@/i18n";
 import { hasMultipleAddresses } from "@/pages/forward/address";
 import { InlineAddress } from "@/pages/forward/address-flags";
@@ -36,7 +35,6 @@ import {
 import { Checkbox } from "@/shadcn-bridge/heroui/checkbox";
 import { Chip } from "@/shadcn-bridge/heroui/chip";
 import { Switch } from "@/shadcn-bridge/heroui/switch";
-import { formatTraffic } from "@/utils/traffic";
 import { formatTrafficFlow } from "@/utils/traffic-scope";
 
 export const getStatusDisplay = (status: number) => {
@@ -99,10 +97,7 @@ function ForwardSortableListRow({
 }: ForwardRowRenderProps) {
   const statusDisplay = getStatusDisplay(forward.status);
   const canToggle = forward.status === 1 || forward.status === 0;
-  const traffic = getForwardFlowText(
-    forward.rawInFlow ?? forward.inFlow,
-    forward.rawOutFlow ?? forward.outFlow,
-  );
+  const traffic = getForwardFlowText(forward.inFlow, forward.outFlow);
 
   return (
     <SortableForwardRow id={forward.id}>
@@ -195,61 +190,6 @@ function ForwardSortableListRow({
         />
       )}
     </SortableForwardRow>
-  );
-}
-
-export function ForwardQuotaBanner({
-  forwardCount,
-  userQuota,
-}: {
-  forwardCount: number;
-  userQuota: NonNullable<UserPackageApiData["userInfo"]>;
-}) {
-  const { t: tr } = useI18n();
-
-  return (
-    <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-content1 px-4 py-3 text-[0.8125rem] text-default-600 shadow-panel">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-        <span>
-          {tr("中转流量：")}
-          <strong className="text-foreground">
-            {formatTraffic(userQuota.inFlow + userQuota.outFlow)}
-          </strong>{" "}
-          /{" "}
-          {userQuota.flowLimitBytes > 0
-            ? formatTraffic(userQuota.flowLimitBytes)
-            : tr("不限")}
-        </span>
-        <span>
-          {tr("规则数：")}
-          <strong className="text-foreground">{forwardCount}</strong> /{" "}
-          {userQuota.num > 0 ? userQuota.num : tr("不限")}
-        </span>
-        <span>
-          {tr("到期：")}
-          {userQuota.expTime > 0
-            ? formatDate(userQuota.expTime)
-            : tr("永不过期")}
-        </span>
-        {userQuota.flowResetTime > 0 && (
-          <span>
-            {tr("每月 {day} 号重置", { day: userQuota.flowResetTime })}
-          </span>
-        )}
-      </div>
-      <div className="flex items-center gap-1.5 empty:hidden">
-        {userQuota.expired && (
-          <Chip color="danger" size="sm" variant="flat">
-            {tr("已到期")}
-          </Chip>
-        )}
-        {userQuota.overQuota && (
-          <Chip color="warning" size="sm" variant="flat">
-            {tr("流量已用完")}
-          </Chip>
-        )}
-      </div>
-    </div>
   );
 }
 
@@ -367,10 +307,7 @@ export function ForwardTableView({
                   />
                 </td>
                 <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-foreground">
-                  {getForwardFlowText(
-                    forward.rawInFlow ?? forward.inFlow,
-                    forward.rawOutFlow ?? forward.outFlow,
-                  )}
+                  {getForwardFlowText(forward.inFlow, forward.outFlow)}
                 </td>
                 {!selectMode && (
                   <td

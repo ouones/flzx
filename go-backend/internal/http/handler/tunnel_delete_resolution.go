@@ -542,7 +542,7 @@ func (h *Handler) planSingleTunnelDeleteForwardMigration(forward *forwardRecord,
 		}
 	}
 
-	if err := h.checkForwardMigrationOwner(h.repo, forward, targetTunnelID, planned); err != nil {
+	if err := h.checkForwardMigrationOwner(h.repo, forward, targetTunnelID); err != nil {
 		return tunnelForwardMigrationPlan{}, err
 	}
 	for _, nodeID := range targetEntryNodes {
@@ -615,7 +615,7 @@ func (h *Handler) applyTunnelDeleteForwardMigration(plan *tunnelForwardMigration
 	plan.oldLabels = oldLabels
 	warnings, err := h.deployForwardChange(plan.forward, plan.oldPorts, plan.keptNodeIDs, plan.removedNodeIDs)
 	if err != nil {
-		err = errors.Join(err, h.rollbackForwardMutationWithRelease(plan.forward, plan.oldPorts, oldLinks, oldLabels, nil, nil))
+		err = errors.Join(err, h.rollbackForwardMutationWithRelease(plan.forward, plan.oldPorts, oldLinks, oldLabels, nil))
 	}
 	return warnings, err
 }
@@ -624,7 +624,7 @@ func (h *Handler) rollbackTunnelForwardMigrationPlans(plans []tunnelForwardMigra
 	var failures []error
 	for i := len(plans) - 1; i >= 0; i-- {
 		plan := plans[i]
-		if err := h.rollbackForwardMutationWithRelease(plan.forward, plan.oldPorts, plan.oldLinks, plan.oldLabels, nil, nil); err != nil {
+		if err := h.rollbackForwardMutationWithRelease(plan.forward, plan.oldPorts, plan.oldLinks, plan.oldLabels, nil); err != nil {
 			failures = append(failures, fmt.Errorf("转发 %d 回滚失败: %w", plan.forward.ID, err))
 		}
 	}

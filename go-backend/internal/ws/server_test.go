@@ -270,7 +270,7 @@ func TestRealtimeRejectsNonAdminSession(t *testing.T) {
 	}
 	defer r.Close()
 	now := time.Now()
-	id, err := r.CreateUser("viewer", "unused", 1, now.Add(time.Hour).UnixMilli(), 1, 1, 1, 1, now.UnixMilli())
+	id, err := r.CreateUser("viewer", "unused", 1, 1, now.UnixMilli())
 	if err != nil {
 		t.Fatal(err)
 	}

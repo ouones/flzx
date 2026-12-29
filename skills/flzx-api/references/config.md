@@ -49,7 +49,6 @@
 | `nodeRecovery` | 离线满 2 分钟后恢复，可独立于离线提醒开启 |
 | `trafficAbnormal` | 在线服务器持续出现计量异常满 5 分钟 |
 | `realmFailure` | 应运行的 Realm 自动重试后仍连续上报运行失败 |
-| `quotaExhausted` | 用户总配额或隧道配额耗尽，主控新触发转发暂停 |
 
 `get` 返回 `dailyReport`，`save` 可一并提交完整对象。整个字段省略时保留现有日报设置。
 

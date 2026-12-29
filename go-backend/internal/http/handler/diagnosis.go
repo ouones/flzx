@@ -198,7 +198,7 @@ func (h *Handler) prepareForwardDiagnosisRequest(r *http.Request, forwardID int6
 		if tunnel.Status != 1 {
 			return nil, newDiagnosisClientError("隧道已禁用，无法诊断转发")
 		}
-		if qErr := h.checkUserForwardActionAllowed(actorUserID, actorRole, forward.TunnelID, "诊断"); qErr != nil {
+		if qErr := h.checkForwardActionAllowed(actorUserID, actorRole, forward.TunnelID, "诊断"); qErr != nil {
 			return nil, qErr
 		}
 	}

@@ -120,7 +120,7 @@ func TestConfigGetAllowsSensitiveKeysForAdmin(t *testing.T) {
 
 func TestConfigGetRejectsOrdinaryUserSession(t *testing.T) {
 	router, r := setupConfigAccessTestRouter(t)
-	if _, err := r.CreateUser("bob", "hashed", 1, 0, 100, 1, 10, 1, 1); err != nil {
+	if _, err := r.CreateUser("bob", "hashed", 1, 1, 1); err != nil {
 		t.Fatalf("create bob: %v", err)
 	}
 	bob, err := r.GetUserByUsername("bob")

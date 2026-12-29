@@ -158,38 +158,6 @@ func TestOpenCreatesOnlyCoreSQLiteTables(t *testing.T) {
 	}
 }
 
-func TestTelegramReportMigrationPreservesChannel(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "telegram-upgrade.db")
-	r, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Simulate an existing v12 channel without report and operational alert fields.
-	if err := r.DB().Exec("INSERT INTO telegram_settings(id,revision,enabled,chat_id,encrypted_token,success) VALUES(1,9,1,'-10',X'010203',1)").Error; err != nil {
-		t.Fatal(err)
-	}
-	for _, column := range []string{"daily_report", "report_from", "report_day", "alerts", "incidents"} {
-		if err := r.DB().Exec("ALTER TABLE telegram_settings DROP COLUMN " + column).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	r.Close()
-	r, err = Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	c, err := r.TelegramSettings()
-	if err != nil || c.Revision != 9 || !c.Enabled || !c.Success || c.ChatID != "-10" || !slices.Equal(c.EncryptedToken, []byte{1, 2, 3}) ||
-		c.DailyReport.Enabled || c.DailyReport.Time != "08:00" || c.DailyReport.Limit != 5 ||
-		c.Alerts != (model.TelegramAlerts{}) || len(c.Incidents) != 0 {
-		t.Fatalf("upgrade failed: %+v %v", c, err)
-	}
-	if ok, err := r.ClaimTelegramReport(8, "2026-12-26"); ok || err != nil {
-		t.Fatal("claimed outdated revision", err)
-	}
-}
-
 func TestOpenRestartsCurrentSchemaAndRejectsDifferentVersion(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "restart.db")
 	r, err := Open(dbPath)
@@ -224,40 +192,6 @@ func TestOpenRestartsCurrentSchemaAndRejectsDifferentVersion(t *testing.T) {
 	}
 }
 
-func TestUpgradeV12NodeProtocolBlock(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "filter.db")
-	r, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	n := model.Node{Name: "existing", ServerIP: "192.0.2.1", Secret: "fixture", Port: "10000"}
-	if err := r.DB().Create(&n).Error; err != nil {
-		t.Fatal(err)
-	}
-	for _, col := range []string{"block_http", "block_tls", "block_socks"} {
-		if err := r.DB().Exec("ALTER TABLE node DROP COLUMN " + col).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	r.Close()
-	for i := 0; i < 2; i++ {
-		r, err = Open(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer r.Close()
-		got, err := r.GetNodeByID(n.ID)
-		if err != nil || got == nil || got.Name != n.Name || got.BlockHTTP || got.BlockTLS || got.BlockSOCKS != (i == 1) {
-			t.Fatalf("open %d: %+v %v", i, got, err)
-		}
-		if err := r.DB().Model(&n).Update("block_socks", true).Error; err != nil {
-			t.Fatal(err)
-		}
-		r.Close()
-	}
-}
-
 func TestGetUsedPortsOnNodeAsMapIncludesForwardPorts(t *testing.T) {
 	r, err := Open(filepath.Join(t.TempDir(), "used-ports.db"))
 	if err != nil {
@@ -284,95 +218,6 @@ func TestGetUsedPortsOnNodeAsMapIncludesForwardPorts(t *testing.T) {
 	}
 }
 
-func TestUpgradeV11WithBusinessRowsAndRevokedSessions(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "upgrade.db")
-	r, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	db := r.DB()
-	if err := db.Create(&model.Forward{UserID: 1, UserName: "tester", Name: "saved", TunnelID: 3, RemoteAddr: "192.0.2.1:80", CreatedTime: 1, UpdatedTime: 1, Status: 1, RawInFlow: 42, InFlow: 84}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Migrator().DropTable(&model.RecoveryCode{}, &model.TOTPFactor{}, &model.BrowserSession{}); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Exec("UPDATE schema_version SET version=11").Error; err != nil {
-		t.Fatal(err)
-	}
-	r.Close()
-	r, err = Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	var f model.Forward
-	if err := r.DB().First(&f).Error; err != nil || f.Name != "saved" || f.InFlow != 84 || f.RawInFlow != 42 {
-		t.Fatal("forward or accounting data changed")
-	}
-	for _, table := range []any{&model.TOTPFactor{}, &model.RecoveryCode{}, &model.BrowserSession{}} {
-		if !r.DB().Migrator().HasTable(table) {
-			t.Fatalf("missing %T", table)
-		}
-	}
-	if err := r.DB().Create(&model.BrowserSession{Hash: "revoked", DeviceID: "test", UserID: 1}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := r.RevokeBrowserSession(1, "revoked", "", false); err != nil {
-		t.Fatal(err)
-	}
-	r.Close()
-	r, err = Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	var count int64
-	if err := r.DB().Model(&model.BrowserSession{}).Count(&count).Error; err != nil || count != 0 {
-		t.Fatal("revoked session survived restart")
-	}
-}
-
-func TestUpgradeV12NodeCountryOverride(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "country.db")
-	r, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	n := model.Node{Name: "existing", ServerIP: "192.0.2.1", Secret: "fixture", Port: "10000"}
-	if err := r.DB().Create(&n).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := r.DB().Exec("ALTER TABLE node DROP COLUMN country_override").Error; err != nil {
-		t.Fatal(err)
-	}
-	r.Close()
-
-	r, err = Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := r.GetNodeByID(n.ID)
-	if err != nil || got == nil || got.Name != n.Name || got.CountryOverride.Valid {
-		t.Fatalf("first upgrade: %+v err=%v", got, err)
-	}
-	if err := r.DB().Exec("UPDATE node SET country_override = ? WHERE id = ?", "HK", n.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	r.Close()
-
-	r, err = Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	got, err = r.GetNodeByID(n.ID)
-	if err != nil || got == nil || !got.CountryOverride.Valid || got.CountryOverride.String != "HK" {
-		t.Fatalf("reopen lost override: %+v err=%v", got, err)
-	}
-}
-
 func TestBackupRestorePreservesForwardNetworkData(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "live.db")
 	r, err := Open(path)
@@ -395,9 +240,7 @@ func TestBackupRestorePreservesForwardNetworkData(t *testing.T) {
 	}
 	f := model.Forward{
 		UserID: 1, UserName: "admin_user", Name: "restored-forward", TunnelID: 1,
-		RemoteAddr: "198.51.100.8:22001", Strategy: "round", InFlow: 120, OutFlow: 80,
-		RawInFlow: 200, RawOutFlow: 160, CreatedTime: 1, UpdatedTime: 1, Status: 1,
-	}
+		RemoteAddr: "198.51.100.8:22001", Strategy: "round", InFlow: 120, OutFlow: 80, CreatedTime: 1, UpdatedTime: 1, Status: 1}
 	if err := r.DB().Create(&f).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -437,8 +280,7 @@ func TestBackupRestorePreservesForwardNetworkData(t *testing.T) {
 		}
 		var gotForward model.Forward
 		if err := r.DB().First(&gotForward, f.ID).Error; err != nil ||
-			gotForward.InFlow != 120 || gotForward.OutFlow != 80 ||
-			gotForward.RawInFlow != 200 || gotForward.RawOutFlow != 160 {
+			gotForward.InFlow != 120 || gotForward.OutFlow != 80 {
 			t.Fatalf("reopen %s lost forward accounting: %+v err=%v", reopened, gotForward, err)
 		}
 		auto, interval, err := r.GetLatencySettings()
@@ -451,53 +293,51 @@ func TestBackupRestorePreservesForwardNetworkData(t *testing.T) {
 	}
 }
 
-func TestV12AddsTrafficScopeColumnsAndHistoryTable(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "traffic-upgrade.db")
+func TestOpenRejectsV12DatabaseIntactAndFreshSchemaDropsBillingColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v12.db")
 	r, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := r.DB().Exec(`INSERT INTO forward(id, user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, raw_in_flow, raw_out_flow, created_time, updated_time, status, inx) VALUES(20, 1, 'admin', 'existing', 1, '192.0.2.1:80', 'round', 99, 88, 99, 88, 1, 1, 1, 0)`).Error; err != nil {
+	if err := r.DB().Exec("UPDATE schema_version SET version = 12").Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := r.DB().Exec(`INSERT INTO tunnel(id, name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx) VALUES(1, 't', 1, 1, 1, 1, 1, 1, NULL, 0)`).Error; err != nil {
+	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.DB().Exec(`INSERT INTO node(id, name, secret, server_ip, port, tcp_listen_addr, udp_listen_addr, created_time, updated_time, status) VALUES(1, 'n', 's', '198.51.100.1', '1000-2000', '[::]', '[::]', 1, 1, 1)`).Error; err != nil {
-		t.Fatal(err)
-	}
-	for _, statement := range []string{
-		`ALTER TABLE tunnel DROP COLUMN in_flow`,
-		`ALTER TABLE tunnel DROP COLUMN out_flow`,
-		`ALTER TABLE node DROP COLUMN in_flow`,
-		`ALTER TABLE node DROP COLUMN out_flow`,
-		`DROP TABLE traffic_flow`,
-	} {
-		if err := r.DB().Exec(statement).Error; err != nil {
-			t.Fatalf("simulate v12 before traffic scope: %v", err)
+	if other, err := Open(path); !errors.Is(err, ErrIncompatibleSchema) {
+		if other != nil {
+			_ = other.Close()
 		}
+		t.Fatalf("v12 database opened or migrated: %v", err)
 	}
-	_ = r.Close()
-
-	r, err = Open(path)
+	// Fresh deployment has real traffic columns and none of the removed billing/quota columns.
+	fresh, err := Open(filepath.Join(t.TempDir(), "fresh.db"))
 	if err != nil {
-		t.Fatalf("upgrade open: %v", err)
+		t.Fatal(err)
 	}
-	defer r.Close()
-	if !r.DB().Migrator().HasTable(&model.TrafficFlow{}) {
-		t.Fatal("traffic_flow table missing after upgrade")
-	}
-	for _, table := range []any{&model.Tunnel{}, &model.Node{}} {
-		if !r.DB().Migrator().HasColumn(table, "InFlow") || !r.DB().Migrator().HasColumn(table, "OutFlow") {
-			t.Fatalf("missing real traffic columns on %T", table)
+	defer fresh.Close()
+	for _, col := range []string{"in_flow", "out_flow"} {
+		for _, table := range []any{&model.Forward{}, &model.Tunnel{}, &model.Node{}} {
+			if !fresh.DB().Migrator().HasColumn(table, col) {
+				t.Fatalf("fresh schema missing %s on %T", col, table)
+			}
 		}
 	}
-	var f model.Forward
-	if err := r.DB().First(&f, 20).Error; err != nil || f.InFlow != 99 || f.RawInFlow != 99 {
-		t.Fatalf("upgrade changed existing forward traffic: %+v err=%v", f, err)
-	}
-	var t1 model.Tunnel
-	if err := r.DB().First(&t1, 1).Error; err != nil || t1.InFlow != 0 || t1.OutFlow != 0 {
-		t.Fatalf("new tunnel traffic columns should start at zero: %+v err=%v", t1, err)
+	for _, check := range []struct {
+		table any
+		cols  []string
+	}{
+		{&model.Tunnel{}, []string{"traffic_ratio", "flow"}},
+		{&model.User{}, []string{"exp_time", "flow", "flow_mib", "flow_reset_time", "flow_reset_at", "num"}},
+		{&model.UserTunnel{}, []string{"num", "flow", "flow_mib", "in_flow", "out_flow", "flow_reset_time", "flow_reset_at", "exp_time"}},
+		{&model.Forward{}, []string{"raw_in_flow", "raw_out_flow", "resume_pending"}},
+		{&model.PendingForwardCleanup{}, []string{"previous_user_tunnel_id", "previous_traffic_ratio", "previous_tunnel_flow"}},
+	} {
+		for _, col := range check.cols {
+			if fresh.DB().Migrator().HasColumn(check.table, col) {
+				t.Fatalf("fresh schema still has removed column %s on %T", col, check.table)
+			}
+		}
 	}
 }

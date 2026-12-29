@@ -12,7 +12,6 @@ import (
 	"go-backend/internal/auth"
 	"go-backend/internal/authtest"
 	"go-backend/internal/http/response"
-	"go-backend/internal/store/model"
 	"go-backend/internal/store/repo"
 )
 
@@ -65,31 +64,6 @@ func postWithSession(t *testing.T, router http.Handler, token, path string, body
 	return out, ""
 }
 
-func TestUserAndTunnelFlowLimit(t *testing.T) {
-	if isUserForwardFlowExceeded(nil) || isUserTunnelFlowExceeded(nil) {
-		t.Fatal("missing records must not report a quota overrun")
-	}
-	if isUserForwardFlowExceeded(&model.User{RoleID: 0, FlowMiB: 1, InFlow: 2 * mibBytes}) {
-		t.Fatal("administrator should be exempt from user quota")
-	}
-	for _, tc := range []struct {
-		gib, mib, used int64
-		exceeded       bool
-	}{
-		{0, 0, gibBytes, false},
-		{1, 0, gibBytes - 1, false},
-		{1, 0, gibBytes, true},
-		{1, 2, 2*mibBytes - 1, false},
-		{1, 2, 2 * mibBytes, true},
-	} {
-		user := &model.User{RoleID: 1, Flow: tc.gib, FlowMiB: tc.mib, InFlow: 1, OutFlow: tc.used - 1}
-		grant := &model.UserTunnel{Flow: tc.gib, FlowMiB: tc.mib, InFlow: 1, OutFlow: tc.used - 1}
-		if isUserForwardFlowExceeded(user) != tc.exceeded || isUserTunnelFlowExceeded(grant) != tc.exceeded {
-			t.Errorf("unexpected quota result for %+v", tc)
-		}
-	}
-}
-
 func TestMultiUserCRUDAndAccessControl(t *testing.T) {
 	router, _, r, secret := setupUsersTestRouter(t)
 	adminToken, err := authtest.Session(r, 1, secret)
@@ -99,7 +73,7 @@ func TestMultiUserCRUDAndAccessControl(t *testing.T) {
 
 	// Seed a tunnel.
 	now := time.Now().UnixMilli()
-	if err := r.DB().Exec(`INSERT INTO tunnel(name, type, flow, status, created_time, updated_time, inx) VALUES('T1', 1, 1, 1, ?, ?, 1)`, now, now).Error; err != nil {
+	if err := r.DB().Exec(`INSERT INTO tunnel(name,type,status,created_time,updated_time,inx) VALUES ('T1',1,1,?,?,1)`, now, now).Error; err != nil {
 		t.Fatalf("seed tunnel: %v", err)
 	}
 	tunnelID := mustLastInsertID(t, r, "tunnel")
@@ -145,30 +119,23 @@ func TestMultiUserCRUDAndAccessControl(t *testing.T) {
 	}
 }
 
-func TestUserQuotaExpiryAndAutoResumeOnReset(t *testing.T) {
+func TestUserLegacyQuotaAndExpiryFieldsAreIgnored(t *testing.T) {
 	router, h, r, secret := setupUsersTestRouter(t)
 	adminToken, err := authtest.Session(r, 1, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
-
 	now := time.Now().UnixMilli()
-	if err := r.DB().Exec(`INSERT INTO tunnel(name, type, flow, status, created_time, updated_time, inx) VALUES('T1', 1, 1, 1, ?, ?, 1)`, now, now).Error; err != nil {
+	if err := r.DB().Exec(`INSERT INTO tunnel(name,type,status,created_time,updated_time,inx) VALUES ('T1',1,1,?,?,1)`, now, now).Error; err != nil {
 		t.Fatalf("seed tunnel: %v", err)
 	}
 	tunnelID := mustLastInsertID(t, r, "tunnel")
 
-	// Create user bob with 10 MiB limit and max 1 rule.
+	// Creating a user accepts legacy quota/expiry fields but stores none of them.
 	if out := postJSON(t, router, adminToken, "/api/v1/user/create", map[string]interface{}{
-		"user":          "bob",
-		"pwd":           "secret123",
-		"status":        1,
-		"expTime":       0,
-		"flow":          0,
-		"flowMiB":       10,
-		"flowResetTime": 1,
-		"num":           1,
-		"tunnelIds":     []int64{tunnelID},
+		"user": "bob", "pwd": "secret123", "status": 1,
+		"expTime": now - 1000, "flow": 0, "flowMiB": 10, "flowResetTime": 1, "num": 1,
+		"tunnelIds": []int64{tunnelID},
 	}); out.Code != 0 {
 		t.Fatalf("create bob: %+v", out)
 	}
@@ -176,47 +143,43 @@ func TestUserQuotaExpiryAndAutoResumeOnReset(t *testing.T) {
 	if err != nil || bob == nil {
 		t.Fatalf("get bob: %v", err)
 	}
-
-	// Seed an active forward for bob.
 	if err := r.DB().Exec(`INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, status, created_time, updated_time, inx) VALUES(?, 'bob', 'F1', ?, '1.1.1.1:80', 'fifo', 1, ?, ?, 1)`, bob.ID, tunnelID, now, now).Error; err != nil {
 		t.Fatalf("seed forward: %v", err)
 	}
 	fwdID := mustLastInsertID(t, r, "forward")
 
-	// Rule count limit blocks creating a 2nd forward.
-	if err := h.checkUserForwardQuotaForCreate(bob.ID, 1, tunnelID); err == nil {
-		t.Fatal("expected rule count limit error")
+	// Legacy counters no longer cap creation, pause rules, or block resume.
+	if err := h.checkForwardCreateAllowed(bob.ID, 1, tunnelID); err != nil {
+		t.Fatalf("create should be allowed: %v", err)
 	}
-
-	// Push usage over 10 MiB -> enforceUserForwardFlowLimit pauses F1.
-	if err := r.DB().Model(&model.User{}).Where("id = ?", bob.ID).Updates(map[string]interface{}{
-		"in_flow":  6 * 1024 * 1024,
-		"out_flow": 5 * 1024 * 1024,
-	}).Error; err != nil {
-		t.Fatalf("update bob flow: %v", err)
-	}
-	h.enforceUserForwardFlowLimit(bob.ID)
-	if status := mustQueryInt(t, r, "SELECT status FROM forward WHERE id = ?", fwdID); status != 0 {
-		t.Fatalf("expected forward paused after over-quota, got status=%d", status)
-	}
-	if err := h.checkUserForwardQuotaForResume(bob.ID, 1, tunnelID); err == nil {
-		t.Fatal("expected resume blocked while over quota")
-	}
-
-	// Admin resets bob's flow -> paused forward auto-resumes!
-	if out := postJSON(t, router, adminToken, "/api/v1/user/reset", map[string]interface{}{"id": bob.ID}); out.Code != 0 {
-		t.Fatalf("reset flow failed: %+v", out)
-	}
-	if status := mustQueryInt(t, r, "SELECT status FROM forward WHERE id = ?", fwdID); status != 1 {
-		t.Fatalf("expected forward auto-resumed after flow reset, got status=%d", status)
-	}
-
-	// Expire bob -> runResetAndExpiryJob pauses F1.
-	if err := r.DB().Model(&model.User{}).Where("id = ?", bob.ID).Update("exp_time", now-1000).Error; err != nil {
-		t.Fatalf("expire bob: %v", err)
+	if err := r.DB().Exec("UPDATE user SET in_flow = 11534336, out_flow = 11534336 WHERE id = ?", bob.ID).Error; err != nil {
+		t.Fatal(err)
 	}
 	h.runResetAndExpiryJob(time.Now())
-	if status := mustQueryInt(t, r, "SELECT status FROM forward WHERE id = ?", fwdID); status != 0 {
-		t.Fatalf("expected forward paused after expiry, got status=%d", status)
+	if status := mustQueryInt(t, r, "SELECT status FROM forward WHERE id = ?", fwdID); status != 1 {
+		t.Fatalf("quota/expiry conditions paused forward: status=%d", status)
+	}
+	if err := h.checkForwardResumeAllowed(bob.ID, 1, tunnelID); err != nil {
+		t.Fatalf("resume should be allowed: %v", err)
+	}
+	// Legacy user/reset endpoint was removed.
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/user/reset", bytes.NewReader([]byte(`{"id":1}`)))
+	req.Header.Set("Content-Type", "application/json")
+	authtest.Browser(req, adminToken)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("removed user/reset endpoint status=%d", rec.Code)
+	}
+	// user/list does not expose quota/expiry controls.
+	listRes := postJSON(t, router, adminToken, "/api/v1/user/list", map[string]interface{}{})
+	if listRes.Code != 0 {
+		t.Fatalf("user/list failed: %+v", listRes)
+	}
+	item := listRes.Data.([]interface{})[0].(map[string]interface{})
+	for _, removed := range []string{"expTime", "flow", "flowMiB", "flowLimitBytes", "flowResetTime", "num", "overQuota", "expired"} {
+		if _, ok := item[removed]; ok {
+			t.Fatalf("user/list still exposes %s: %+v", removed, item)
+		}
 	}
 }

@@ -27,7 +27,7 @@ var (
 	kernelCommandTimeout      = 20 * time.Second
 	kernelStatusInterval      = 15 * time.Second
 	errUnconfirmedApply       = errors.New("节点未确认本次内核配置")
-	errSnapshotPending        = errors.New("切换快照尚未确认，保留原计费归属")
+	errSnapshotPending        = errors.New("切换快照尚未确认，保留原计数归属")
 	errKernelAlreadyConverged = errors.New("kernel already converged")
 )
 
@@ -527,7 +527,6 @@ func (h *Handler) pollNodeKernels(nodeID int64, reconnecting bool) {
 	if len(realmCounters) == 0 {
 		return
 	}
-	var batch flowUploadBatch
 	applied, err := h.repo.ApplyCounterSnapshot(nodeID, "kernel", sequence, status.Epoch, func(tx *repo.Repository) error {
 		// A concurrent Apply may have staged an uncommitted final snapshot
 		// while the status request was in flight. Never advance past it.
@@ -537,17 +536,14 @@ func (h *Handler) pollNodeKernels(nodeID int64, reconnecting bool) {
 			}
 			return errors.New("存在待结算的计量回执")
 		}
-		var err error
-		batch, err = (&Handler{repo: tx}).applyRealmCountersTx(nodeID, status.Epoch, realmCounters, time.UnixMilli(now))
+		_, err := (&Handler{repo: tx}).applyRealmCountersTx(nodeID, status.Epoch, realmCounters, time.UnixMilli(now))
 		return err
 	})
 	if err != nil {
 		log.Printf("realm traffic apply failed node_id=%d err=%v", nodeID, err)
 		return
 	}
-	if applied {
-		h.enforceFlowUploadBatch(nodeID, batch)
-	}
+	_ = applied
 }
 
 func (h *Handler) runKernelStatusLoop(ctx context.Context) {

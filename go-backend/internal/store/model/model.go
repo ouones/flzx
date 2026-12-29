@@ -14,14 +14,8 @@ type User struct {
 	User               string        `gorm:"column:user;type:varchar(100);not null"`
 	Pwd                string        `gorm:"type:varchar(100);not null"`
 	RoleID             int           `gorm:"column:role_id;not null"`
-	ExpTime            int64         `gorm:"column:exp_time;not null"`
-	Flow               int64         `gorm:"not null"`
-	FlowMiB            int64         `gorm:"column:flow_mib;not null;default:0"`
 	InFlow             int64         `gorm:"column:in_flow;not null;default:0"`
 	OutFlow            int64         `gorm:"column:out_flow;not null;default:0"`
-	FlowResetTime      int64         `gorm:"column:flow_reset_time;not null"`
-	FlowResetAt        int64         `gorm:"column:flow_reset_at;not null;default:0"`
-	Num                int           `gorm:"not null"`
 	CreatedTime        int64         `gorm:"column:created_time;not null"`
 	UpdatedTime        sql.NullInt64 `gorm:"column:updated_time"`
 	Status             int           `gorm:"not null"`
@@ -31,14 +25,11 @@ type User struct {
 
 func (User) TableName() string { return "user" }
 
-// Forward pause reasons distinguish manual user pauses from automatic quota,
-// expiry, or administrative disable pauses so monthly/manual resets only
-// auto-resume forwards paused due to quota exhaustion.
+// Forward pause reasons distinguish manual pauses from administrative disable
+// pauses. Manual pauses stay paused until an administrator resumes them.
 const (
 	ForwardPauseReasonNone     = ""
 	ForwardPauseReasonManual   = "manual"
-	ForwardPauseReasonQuota    = "quota"
-	ForwardPauseReasonExpired  = "expired"
 	ForwardPauseReasonDisabled = "disabled"
 )
 
@@ -53,14 +44,11 @@ type Forward struct {
 	Strategy             string `gorm:"type:varchar(100);not null;default:'round'"`
 	InFlow               int64  `gorm:"not null;default:0"`
 	OutFlow              int64  `gorm:"column:out_flow;not null;default:0"`
-	RawInFlow            int64  `gorm:"column:raw_in_flow;not null;default:0"`
-	RawOutFlow           int64  `gorm:"column:raw_out_flow;not null;default:0"`
 	CreatedTime          int64  `gorm:"column:created_time;not null"`
 	UpdatedTime          int64  `gorm:"column:updated_time;not null"`
 	Status               int    `gorm:"not null"`
 	PauseReason          string `gorm:"column:pause_reason;type:varchar(32);not null;default:''"`
 	PausePending         int    `gorm:"column:pause_pending;not null;default:0"`
-	ResumePending        int    `gorm:"column:resume_pending;not null;default:0"`
 	Inx                  int    `gorm:"not null;default:0"`
 	ProxyProtocol        int    `gorm:"column:proxy_protocol;not null;default:0"`
 	ProxyProtocolReceive int    `gorm:"column:proxy_protocol_receive;not null;default:0"`
@@ -77,11 +65,8 @@ type PendingForwardCleanup struct {
 	ForwardID int64
 	// Preserve prior ownership until the node confirms a migration or
 	// removal and its final counters have been committed.
-	PreviousUserID       int64
-	PreviousUserTunnelID int64
-	PreviousTunnelID     int64
-	PreviousTrafficRatio float64
-	PreviousTunnelFlow   int64
+	PreviousUserID   int64
+	PreviousTunnelID int64
 }
 
 func (PendingForwardCleanup) TableName() string { return "pending_forward_cleanup" }
@@ -285,9 +270,7 @@ func (TrafficFlow) TableName() string { return "traffic_flow" }
 type Tunnel struct {
 	ID           int64          `gorm:"primaryKey;autoIncrement"`
 	Name         string         `gorm:"type:varchar(100);not null"`
-	TrafficRatio float64        `gorm:"column:traffic_ratio;not null;default:1.0"`
 	Type         int            `gorm:"not null;default:1"`
-	Flow         int64          `gorm:"not null"`
 	CreatedTime  int64          `gorm:"column:created_time;not null"`
 	UpdatedTime  int64          `gorm:"column:updated_time;not null"`
 	Status       int            `gorm:"not null"`
@@ -315,18 +298,10 @@ type ChainTunnel struct {
 func (ChainTunnel) TableName() string { return "chain_tunnel" }
 
 type UserTunnel struct {
-	ID            int64 `gorm:"primaryKey;autoIncrement"`
-	UserID        int64 `gorm:"column:user_id;not null;uniqueIndex:idx_user_tunnel_unique"`
-	TunnelID      int64 `gorm:"column:tunnel_id;not null;uniqueIndex:idx_user_tunnel_unique"`
-	Num           int   `gorm:"not null"`
-	Flow          int64 `gorm:"not null"`
-	FlowMiB       int64 `gorm:"column:flow_mib;not null;default:0"`
-	InFlow        int64 `gorm:"column:in_flow;not null;default:0"`
-	OutFlow       int64 `gorm:"column:out_flow;not null;default:0"`
-	FlowResetTime int64 `gorm:"column:flow_reset_time;not null"`
-	FlowResetAt   int64 `gorm:"column:flow_reset_at;not null;default:0"`
-	ExpTime       int64 `gorm:"column:exp_time;not null"`
-	Status        int   `gorm:"not null"`
+	ID       int64 `gorm:"primaryKey;autoIncrement"`
+	UserID   int64 `gorm:"column:user_id;not null;uniqueIndex:idx_user_tunnel_unique"`
+	TunnelID int64 `gorm:"column:tunnel_id;not null;uniqueIndex:idx_user_tunnel_unique"`
+	Status   int   `gorm:"not null"`
 }
 
 func (UserTunnel) TableName() string { return "user_tunnel" }
@@ -362,7 +337,6 @@ type ForwardRecord struct {
 	Status               int
 	PauseReason          string
 	PausePending         int
-	ResumePending        int
 	ProxyProtocol        int
 	ProxyProtocolReceive int
 	ProxyProtocolSend    int
@@ -370,11 +344,9 @@ type ForwardRecord struct {
 
 // TunnelRecord is a minimal tunnel view used by control plane.
 type TunnelRecord struct {
-	ID           int64
-	Type         int
-	Status       int
-	Flow         int64
-	TrafficRatio float64
+	ID     int64
+	Type   int
+	Status int
 }
 
 // ForwardPortRecord is a forward port mapping used by control plane.
@@ -422,17 +394,9 @@ type ExpiredUserTunnel struct {
 
 // UserTunnelDetail is a joined view of user_tunnel + tunnel.
 type UserTunnelDetail struct {
-	ID            int64
-	UserID        int64
-	TunnelID      int64
-	TunnelName    string
-	Status        int
-	TunnelFlow    int
-	Flow          int64
-	FlowMiB       int64 `gorm:"column:flow_mib"`
-	InFlow        int64
-	OutFlow       int64
-	Num           int
-	FlowResetTime int64
-	ExpTime       int64
+	ID         int64
+	UserID     int64
+	TunnelID   int64
+	TunnelName string
+	Status     int
 }

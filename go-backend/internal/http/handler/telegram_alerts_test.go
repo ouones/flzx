@@ -178,8 +178,8 @@ func TestTelegramMeterAndRealmAlerts(t *testing.T) {
 }
 
 func TestTelegramAlertDeliveryAndDisable(t *testing.T) {
-	h, id := telegramAlertsFixture(t, model.TelegramAlerts{NodeOffline: true, QuotaExhausted: true})
-	tunnel := seedTunnelForNftables(t, h, "专线\nA", id)
+	h, id := telegramAlertsFixture(t, model.TelegramAlerts{NodeOffline: true})
+	_ = seedTunnelForNftables(t, h, "专线\nA", id)
 	sent := 0
 	h.telegram.transport = mockTelegram(func(r *http.Request) (*http.Response, error) {
 		var msg struct {
@@ -187,14 +187,14 @@ func TestTelegramAlertDeliveryAndDisable(t *testing.T) {
 			Text    string `json:"text"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&msg); err != nil || msg.TopicID != 4 ||
-			!strings.Contains(msg.Text, "用户流量耗尽") || !strings.Contains(msg.Text, "audit-admin") ||
-			!strings.Contains(msg.Text, "专线 A") || strings.Contains(msg.Text, mockBotKey) {
+			!strings.Contains(msg.Text, "服务器离线") || !strings.Contains(msg.Text, "audit-admin") {
 			t.Errorf("bad alert %v %+v", err, msg)
 		}
 		sent++
 		return tgReply(200, `{"ok":true}`), nil
 	})
-	h.notifyQuotaExhausted(1, tunnel)
+	cfg := h.telegram.active.Load()
+	h.telegram.enqueueAlert(telegramAlert{target: cfg, at: time.Now(), title: "服务器离线", detail: "服务器 audit-admin 已离线"})
 	if len(h.telegram.alerts) != 1 {
 		t.Fatal("expected one pending alert")
 	}
@@ -218,7 +218,6 @@ func TestTelegramAlertDeliveryAndDisable(t *testing.T) {
 		t.Fatal("disabling did not clear alert state")
 	}
 	h.deliverAlert(context.Background(), <-h.telegram.alerts)
-	h.notifyQuotaExhausted(1, 0)
 	h.checkTelegramNodes(now.Add(8*time.Minute), h.wsServer.IsNodeOnline)
 	expectAlerts(t, h)
 	if sent != 1 {

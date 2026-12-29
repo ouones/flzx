@@ -36,9 +36,7 @@ func TestValidateTunnelEntryPortConflictsForNewEntriesDoesNotBlockOnSQLiteTx(t *
 	}
 
 	if err := r.DB().Exec(`
-		INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, inx, ip_preference)
-		VALUES('sqlite-tunnel', 1, 1, 1, ?, ?, 1, 1, '')
-	`, now, now).Error; err != nil {
+		INSERT INTO tunnel(name,type,created_time,updated_time,status,inx,ip_preference) VALUES ('sqlite-tunnel',1,?,?,1,1,'')`, now, now).Error; err != nil {
 		t.Fatalf("insert tunnel: %v", err)
 	}
 	var tunnelID int64

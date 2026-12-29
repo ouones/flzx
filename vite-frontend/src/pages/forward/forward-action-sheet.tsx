@@ -167,8 +167,8 @@ export function ForwardActionSheet({
           "上传 / 下载",
           <TrafficAmounts
             key="traffic"
-            inFlow={forward.rawInFlow ?? forward.inFlow}
-            outFlow={forward.rawOutFlow ?? forward.outFlow}
+            inFlow={forward.inFlow}
+            outFlow={forward.outFlow}
           />,
         ],
         formatDate(forward.createdTime, true)

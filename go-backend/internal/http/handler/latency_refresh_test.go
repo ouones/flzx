@@ -22,21 +22,15 @@ func seedLatencyRefreshFixture(t *testing.T, h *Handler) (token string, segment 
 		t.Fatalf("insert node: %v", err)
 	}
 	if err := r.DB().Exec(`
-		INSERT INTO tunnel(id, name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-		VALUES(20, 'lat-tunnel', 1.0, 1, 1, ?, ?, 1, NULL, 0)
-	`, now, now).Error; err != nil {
+		INSERT INTO tunnel(id,name,type,created_time,updated_time,status,in_ip,inx) VALUES (20,'lat-tunnel',1,?,?,1,NULL,0)`, now, now).Error; err != nil {
 		t.Fatalf("insert tunnel: %v", err)
 	}
 	if err := r.DB().Exec(`
-		INSERT INTO forward(id, user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, pause_reason, pause_pending, resume_pending, inx)
-		VALUES(30, 1, 'admin_user', 'lat-forward', 20, '203.0.113.5:443', 'round', 0, 0, ?, ?, 1, '', 0, 0, 0)
-	`, now, now).Error; err != nil {
+		INSERT INTO forward(id,user_id,user_name,name,tunnel_id,remote_addr,strategy,in_flow,out_flow,created_time,updated_time,status,pause_reason,pause_pending,inx) VALUES (30,1,'admin_user','lat-forward',20,'203.0.113.5:443','round',0,0,?,?,1,'',0,0)`, now, now).Error; err != nil {
 		t.Fatalf("insert forward: %v", err)
 	}
 	if err := r.DB().Exec(`
-		INSERT INTO user(id, user, pwd, role_id, exp_time, flow, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-		VALUES(2, 'lat_user', '3c85cdebade1c51cf64ca9f3c09d182d', 1, 2727251700000, 99999, 0, 0, 1, 99999, ?, ?, 1)
-	`, now, now).Error; err != nil {
+		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'lat_user','3c85cdebade1c51cf64ca9f3c09d182d',1,0,0,?,?,1)`, now, now).Error; err != nil {
 		t.Fatalf("insert normal user: %v", err)
 	}
 	secret := "users-test-secret"

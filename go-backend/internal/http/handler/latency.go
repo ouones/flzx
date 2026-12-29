@@ -727,7 +727,6 @@ type latencyAutoRuntimeToken struct {
 	Status         int
 	PauseReason    string
 	PausePending   int
-	ResumePending  int
 	Ports          string
 	Protocol       string
 }
@@ -773,7 +772,6 @@ func (h *Handler) snapshotLatencyRuntime(seg latencySegment) (latencyAutoRuntime
 		Status:         forward.Status,
 		PauseReason:    forward.PauseReason,
 		PausePending:   forward.PausePending,
-		ResumePending:  forward.ResumePending,
 		Ports:          strings.Join(portParts, ";"),
 		Protocol:       protocol,
 	}, true
@@ -1119,7 +1117,7 @@ func (h *Handler) checkLatencySegmentEligibility(seg latencySegment, nowMs int64
 		}
 		grant = grantRow
 	}
-	return checkForwardRuntimeAccess(owner, grant, nowMs)
+	return checkForwardRuntimeAccess(owner, grant)
 }
 
 func (h *Handler) latencySegmentTargetCurrent(seg latencySegment) (bool, error) {

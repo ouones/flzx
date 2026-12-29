@@ -31,7 +31,6 @@ import { BatchActionResultModal } from "@/components/batch-action-result-modal";
 import { GeoAttribution } from "@/components/country";
 import { useVisiblePolling } from "@/hooks/use-visible-polling";
 import { Checkbox } from "@/shadcn-bridge/heroui/checkbox";
-import { Chip } from "@/shadcn-bridge/heroui/chip";
 import { Alert } from "@/shadcn-bridge/heroui/alert";
 import { Progress } from "@/shadcn-bridge/heroui/progress";
 import {
@@ -413,8 +412,6 @@ export default function TunnelPage() {
       name: tunnel.name,
       type: 1,
       inNodeId: tunnel.inNodeId || [],
-      flow: tunnel.flow,
-      trafficRatio: tunnel.trafficRatio,
       inIp: tunnel.inIp
         ? tunnel.inIp
             .split(",")
@@ -1397,19 +1394,6 @@ export default function TunnelPage() {
           (_key, first) => describeNodes(first.inNodeId),
         );
 
-  const renderTunnelBadges = (tunnel: Tunnel) => (
-    <>
-      <Chip
-        className="shrink-0 whitespace-nowrap"
-        color="default"
-        size="sm"
-        variant="flat"
-      >
-        {`${tunnel.flow === 2 ? tr("双向") : tr("单向")} · ${tunnel.trafficRatio ?? 1}x`}
-      </Chip>
-    </>
-  );
-
   const renderTunnelCard = (tunnel: Tunnel, listeners?: any) => {
     const selected = selectMode && selectedIds.has(tunnel.id);
     const activate = () =>
@@ -1491,17 +1475,12 @@ export default function TunnelPage() {
             />
           </div>
         </div>
-
-        <div className="flex flex-wrap items-center gap-1 border-t border-divider/70 pt-2">
-          {renderTunnelBadges(tunnel)}
-        </div>
       </div>
     );
   };
 
   const renderTunnelRow = (tunnel: Tunnel, listeners?: any) => (
     <ListRow
-      badges={renderTunnelBadges(tunnel)}
       meta={describeRoute(tunnel)}
       right={
         !isSearching &&
@@ -1691,7 +1670,6 @@ export default function TunnelPage() {
                 <th className="px-3 py-2.5 font-medium">{tr("隧道名称")}</th>
                 <th className="px-3 py-2.5 font-medium">{tr("入口服务器")}</th>
                 <th className="px-3 py-2.5 font-medium">{tr("累计流量")}</th>
-                <th className="px-3 py-2.5 font-medium">{tr("流量计费")}</th>
                 <th className="px-3 py-2.5 text-right font-medium">
                   {tr("状态")}
                 </th>
@@ -1749,11 +1727,6 @@ export default function TunnelPage() {
                         inFlow={tunnel.inFlow}
                         outFlow={tunnel.outFlow}
                       />
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <div className="flex flex-wrap gap-1">
-                        {renderTunnelBadges(tunnel)}
-                      </div>
                     </td>
                     <td className="whitespace-nowrap px-3 py-2.5 text-right text-default-500">
                       {tunnel.status === 1 ? tr("正常") : tr("不可用")}
@@ -1869,13 +1842,9 @@ export default function TunnelPage() {
         {sheetTunnel && (
           <div className="space-y-2 text-sm">
             {(
-              [
-                ["入口", listNodes(sheetTunnel.inNodeId)],
-                [
-                  "流量计费",
-                  `${sheetTunnel.flow === 2 ? tr("双向") : tr("单向")} · ${sheetTunnel.trafficRatio ?? 1}x`,
-                ],
-              ] as Array<[string, string]>
+              [["入口", listNodes(sheetTunnel.inNodeId)]] as Array<
+                [string, string]
+              >
             ).map(([k, v]) => (
               <div key={k} className="flex justify-between gap-3">
                 <span className="shrink-0 text-default-500">{k}</span>

@@ -59,9 +59,7 @@ func newTargetLabelContractFixture(t *testing.T) *targetLabelContractFixture {
 		name string
 	}{{2, "alice"}, {3, "bob"}} {
 		if err := f.repo.DB().Exec(`
-			INSERT INTO user(id, user, pwd, role_id, exp_time, flow, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-			VALUES(?, ?, '3c85cdebade1c51cf64ca9f3c09d182d', 1, 2727251700000, 99999, 0, 0, 1, 99999, ?, ?, 1)
-		`, user.id, user.name, now, now).Error; err != nil {
+			INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (?,?,'3c85cdebade1c51cf64ca9f3c09d182d',1,0,0,?,?,1)`, user.id, user.name, now, now).Error; err != nil {
 			t.Fatalf("insert user %s: %v", user.name, err)
 		}
 	}
@@ -73,9 +71,7 @@ func newTargetLabelContractFixture(t *testing.T) *targetLabelContractFixture {
 	}
 	f.nodeID = mustLastInsertID(t, f.repo, "node")
 	if err := f.repo.DB().Exec(`
-		INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-		VALUES('tunnel', 1.0, 1, 99999, ?, ?, 1, NULL, 0)
-	`, now, now).Error; err != nil {
+		INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES ('tunnel',1,?,?,1,NULL,0)`, now, now).Error; err != nil {
 		t.Fatalf("insert tunnel: %v", err)
 	}
 	f.tunnelID = mustLastInsertID(t, f.repo, "tunnel")
@@ -104,9 +100,7 @@ func (f *targetLabelContractFixture) addForward(userID int64, userName, name, re
 	f.t.Helper()
 	now := time.Now().UnixMilli()
 	if err := f.repo.DB().Exec(`
-		INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, raw_in_flow, raw_out_flow, created_time, updated_time, status, inx)
-		VALUES(?, ?, ?, ?, ?, 'round', 0, 0, 0, 0, ?, ?, 1, 0)
-	`, userID, userName, name, f.tunnelID, remoteAddr, now, now).Error; err != nil {
+		INSERT INTO forward(user_id,user_name,name,tunnel_id,remote_addr,strategy,in_flow,out_flow,created_time,updated_time,status,inx) VALUES (?,?,?,?,?,'round',0,0,?,?,1,0)`, userID, userName, name, f.tunnelID, remoteAddr, now, now).Error; err != nil {
 		f.t.Fatalf("insert forward %s: %v", name, err)
 	}
 	forwardID := mustLastInsertID(f.t, f.repo, name)

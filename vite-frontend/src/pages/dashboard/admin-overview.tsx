@@ -656,7 +656,7 @@ export function AdminOverview() {
                 data-testid="overview-traffic-scope-note"
               >
                 {t(
-                  "真实上传与下载流量：按节点采集的原始字节统计，不乘计费倍率，也不依赖用户结算。近 24 小时图表为全局范围，不受地图筛选影响。",
+                  "真实上传与下载流量：按节点采集的原始字节统计。近 24 小时图表为全局范围，不受地图筛选影响。",
                 )}
               </p>
             </div>

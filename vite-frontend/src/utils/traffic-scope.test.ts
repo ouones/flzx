@@ -22,8 +22,8 @@ test("each traffic scope has an explicit metering explanation", () => {
   assert.match(notes[1], /服务器/);
   assert.match(notes[2], /隧道/);
   assert.match(notes[3], /规则/);
-  assert.match(REAL_TRAFFIC_NOTE, /不乘计费倍率/);
-  assert.match(REAL_TRAFFIC_NOTE, /不依赖用户结算/);
+  assert.match(REAL_TRAFFIC_NOTE, /原始字节/);
+  assert.doesNotMatch(REAL_TRAFFIC_NOTE, /倍率|结算/);
 });
 
 test("scope requests omit id for global and require positive id otherwise", () => {

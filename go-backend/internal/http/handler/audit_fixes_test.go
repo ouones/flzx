@@ -575,8 +575,8 @@ func TestPauseAndResumeRuleCreditsPostResumeTraffic(t *testing.T) {
 	}
 }
 
-// Re-audit #4: Multiple quota-paused forwards sharing online + offline entries
-// must not overwrite each other on the online node during monthly reset resume.
+// Re-audit #4: Manually paused forwards stay paused across maintenance and
+// reconnect; maintenance never overwrites manual state.
 func TestMonthlyResetTwoPendingForwardsDoNotOverwriteEachOther(t *testing.T) {
 	a, now := setupPartialForward(t, false)
 	r := a.h.repo
@@ -590,23 +590,20 @@ func TestMonthlyResetTwoPendingForwardsDoNotOverwriteEachOther(t *testing.T) {
 		}
 	}
 	for _, id := range []int64{31, 32} {
-		if err := r.UpdateForwardStatusWithReason(id, 0, model.ForwardPauseReasonQuota, now.Add(-time.Hour).UnixMilli()); err != nil {
+		if err := r.UpdateForwardStatusWithReason(id, 0, model.ForwardPauseReasonManual, now.Add(-time.Hour).UnixMilli()); err != nil {
 			t.Fatal(err)
 		}
 	}
 
 	a.h.runResetAndExpiryJob(now)
-	cmds := a.commandsOfType("KernelApply")
-	if len(cmds) == 0 {
-		t.Fatal("missing online node KernelApply")
+	for _, id := range []int64{31, 32} {
+		f, err := r.GetForwardRecord(id)
+		if err != nil || f.Status != 0 || f.PauseReason != model.ForwardPauseReasonManual {
+			t.Fatalf("maintenance changed manual pause for %d: %+v %v", id, f, err)
+		}
 	}
-	pending, err := r.ListPendingResumeForwards()
-	if err != nil {
-		t.Fatal(err)
-	}
-	final := string(cmds[len(cmds)-1].Data)
-	if len(pending) != 2 || !strings.Contains(final, ":30001") || !strings.Contains(final, ":30002") {
-		t.Fatalf("online node missing a rule after monthly reset: pending=%d cmds=%d final=%s", len(pending), len(cmds), final)
+	if cmds := a.commandsOfType("KernelApply"); len(cmds) != 0 {
+		t.Fatalf("maintenance must not deploy paused rules: %+v", cmds)
 	}
 }
 

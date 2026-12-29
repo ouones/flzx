@@ -88,8 +88,6 @@ func (r *Repository) ResetForwardFlow(forwardID int64, now int64) error {
 		Updates(map[string]interface{}{
 			"in_flow":      0,
 			"out_flow":     0,
-			"raw_in_flow":  0,
-			"raw_out_flow": 0,
 			"updated_time": now,
 		}).Error
 }

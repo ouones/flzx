@@ -2,7 +2,7 @@ import type { TunnelApiItem, UserTunnelPermissionApiItem } from "@/api/types";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import toast from "react-hot-toast";
-import { Plus, RotateCcw, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 
 import {
   assignUserTunnel,
@@ -12,7 +12,6 @@ import {
   getUserList,
   getUserTunnelList,
   removeUserTunnel,
-  resetUserFlow,
   updateUser,
   updateUserTunnel,
   type UserApiItem,
@@ -25,10 +24,8 @@ import {
   ListRow,
   PageHeader,
   PageShell,
-  formatDate,
   type RowStatus,
 } from "@/components/page-kit";
-import { TrafficLimitField } from "@/components/traffic-limit-field";
 import { Button } from "@/shadcn-bridge/heroui/button";
 import { Chip } from "@/shadcn-bridge/heroui/chip";
 import { Input } from "@/shadcn-bridge/heroui/input";
@@ -43,24 +40,13 @@ import { Select, SelectItem } from "@/shadcn-bridge/heroui/select";
 import { Switch } from "@/shadcn-bridge/heroui/switch";
 import { useI18n } from "@/i18n";
 import { validateNewPassword } from "@/utils/password";
-import {
-  formatTraffic,
-  parseTrafficInput,
-  preferredTrafficUnit,
-  TRAFFIC_UNIT_MIB,
-  type TrafficUnit,
-} from "@/utils/traffic";
+import { formatTraffic } from "@/utils/traffic";
 
 interface UserFormState {
   id?: number;
   user: string;
   pwd: string;
   enabled: boolean;
-  flowInput: string;
-  flowUnit: TrafficUnit;
-  flowResetTime: string;
-  num: string;
-  expDate: string;
   tunnelIds: number[];
 }
 
@@ -76,11 +62,6 @@ interface UserTunnelFormState {
   id?: number;
   tunnelId: string;
   enabled: boolean;
-  flowInput: string;
-  flowUnit: TrafficUnit;
-  flowResetTime: string;
-  num: string;
-  expDate: string;
 }
 
 function emptyForm(): UserFormState {
@@ -88,11 +69,6 @@ function emptyForm(): UserFormState {
     user: "",
     pwd: "",
     enabled: true,
-    flowInput: "",
-    flowUnit: "GB",
-    flowResetTime: "0",
-    num: "0",
-    expDate: "",
     tunnelIds: [],
   };
 }
@@ -101,58 +77,13 @@ function emptyUserTunnelForm(): UserTunnelFormState {
   return {
     tunnelId: "",
     enabled: true,
-    flowInput: "",
-    flowUnit: "GB",
-    flowResetTime: "0",
-    num: "0",
-    expDate: "",
   };
-}
-
-function msToDateInput(ms: number): string {
-  if (!ms || ms <= 0) return "";
-  const d = new Date(ms);
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-
-  return `${y}-${m}-${day}`;
-}
-
-function dateInputToEndOfDayMs(val: string): number {
-  const s = val.trim();
-
-  if (!s) return 0;
-  const parts = s.split("-").map(Number);
-
-  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return 0;
-  const d = new Date(parts[0], parts[1] - 1, parts[2], 23, 59, 59, 999);
-
-  return d.getTime();
 }
 
 function userRowStatus(u: UserApiItem): RowStatus {
   if (u.status === 0) return "off";
-  if (u.expired || u.overQuota) return "bad";
-  if (u.flowLimitBytes > 0 && u.inFlow + u.outFlow >= u.flowLimitBytes * 0.9) {
-    return "warn";
-  }
 
   return "ok";
-}
-
-function resolvePermissionLimitBytes(ut: UserTunnelPermissionApiItem): number {
-  if (typeof ut.flowLimitBytes === "number" && ut.flowLimitBytes >= 0) {
-    return ut.flowLimitBytes;
-  }
-  if (ut.flowMiB && ut.flowMiB > 0) {
-    return ut.flowMiB * 1024 * 1024;
-  }
-  if (ut.flow && ut.flow > 0) {
-    return ut.flow * 1024 * 1024 * 1024;
-  }
-
-  return 0;
 }
 
 export default function UserPage() {
@@ -245,22 +176,11 @@ export default function UserPage() {
   };
 
   const openEdit = (u: UserApiItem) => {
-    const limitMiB = u.flowMiB > 0 ? u.flowMiB : u.flow > 0 ? u.flow * 1024 : 0;
-    const unit: TrafficUnit =
-      limitMiB > 0 ? preferredTrafficUnit(limitMiB) : "GB";
-    const flowInput =
-      limitMiB > 0 ? String(limitMiB / TRAFFIC_UNIT_MIB[unit]) : "";
-
     setForm({
       id: u.id,
       user: u.user,
       pwd: "",
       enabled: u.status === 1,
-      flowInput,
-      flowUnit: unit,
-      flowResetTime: String(u.flowResetTime || 0),
-      num: String(u.num || 0),
-      expDate: msToDateInput(u.expTime),
       tunnelIds: u.tunnelIds ?? [],
     });
     setSheetUser(null);
@@ -301,31 +221,11 @@ export default function UserPage() {
         return;
       }
     }
-    const resetDay = Math.max(0, Math.min(28, Number(form.flowResetTime) || 0));
-    const num = Math.max(0, Math.floor(Number(form.num) || 0));
-    let flowMiB = 0;
-
-    if (form.flowInput.trim() !== "") {
-      const parsed = parseTrafficInput(form.flowInput, form.flowUnit);
-
-      if (parsed === null || parsed < 0) {
-        toast.error(t("流量上限格式不正确"));
-
-        return;
-      }
-      flowMiB = Math.round(parsed);
-    }
-
     const payload = {
       id: form.id,
       user: username,
       pwd: form.pwd || undefined,
       status: form.enabled ? 1 : 0,
-      expTime: dateInputToEndOfDayMs(form.expDate),
-      flow: Math.floor(flowMiB / 1024),
-      flowMiB,
-      flowResetTime: resetDay,
-      num,
       tunnelIds: form.tunnelIds,
     };
 
@@ -350,23 +250,6 @@ export default function UserPage() {
     }
   };
 
-  const handleResetFlow = async (u: UserApiItem) => {
-    try {
-      const res = await resetUserFlow({ id: u.id, type: 1 });
-
-      if (res.code !== 0) {
-        toast.error(res.msg || t("重置流量失败"));
-
-        return;
-      }
-      toast.success(t("已重置中转流量，符合条件的转发已自动恢复"));
-      setSheetUser(null);
-      await loadAll();
-    } catch {
-      toast.error(t("重置流量失败"));
-    }
-  };
-
   const handleToggleStatus = async (u: UserApiItem) => {
     const nextStatus = u.status === 1 ? 0 : 1;
 
@@ -375,11 +258,6 @@ export default function UserPage() {
         id: u.id,
         user: u.user,
         status: nextStatus,
-        expTime: u.expTime,
-        flow: u.flow,
-        flowMiB: u.flowMiB,
-        flowResetTime: u.flowResetTime,
-        num: u.num,
       });
 
       if (res.code !== 0) {
@@ -387,7 +265,7 @@ export default function UserPage() {
 
         return;
       }
-      toast.success(nextStatus === 1 ? t("已启用") : t("已停用并暂停其转发"));
+      toast.success(nextStatus === 1 ? t("已启用") : t("已停用"));
       setSheetUser(null);
       await loadAll();
     } catch {
@@ -439,26 +317,10 @@ export default function UserPage() {
 
   const openEditTunnelForm = (ut: UserTunnelPermissionApiItem) => {
     if (!canChangePermission(ut.id)) return;
-    const limitMiB =
-      ut.flowMiB && ut.flowMiB > 0
-        ? ut.flowMiB
-        : ut.flow > 0
-          ? ut.flow * 1024
-          : 0;
-    const unit: TrafficUnit =
-      limitMiB > 0 ? preferredTrafficUnit(limitMiB) : "GB";
-    const flowInput =
-      limitMiB > 0 ? String(limitMiB / TRAFFIC_UNIT_MIB[unit]) : "";
-
     setPermForm({
       id: ut.id,
       tunnelId: String(ut.tunnelId),
       enabled: ut.status === 1,
-      flowInput,
-      flowUnit: unit,
-      flowResetTime: String(ut.flowResetTime || 0),
-      num: String(ut.num || 0),
-      expDate: msToDateInput(ut.expTime),
     });
     setPermFormOpen(true);
   };
@@ -508,30 +370,8 @@ export default function UserPage() {
 
       return;
     }
-    const resetDay = Math.max(
-      0,
-      Math.min(28, Number(permForm.flowResetTime) || 0),
-    );
-    const num = Math.max(0, Math.floor(Number(permForm.num) || 0));
-    let flowMiB = 0;
-
-    if (permForm.flowInput.trim() !== "") {
-      const parsed = parseTrafficInput(permForm.flowInput, permForm.flowUnit);
-
-      if (parsed === null || parsed < 0) {
-        toast.error(t("流量上限格式不正确"));
-
-        return;
-      }
-      flowMiB = Math.round(parsed);
-    }
 
     const fields = {
-      flow: Math.floor(flowMiB / 1024),
-      flowMiB,
-      num,
-      expTime: dateInputToEndOfDayMs(permForm.expDate),
-      flowResetTime: resetDay,
       status: permForm.enabled ? 1 : 0,
     };
     const { id } = permForm;
@@ -547,14 +387,6 @@ export default function UserPage() {
       refreshUsers: true,
     });
   };
-
-  const handleResetTunnelFlow = ({ id }: UserTunnelPermissionApiItem) =>
-    changePermission({
-      id,
-      send: () => resetUserFlow({ id, type: 2 }),
-      success: t("已重置该隧道流量，符合条件的转发已自动恢复"),
-      failure: t("重置流量失败"),
-    });
 
   const handleRemoveTunnelPerm = () => {
     if (!removePermTarget) return;
@@ -611,21 +443,8 @@ export default function UserPage() {
         <ListGroup count={users.length} title={t("普通用户")}>
           {users.map((u) => {
             const used = u.inFlow + u.outFlow;
-            const flowLabel =
-              u.flowLimitBytes > 0
-                ? `${formatTraffic(used)} / ${formatTraffic(u.flowLimitBytes)}`
-                : `${formatTraffic(used)} / ${t("不限")}`;
-            const ruleLabel =
-              u.num > 0
-                ? t("{count} / {max} 条规则", {
-                    count: u.forwardCount,
-                    max: u.num,
-                  })
-                : t("{count} 条规则", { count: u.forwardCount });
-            const expLabel =
-              u.expTime > 0
-                ? t("到期 {date}", { date: formatDate(u.expTime) })
-                : t("永不过期");
+            const flowLabel = formatTraffic(used);
+            const ruleLabel = t("{count} 条规则", { count: u.forwardCount });
 
             return (
               <ListRow
@@ -638,26 +457,15 @@ export default function UserPage() {
                         {t("已停用")}
                       </Chip>
                     )}
-                    {u.expired && (
-                      <Chip color="danger" size="sm" variant="flat">
-                        {t("已到期")}
-                      </Chip>
-                    )}
-                    {u.overQuota && (
-                      <Chip color="warning" size="sm" variant="flat">
-                        {t("中转超额")}
-                      </Chip>
-                    )}
                   </div>
                 }
                 footer={
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs tabular-nums text-muted-data @min-[50rem]:grid @min-[50rem]:grid-cols-[2fr_1.2fr_1fr_1.3fr] @min-[50rem]:text-[0.8125rem]">
-                    <span>{t("中转 {flow}", { flow: flowLabel })}</span>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs tabular-nums text-muted-data @min-[50rem]:grid @min-[50rem]:grid-cols-[2fr_1.2fr_1fr] @min-[50rem]:text-[0.8125rem]">
+                    <span>{t("用量 {flow}", { flow: flowLabel })}</span>
                     <span>{ruleLabel}</span>
                     <span>
                       {t("{count} 条隧道", { count: u.tunnelIds.length })}
                     </span>
-                    <span className="@min-[50rem]:text-right">{expLabel}</span>
                   </div>
                 }
                 status={userRowStatus(u)}
@@ -685,13 +493,6 @@ export default function UserPage() {
                   onPress: () => openEdit(sheetUser),
                 },
                 {
-                  key: "reset",
-                  label: t("重置流量"),
-                  onPress: () => {
-                    void handleResetFlow(sheetUser);
-                  },
-                },
-                {
                   key: "toggle",
                   label: sheetUser.status === 1 ? t("停用账号") : t("启用账号"),
                   color: sheetUser.status === 1 ? "warning" : "primary",
@@ -715,36 +516,12 @@ export default function UserPage() {
         {sheetUser && (
           <div className="space-y-2 text-sm text-default-600">
             <div className="flex justify-between">
-              <span className="text-default-400">{t("中转用量")}</span>
-              <span>
-                {formatTraffic(sheetUser.inFlow + sheetUser.outFlow)} /{" "}
-                {sheetUser.flowLimitBytes > 0
-                  ? formatTraffic(sheetUser.flowLimitBytes)
-                  : t("不限")}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-default-400">{t("每月重置")}</span>
-              <span>
-                {sheetUser.flowResetTime > 0
-                  ? t("每月 {day} 号", { day: sheetUser.flowResetTime })
-                  : t("不重置")}
-              </span>
+              <span className="text-default-400">{t("累计流量")}</span>
+              <span>{formatTraffic(sheetUser.inFlow + sheetUser.outFlow)}</span>
             </div>
             <div className="flex justify-between">
               <span className="text-default-400">{t("转发规则")}</span>
-              <span>
-                {sheetUser.forwardCount} /{" "}
-                {sheetUser.num > 0 ? sheetUser.num : t("不限")}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-default-400">{t("中转到期")}</span>
-              <span>
-                {sheetUser.expTime > 0
-                  ? formatDate(sheetUser.expTime)
-                  : t("永不过期")}
-              </span>
+              <span>{sheetUser.forwardCount}</span>
             </div>
             <div>
               <div className="text-default-400 mb-1">{t("授权隧道")}</div>
@@ -805,49 +582,6 @@ export default function UserPage() {
             </div>
 
             <div className="border-t border-divider pt-3 space-y-3">
-              <div className="text-xs font-medium text-default-500">
-                {t("中转配额")}
-              </div>
-              <TrafficLimitField
-                description={t("留空或 0 表示不限制中转流量")}
-                label={t("中转流量上限")}
-                unit={form.flowUnit}
-                value={form.flowInput}
-                onChange={(v, u) =>
-                  setForm({ ...form, flowInput: v, flowUnit: u })
-                }
-              />
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <Input
-                  description={t("0 表示不重置，1–28 为每月重置日")}
-                  label={t("每月重置日")}
-                  max={28}
-                  min={0}
-                  type="number"
-                  value={form.flowResetTime}
-                  onChange={(e) =>
-                    setForm({ ...form, flowResetTime: e.target.value })
-                  }
-                />
-                <Input
-                  description={t("0 表示不限制规则数")}
-                  label={t("最大规则数")}
-                  min={0}
-                  type="number"
-                  value={form.num}
-                  onChange={(e) => setForm({ ...form, num: e.target.value })}
-                />
-                <Input
-                  description={t("留空表示永不过期")}
-                  label={t("中转到期日期")}
-                  type="date"
-                  value={form.expDate}
-                  onChange={(e) =>
-                    setForm({ ...form, expDate: e.target.value })
-                  }
-                />
-              </div>
-
               <div>
                 <div className="text-xs text-default-500 mb-1.5">
                   {t("授权隧道（勾选后用户可在这些隧道上创建转发）")}
@@ -915,7 +649,9 @@ export default function UserPage() {
                 {t("隧道权限管理")} · {permUser?.user}
               </div>
               <p className="text-xs font-normal text-default-400 mt-0.5">
-                {t("可为每条隧道单独设置流量上限、规则数、到期时间及限速规则")}
+                {t(
+                  "可为每条隧道设置授权状态，无需配置流量上限、规则数、到期时间或限速规则",
+                )}
               </p>
             </div>
             {permReady && !permFormOpen && assignableTunnels.length > 0 && (
@@ -970,62 +706,6 @@ export default function UserPage() {
                     ))}
                   </Select>
                 )}
-
-                <TrafficLimitField
-                  description={t("留空或 0 表示沿用用户总流量上限，不额外限制")}
-                  label={t("隧道流量上限")}
-                  unit={permForm.flowUnit}
-                  value={permForm.flowInput}
-                  onChange={(v, u) =>
-                    setPermForm((prev) => ({
-                      ...prev,
-                      flowInput: v,
-                      flowUnit: u,
-                    }))
-                  }
-                />
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <Input
-                    description={t("0 表示不限制")}
-                    label={t("隧道最大规则数")}
-                    min={0}
-                    type="number"
-                    value={permForm.num}
-                    variant="bordered"
-                    onChange={(e) =>
-                      setPermForm((prev) => ({ ...prev, num: e.target.value }))
-                    }
-                  />
-                  <Input
-                    description={t("0 表示不重置，1–28")}
-                    label={t("每月重置日")}
-                    max={28}
-                    min={0}
-                    type="number"
-                    value={permForm.flowResetTime}
-                    variant="bordered"
-                    onChange={(e) =>
-                      setPermForm((prev) => ({
-                        ...prev,
-                        flowResetTime: e.target.value,
-                      }))
-                    }
-                  />
-                  <Input
-                    description={t("留空表示永不过期")}
-                    label={t("隧道到期日期")}
-                    type="date"
-                    value={permForm.expDate}
-                    variant="bordered"
-                    onChange={(e) =>
-                      setPermForm((prev) => ({
-                        ...prev,
-                        expDate: e.target.value,
-                      }))
-                    }
-                  />
-                </div>
 
                 <div className="flex items-center justify-between px-1 py-2">
                   <span className="text-sm font-medium">{t("启用权限")}</span>
@@ -1084,17 +764,6 @@ export default function UserPage() {
             ) : (
               <div className="space-y-2.5">
                 {userTunnels.map((ut) => {
-                  const limitBytes = resolvePermissionLimitBytes(ut);
-                  const used = (ut.inFlow || 0) + (ut.outFlow || 0);
-                  const limitLabel =
-                    limitBytes > 0
-                      ? `${formatTraffic(used)} / ${formatTraffic(limitBytes)}`
-                      : `${formatTraffic(used)} / ${t("不限")}`;
-                  const ruleLabel =
-                    ut.num > 0
-                      ? `${ut.forwardCount ?? 0} / ${ut.num}`
-                      : `${ut.forwardCount ?? 0} / ${t("不限")}`;
-
                   return (
                     <div
                       key={ut.id}
@@ -1110,16 +779,6 @@ export default function UserPage() {
                               {t("已停用")}
                             </Chip>
                           )}
-                          {ut.expired && (
-                            <Chip color="danger" size="sm" variant="flat">
-                              {t("已到期")}
-                            </Chip>
-                          )}
-                          {ut.overQuota && (
-                            <Chip color="warning" size="sm" variant="flat">
-                              {t("已超额")}
-                            </Chip>
-                          )}
                         </div>
 
                         <div className="flex items-center gap-1">
@@ -1130,17 +789,6 @@ export default function UserPage() {
                             onPress={() => openEditTunnelForm(ut)}
                           >
                             {t("编辑")}
-                          </Button>
-                          <Button
-                            isIconOnly
-                            aria-label={t("重置隧道流量")}
-                            isDisabled={permSaving}
-                            size="sm"
-                            title={t("重置隧道流量")}
-                            variant="flat"
-                            onPress={() => void handleResetTunnelFlow(ut)}
-                          >
-                            <RotateCcw className="h-3.5 w-3.5" />
                           </Button>
                           <Button
                             isIconOnly
@@ -1161,17 +809,8 @@ export default function UserPage() {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-default-500">
-                        <span>{t("流量 {flow}", { flow: limitLabel })}</span>
-                        <span>{t("规则 {count}", { count: ruleLabel })}</span>
                         <span>
-                          {ut.flowResetTime > 0
-                            ? t("每月 {day} 日重置", { day: ut.flowResetTime })
-                            : t("不自动重置")}
-                        </span>
-                        <span>
-                          {ut.expTime > 0
-                            ? t("到期 {date}", { date: formatDate(ut.expTime) })
-                            : t("永不过期")}
+                          {t("{count} 条规则", { count: ut.forwardCount ?? 0 })}
                         </span>
                       </div>
                     </div>

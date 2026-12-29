@@ -529,7 +529,6 @@ async function answer(config: InternalAxiosRequestConfig) {
           nodeRecovery: false,
           trafficAbnormal: false,
           realmFailure: false,
-          quotaExhausted: false,
         },
         dailyReport: {
           enabled: false,
@@ -943,13 +942,6 @@ async function answer(config: InternalAxiosRequestConfig) {
         n.version = demoAgent(n.id, n.version).version;
     }
 
-    // This demo uses unscaled real traffic examples for both counter pairs.
-    if (bare === "forward/list" && Array.isArray(cloned.data)) {
-      for (const row of cloned.data) {
-        row.rawInFlow ??= row.inFlow;
-        row.rawOutFlow ??= row.outFlow;
-      }
-    }
     if (bare === "tunnel/list" && Array.isArray(cloned.data)) {
       const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
         tunnelId?: number;

@@ -97,8 +97,7 @@ func (h *Handler) realmNodeEndpoints(nodeID int64, opts realmRenderOptions) ([]k
 		f := &forwards[i]
 		tunnel := tunnels[f.TunnelID]
 		tunnelActive := tunnel != nil && tunnel.Status == 1
-		resuming := f.ResumePending != 0 && f.PauseReason != model.ForwardPauseReasonManual
-		run := (f.Status == 1 || resuming) && f.PausePending == 0 && tunnelActive
+		run := f.Status == 1 && f.PausePending == 0 && tunnelActive
 		if !run {
 			continue
 		}
@@ -145,19 +144,18 @@ func (h *Handler) realmNodeEndpoints(nodeID int64, opts realmRenderOptions) ([]k
 	dns := h.realmDNS.forRender(h.lookupForwardIPs)
 	var endpoints []kernel.RealmEndpoint
 	var ports []map[string]interface{}
-	nowMs := time.Now().UnixMilli()
 	for _, idx := range activeIndices {
 		f := &forwards[idx]
 		owner := users[f.UserID]
 		grant := byOwner[userTunnelSlotKey{userID: f.UserID, tunnelID: f.TunnelID}]
-		if err := checkForwardRuntimeAccess(owner, grant, nowMs); err != nil {
+		if err := checkForwardRuntimeAccess(owner, grant); err != nil {
 			if f.ID == opts.requiredForwardID {
 				return nil, nil, err
 			}
 			continue
 		}
 		lookup := dns.lookup
-		if f.ID == opts.requiredForwardID || f.ResumePending != 0 {
+		if f.ID == opts.requiredForwardID {
 			lookup = dns.fresh
 		}
 		prepared, prepErr := prepareForwardForRuntimeWithOwner(f, owner, lookup)

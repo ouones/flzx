@@ -86,7 +86,6 @@ func (h *Handler) commitKernelApplyCounters(nodeID int64, receipt kernelSettleme
 // together. A failed write leaves the previous baselines and receipt intact.
 func (h *Handler) retryKernelSettlements(nodeID int64) error {
 	for {
-		var batch flowUploadBatch
 		var found bool
 		err := h.repo.Transaction(func(tx *repo.Repository) error {
 			row, err := tx.OldestKernelSettlement(nodeID)
@@ -118,8 +117,7 @@ func (h *Handler) retryKernelSettlements(nodeID int64) error {
 					if receipt.Epoch == "" {
 						return errors.New("最终计量回执缺少计数周期")
 					}
-					batch, err = accounting.applyRealmCountersTx(nodeID, receipt.Epoch, receipt.Flushed, now)
-					if err != nil {
+					if _, err := accounting.applyRealmCountersTx(nodeID, receipt.Epoch, receipt.Flushed, now); err != nil {
 						return err
 					}
 				}
@@ -147,10 +145,6 @@ func (h *Handler) retryKernelSettlements(nodeID int64) error {
 		})
 		if err != nil || !found {
 			return err
-		}
-		// A caller may hold quotaControlMu or the kernel apply lock.
-		if len(batch.flowDeltas) > 0 || len(batch.resets.Users) > 0 || len(batch.resets.UserTunnels) > 0 {
-			go h.enforceFlowUploadBatch(nodeID, batch)
 		}
 	}
 }

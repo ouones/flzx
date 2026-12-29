@@ -56,7 +56,7 @@ func TestLatencyConfigDefaultsValidationAndPersistence(t *testing.T) {
 			assertHandlerConfigValue(t, resp, name, want)
 		}
 
-		if _, err := r.CreateUser("latency_normal", "hashed", 1, 0, 100, 1, 10, 1, 1); err != nil {
+		if _, err := r.CreateUser("latency_normal", "hashed", 1, 1, 1); err != nil {
 			t.Fatalf("create ordinary user: %v", err)
 		}
 		user, err := r.GetUserByUsername("latency_normal")

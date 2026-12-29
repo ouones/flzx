@@ -32,9 +32,7 @@ func TestNetworkPortLinkAcceptanceNoRuleProbeTrafficOrBillingChanges(t *testing.
 	}
 
 	if err := r.DB().Exec(`
-		INSERT INTO user(id, user, pwd, role_id, exp_time, flow, flow_mib, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-		VALUES(2, 'ix_alice', '3c85cdebade1c51cf64ca9f3c09d182d', 1, 2727251700000, 100, 102400, 777, 888, 1, 20, ?, ?, 1)
-	`, now, now).Error; err != nil {
+		INSERT INTO user(id,user,pwd,role_id,in_flow,out_flow,created_time,updated_time,status) VALUES (2,'ix_alice','3c85cdebade1c51cf64ca9f3c09d182d',1,777,888,?,?,1)`, now, now).Error; err != nil {
 		t.Fatalf("insert user: %v", err)
 	}
 
@@ -54,9 +52,7 @@ func TestNetworkPortLinkAcceptanceNoRuleProbeTrafficOrBillingChanges(t *testing.
 	insertTunnel := func(name string, nodeID int64) int64 {
 		t.Helper()
 		if err := r.DB().Exec(`
-			INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-			VALUES(?, 1.0, 1, 99999, ?, ?, 1, NULL, 0)
-		`, name, now, now).Error; err != nil {
+			INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,1,?,?,1,NULL,0)`, name, now, now).Error; err != nil {
 			t.Fatalf("insert tunnel %s: %v", name, err)
 		}
 		id := mustLastInsertID(t, r, name)
@@ -69,9 +65,7 @@ func TestNetworkPortLinkAcceptanceNoRuleProbeTrafficOrBillingChanges(t *testing.
 	sgTunnel := insertTunnel("ix-tunnel-sg", node150)
 	for _, tunnelID := range []int64{hkTunnel, sgTunnel} {
 		if err := r.DB().Exec(`
-			INSERT INTO user_tunnel(user_id, tunnel_id, num, flow, in_flow, out_flow, flow_reset_time, exp_time, status)
-			VALUES(2, ?, 10, 99999, 0, 0, 1, 2727251700000, 1)
-		`, tunnelID).Error; err != nil {
+			INSERT INTO user_tunnel(user_id,tunnel_id,status) VALUES (2,?,1)`, tunnelID).Error; err != nil {
 			t.Fatalf("insert grant tunnel %d: %v", tunnelID, err)
 		}
 	}
@@ -79,9 +73,7 @@ func TestNetworkPortLinkAcceptanceNoRuleProbeTrafficOrBillingChanges(t *testing.
 	insertForward := func(name string, tunnelID int64, remote, userName string, userID int64, inFlow, outFlow, rawIn, rawOut int64) int64 {
 		t.Helper()
 		if err := r.DB().Exec(`
-			INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, raw_in_flow, raw_out_flow, created_time, updated_time, status, inx)
-			VALUES(?, ?, ?, ?, ?, 'round', ?, ?, ?, ?, ?, ?, 1, 0)
-		`, userID, userName, name, tunnelID, remote, inFlow, outFlow, rawIn, rawOut, now, now).Error; err != nil {
+			INSERT INTO forward(user_id,user_name,name,tunnel_id,remote_addr,strategy,in_flow,out_flow,created_time,updated_time,status,inx) VALUES (?,?,?,?,?,'round',?,?,?,?,1,0)`, userID, userName, name, tunnelID, remote, inFlow, outFlow, rawIn, rawOut, now, now).Error; err != nil {
 			t.Fatalf("insert forward %s: %v", name, err)
 		}
 		return mustLastInsertID(t, r, name)

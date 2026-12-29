@@ -170,7 +170,7 @@ func (r *Repository) ListTunnels() ([]map[string]interface{}, error) {
 	for _, t := range tunnels {
 		tunnelMap[t.ID] = map[string]interface{}{
 			"id": t.ID, "inx": t.Inx, "name": t.Name,
-			"type": 1, "flow": t.Flow, "trafficRatio": t.TrafficRatio,
+			"type":   1,
 			"status": t.Status, "createdTime": t.CreatedTime,
 			"inIp":         nullableString(t.InIP),
 			"ipPreference": t.IPPreference,

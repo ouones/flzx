@@ -73,16 +73,16 @@ func (r *Repository) TelegramTraffic(now time.Time, report model.TelegramDailyRe
 		}
 		if report.Tunnels {
 			q := tx.Table("forward AS f").Joins("JOIN tunnel AS t ON t.id = f.tunnel_id").
-				Select("t.name, SUM(f.raw_in_flow + f.raw_out_flow) AS bytes").
-				Where("f.raw_in_flow + f.raw_out_flow > 0").Group("f.tunnel_id")
+				Select("t.name, SUM(f.in_flow + f.out_flow) AS bytes").
+				Where("f.in_flow + f.out_flow > 0").Group("f.tunnel_id")
 			if err := rank(q, "f.tunnel_id", &out.Tunnels); err != nil {
 				return err
 			}
 		}
 		if report.Forwards {
 			q := tx.Table("forward AS f").Joins("LEFT JOIN user AS u ON u.id = f.user_id").
-				Select("f.name, COALESCE(NULLIF(u.user, ''), f.user_name) AS owner, f.raw_in_flow + f.raw_out_flow AS bytes").
-				Where("f.raw_in_flow + f.raw_out_flow > 0")
+				Select("f.name, COALESCE(NULLIF(u.user, ''), f.user_name) AS owner, f.in_flow + f.out_flow AS bytes").
+				Where("f.in_flow + f.out_flow > 0")
 			if err := rank(q, "f.id", &out.Forwards); err != nil {
 				return err
 			}

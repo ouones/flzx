@@ -144,20 +144,19 @@ type GeoLocation struct {
 }
 
 type Forward struct {
-	ID            int64
-	UserID        int64
-	UserName      string
-	Name          string
-	TunnelID      int64
-	TunnelName    string
-	RemoteAddr    string
-	Strategy      string
-	Status        int
-	PauseReason   string
-	PausePending  int
-	ResumePending int
-	Inx           int
-	SavePending   bool
+	ID           int64
+	UserID       int64
+	UserName     string
+	Name         string
+	TunnelID     int64
+	TunnelName   string
+	RemoteAddr   string
+	Strategy     string
+	Status       int
+	PauseReason  string
+	PausePending int
+	Inx          int
+	SavePending  bool
 }
 
 type PortLink struct {

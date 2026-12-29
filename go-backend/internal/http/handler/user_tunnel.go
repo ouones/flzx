@@ -2,70 +2,28 @@ package handler
 
 import (
 	"fmt"
-	"log"
 	"net/http"
-	"time"
 
 	"go-backend/internal/http/response"
 	"go-backend/internal/store/model"
 	"go-backend/internal/store/repo"
 )
 
-func isUserTunnelFlowExceeded(ut *model.UserTunnel) bool {
-	if ut == nil {
-		return false
+func (h *Handler) checkForwardActionAllowed(userID int64, roleID int, tunnelID int64, actionVerb string) error {
+	if roleID == 0 {
+		return nil
 	}
-	limit := flowLimitBytes(ut.Flow, ut.FlowMiB)
-	return limit > 0 && ut.InFlow+ut.OutFlow >= limit
+	u, err := h.repo.GetUserByID(userID)
+	if err != nil {
+		return err
+	}
+	if u == nil || u.Status != 1 {
+		return newForwardActionDeniedError("账号已停用，无法" + actionVerb + "转发")
+	}
+	return h.checkTunnelGrant(h.repo, userID, u.RoleID, tunnelID, actionVerb)
 }
 
-func isUserTunnelExpired(ut *model.UserTunnel, nowMs int64) bool {
-	if ut == nil {
-		return false
-	}
-	return ut.ExpTime > 0 && ut.ExpTime <= nowMs
-}
-
-func (h *Handler) reserveTunnelSlot(userID, tunnelID int64) {
-	if h == nil || userID <= 0 || tunnelID <= 0 {
-		return
-	}
-	h.reservedTunnelSlotsMu.Lock()
-	defer h.reservedTunnelSlotsMu.Unlock()
-	if h.reservedTunnelSlots == nil {
-		h.reservedTunnelSlots = make(map[userTunnelSlotKey]int64)
-	}
-	h.reservedTunnelSlots[userTunnelSlotKey{userID: userID, tunnelID: tunnelID}]++
-}
-
-func (h *Handler) releaseTunnelSlot(userID, tunnelID int64) {
-	if h == nil || userID <= 0 || tunnelID <= 0 {
-		return
-	}
-	h.reservedTunnelSlotsMu.Lock()
-	defer h.reservedTunnelSlotsMu.Unlock()
-	key := userTunnelSlotKey{userID: userID, tunnelID: tunnelID}
-	if n := h.reservedTunnelSlots[key]; n <= 1 {
-		delete(h.reservedTunnelSlots, key)
-	} else {
-		h.reservedTunnelSlots[key] = n - 1
-	}
-}
-
-func (h *Handler) reservedTunnelSlotCount(userID, tunnelID int64) int64 {
-	if h == nil || userID <= 0 || tunnelID <= 0 {
-		return 0
-	}
-	h.reservedTunnelSlotsMu.Lock()
-	defer h.reservedTunnelSlotsMu.Unlock()
-	return h.reservedTunnelSlots[userTunnelSlotKey{userID: userID, tunnelID: tunnelID}]
-}
-
-func (h *Handler) checkUserTunnelQuotaForAction(userID int64, roleID int, tunnelID int64, checkNumLimit bool, actionVerb string) error {
-	return h.checkTunnelGrant(h.repo, userID, roleID, tunnelID, checkNumLimit, actionVerb, 0)
-}
-
-func (h *Handler) checkForwardMigrationOwner(r *repo.Repository, f *forwardRecord, target, planned int64) error {
+func (h *Handler) checkForwardMigrationOwner(r *repo.Repository, f *forwardRecord, target int64) error {
 	owner, err := r.GetUserByID(f.UserID)
 	if err != nil {
 		return err
@@ -73,14 +31,17 @@ func (h *Handler) checkForwardMigrationOwner(r *repo.Repository, f *forwardRecor
 	if owner == nil {
 		return newForwardActionDeniedError("转发所属用户不存在")
 	}
-	return h.checkTunnelGrant(r, f.UserID, owner.RoleID, target, true, "迁移", planned)
+	if owner.Status != 1 {
+		return newForwardActionDeniedError("转发所属账号已停用或不存在")
+	}
+	return h.checkTunnelGrant(r, f.UserID, owner.RoleID, target, "迁移")
 }
 
 func newForwardActionDeniedErrorf(format string, args ...any) error {
 	return forwardActionDeniedError{msg: fmt.Sprintf(format, args...)}
 }
 
-func (h *Handler) checkTunnelGrant(r *repo.Repository, userID int64, roleID int, tunnelID int64, checkNumLimit bool, actionVerb string, planned int64) error {
+func (h *Handler) checkTunnelGrant(r *repo.Repository, userID int64, roleID int, tunnelID int64, actionVerb string) error {
 	if roleID == 0 {
 		return nil
 	}
@@ -94,121 +55,29 @@ func (h *Handler) checkTunnelGrant(r *repo.Repository, userID int64, roleID int,
 	if ut.Status != 1 {
 		return newForwardActionDeniedErrorf("该隧道权限已禁用，无法%s转发", actionVerb)
 	}
-	nowMs := time.Now().UnixMilli()
-	if isUserTunnelExpired(ut, nowMs) {
-		return newForwardActionDeniedErrorf("该隧道权限已到期，无法%s转发", actionVerb)
-	}
-	if isUserTunnelFlowExceeded(ut) {
-		return newForwardActionDeniedErrorf("该隧道流量已用完，无法%s转发", actionVerb)
-	}
-	if checkNumLimit && ut.Num > 0 {
-		cnt, err := r.CountForwardsByUserAndTunnel(userID, tunnelID)
-		if err != nil {
-			return err
-		}
-		cnt += h.reservedTunnelSlotCount(userID, tunnelID) + planned
-		if cnt >= int64(ut.Num) {
-			return newForwardActionDeniedError("已达到该隧道最大转发规则数上限")
-		}
-	}
 	return nil
 }
 
-func userTunnelPauseReason(ut *model.UserTunnel, nowMs int64) string {
-	if ut == nil {
-		return model.ForwardPauseReasonNone
-	}
-	if ut.Status != 1 {
-		return model.ForwardPauseReasonDisabled
-	}
-	if isUserTunnelExpired(ut, nowMs) {
-		return model.ForwardPauseReasonExpired
-	}
-	if isUserTunnelFlowExceeded(ut) {
-		return model.ForwardPauseReasonQuota
-	}
-	return model.ForwardPauseReasonNone
-}
-
-// enforceUserTunnelForwardLimits pauses active forwards on (ut.UserID, ut.TunnelID)
-// if the user_tunnel is disabled, expired, or over its traffic quota.
-func (h *Handler) enforceUserTunnelForwardLimits(userTunnelID int64) {
-	if h == nil || h.repo == nil || userTunnelID <= 0 {
-		return
-	}
-	h.quotaControlMu.Lock()
-	defer h.quotaControlMu.Unlock()
-
-	ut, err := h.repo.GetUserTunnelByID(userTunnelID)
-	if err != nil || ut == nil {
-		return
-	}
-	u, err := h.repo.GetUserByID(ut.UserID)
-	if err != nil || u == nil || u.RoleID == 0 {
-		return
-	}
-	if reason := userTunnelPauseReason(ut, time.Now().UnixMilli()); reason != model.ForwardPauseReasonNone {
-		h.pauseUserForwardsOnTunnelWithReason(ut.UserID, ut.TunnelID, reason)
-	}
-}
-
-// A zero tunnel ID covers a user-wide reset. Manual pauses are never selected.
-func (h *Handler) resumeUserPausedForwardsOnTunnel(userID, tunnelID int64) {
-	if h == nil || h.repo == nil || userID <= 0 {
-		return
-	}
-	forwards, err := h.repo.ListQuotaPausedForwardsByUserTunnel(userID, tunnelID)
-	if err != nil {
-		log.Printf("list quota-paused forwards user=%d tunnel=%d: %v", userID, tunnelID, err)
-		return
-	}
-	h.reconcileAutoForwardsLocked(forwards, nil, false, false)
-}
-
 type userTunnelPermissionView struct {
-	ID             int64  `json:"id"`
-	UserID         int64  `json:"userId"`
-	TunnelID       int64  `json:"tunnelId"`
-	TunnelName     string `json:"tunnelName"`
-	Status         int    `json:"status"`
-	TunnelFlow     int    `json:"tunnelFlow"`
-	Flow           int64  `json:"flow"`
-	FlowMiB        int64  `json:"flowMiB"`
-	FlowLimitBytes int64  `json:"flowLimitBytes"`
-	InFlow         int64  `json:"inFlow"`
-	OutFlow        int64  `json:"outFlow"`
-	Num            int    `json:"num"`
-	ForwardCount   int64  `json:"forwardCount"`
-	FlowResetTime  int64  `json:"flowResetTime"`
-	ExpTime        int64  `json:"expTime"`
-	OverQuota      bool   `json:"overQuota"`
-	Expired        bool   `json:"expired"`
+	ID           int64  `json:"id"`
+	UserID       int64  `json:"userId"`
+	TunnelID     int64  `json:"tunnelId"`
+	TunnelName   string `json:"tunnelName"`
+	Status       int    `json:"status"`
+	ForwardCount int64  `json:"forwardCount"`
 }
 
-func buildUserTunnelPermissionViews(rows []model.UserTunnelDetail, fwdCounts map[int64]int64, nowMs int64) []userTunnelPermissionView {
+func buildUserTunnelPermissionViews(rows []model.UserTunnelDetail, fwdCounts map[int64]int64) []userTunnelPermissionView {
 	items := make([]userTunnelPermissionView, 0, len(rows))
 	for i := range rows {
 		row := &rows[i]
-		limitBytes := flowLimitBytes(row.Flow, row.FlowMiB)
-		used := row.InFlow + row.OutFlow
 		items = append(items, userTunnelPermissionView{
-			ID:             row.ID,
-			UserID:         row.UserID,
-			TunnelID:       row.TunnelID,
-			TunnelName:     row.TunnelName,
-			Status:         row.Status,
-			TunnelFlow:     row.TunnelFlow,
-			Flow:           row.Flow,
-			FlowMiB:        row.FlowMiB,
-			FlowLimitBytes: limitBytes,
-			InFlow:         row.InFlow,
-			OutFlow:        row.OutFlow,
-			Num:            row.Num,
-			ForwardCount:   fwdCounts[row.TunnelID],
-			FlowResetTime:  row.FlowResetTime,
-			ExpTime:        row.ExpTime,
-			OverQuota:      limitBytes > 0 && used >= limitBytes,
-			Expired:        row.ExpTime > 0 && row.ExpTime <= nowMs,
+			ID:           row.ID,
+			UserID:       row.UserID,
+			TunnelID:     row.TunnelID,
+			TunnelName:   row.TunnelName,
+			Status:       row.Status,
+			ForwardCount: fwdCounts[row.TunnelID],
 		})
 	}
 	return items
@@ -219,24 +88,14 @@ type userTunnelListRequest struct {
 }
 
 type userTunnelAssignRequest struct {
-	UserID        int64 `json:"userId"`
-	TunnelID      int64 `json:"tunnelId"`
-	Flow          int64 `json:"flow"`
-	FlowMiB       int64 `json:"flowMiB"`
-	Num           int   `json:"num"`
-	ExpTime       int64 `json:"expTime"`
-	FlowResetTime int64 `json:"flowResetTime"`
-	Status        *int  `json:"status"`
+	UserID   int64 `json:"userId"`
+	TunnelID int64 `json:"tunnelId"`
+	Status   *int  `json:"status"`
 }
 
 type userTunnelUpdateRequest struct {
-	ID            int64 `json:"id"`
-	Flow          int64 `json:"flow"`
-	FlowMiB       int64 `json:"flowMiB"`
-	Num           int   `json:"num"`
-	ExpTime       int64 `json:"expTime"`
-	FlowResetTime int64 `json:"flowResetTime"`
-	Status        *int  `json:"status"`
+	ID     int64 `json:"id"`
+	Status *int  `json:"status"`
 }
 
 type userTunnelRemoveRequest struct {
@@ -265,7 +124,7 @@ func (h *Handler) userTunnelList(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSON(w, response.Err(-2, err.Error()))
 		return
 	}
-	response.WriteJSON(w, response.OK(buildUserTunnelPermissionViews(rows, fwdCounts, time.Now().UnixMilli())))
+	response.WriteJSON(w, response.OK(buildUserTunnelPermissionViews(rows, fwdCounts)))
 }
 
 func (h *Handler) userTunnelAssign(w http.ResponseWriter, r *http.Request) {
@@ -274,7 +133,7 @@ func (h *Handler) userTunnelAssign(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req userTunnelAssignRequest
-	if err := decodeJSON(r.Body, &req); err != nil {
+	if err := decodeJSONLenient(r.Body, &req); err != nil {
 		response.WriteJSON(w, response.ErrDefault("请求参数错误"))
 		return
 	}
@@ -313,34 +172,14 @@ func (h *Handler) userTunnelAssign(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSON(w, response.ErrDefault("该用户已拥有此隧道权限"))
 		return
 	}
-	if req.FlowResetTime < 0 || req.FlowResetTime > 28 {
-		response.WriteJSON(w, response.ErrDefault("每月重置日只能是 0–28（0 表示不重置）"))
-		return
-	}
-	if req.Num < 0 {
-		req.Num = 0
-	}
-	if req.ExpTime < 0 {
-		req.ExpTime = 0
-	}
 	status := 1
 	if req.Status != nil && *req.Status == 0 {
 		status = 0
 	}
-	flow, flowMiB := normalizeUserFlowQuota(req.Flow, req.FlowMiB)
-	now := time.Now().UnixMilli()
 	ut := &model.UserTunnel{
-		UserID:        req.UserID,
-		TunnelID:      req.TunnelID,
-		Num:           req.Num,
-		Flow:          flow,
-		FlowMiB:       flowMiB,
-		InFlow:        0,
-		OutFlow:       0,
-		FlowResetTime: req.FlowResetTime,
-		FlowResetAt:   now,
-		ExpTime:       req.ExpTime,
-		Status:        status,
+		UserID:   req.UserID,
+		TunnelID: req.TunnelID,
+		Status:   status,
 	}
 	id, err := h.repo.CreateUserTunnel(ut)
 	if err != nil {
@@ -356,7 +195,7 @@ func (h *Handler) userTunnelUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req userTunnelUpdateRequest
-	if err := decodeJSON(r.Body, &req); err != nil {
+	if err := decodeJSONLenient(r.Body, &req); err != nil {
 		response.WriteJSON(w, response.ErrDefault("请求参数错误"))
 		return
 	}
@@ -364,62 +203,27 @@ func (h *Handler) userTunnelUpdate(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSON(w, response.ErrDefault("隧道权限 ID 不能为空"))
 		return
 	}
-	if req.FlowResetTime < 0 || req.FlowResetTime > 28 {
-		response.WriteJSON(w, response.ErrDefault("每月重置日只能是 0–28（0 表示不重置）"))
-		return
-	}
-	if req.Num < 0 {
-		req.Num = 0
-	}
-	if req.ExpTime < 0 {
-		req.ExpTime = 0
-	}
-	grant, err := h.updateUserTunnelLimits(req)
+	grant, err := h.repo.GetUserTunnelByID(req.ID)
 	if err != nil {
-		writeInternalError(w, "tunnel/user/update:tx", err)
+		writeInternalError(w, "tunnel/user/update:get", err)
 		return
 	}
 	if grant == nil {
 		response.WriteJSON(w, response.ErrDefault("隧道权限不存在"))
 		return
 	}
+	previousStatus := grant.Status
+	grant.Status = updatedLimitStatus(grant.Status, req.Status)
+	if err := h.repo.UpdateUserTunnel(grant); err != nil {
+		writeInternalError(w, "tunnel/user/update:tx", err)
+		return
+	}
+	if grant.Status == 0 && previousStatus != 0 {
+		h.quotaControlMu.Lock()
+		h.pauseUserForwardsOnTunnelWithReason(grant.UserID, grant.TunnelID, model.ForwardPauseReasonDisabled)
+		h.quotaControlMu.Unlock()
+	}
 	response.WriteJSON(w, response.OKEmpty())
-}
-
-func (h *Handler) updateUserTunnelLimits(req userTunnelUpdateRequest) (*model.UserTunnel, error) {
-	h.quotaControlMu.Lock()
-	defer h.quotaControlMu.Unlock()
-
-	now := time.Now().UnixMilli()
-	var grant *model.UserTunnel
-	var renewed []forwardRecord
-	err := h.repo.Transaction(func(tx *repo.Repository) error {
-		var err error
-		grant, err = tx.GetUserTunnelByID(req.ID)
-		if err != nil || grant == nil {
-			return err
-		}
-		expired := isUserTunnelExpired(grant, now)
-		grant.Status = updatedLimitStatus(grant.Status, req.Status)
-		grant.Flow, grant.FlowMiB = normalizeUserFlowQuota(req.Flow, req.FlowMiB)
-		grant.ExpTime, grant.FlowResetTime, grant.Num = req.ExpTime, req.FlowResetTime, req.Num
-		if err := tx.UpdateUserTunnel(grant); err != nil {
-			return err
-		}
-		if expired && !isUserTunnelExpired(grant, now) {
-			renewed, err = tx.QueueExpiredForwardResumes(grant.UserID, grant.TunnelID, now)
-		}
-		return err
-	})
-	if err != nil || grant == nil {
-		return nil, err
-	}
-	if reason := userTunnelPauseReason(grant, now); reason != model.ForwardPauseReasonNone {
-		h.pauseUserForwardsOnTunnelWithReason(grant.UserID, grant.TunnelID, reason)
-	} else {
-		h.reconcileAutoForwardsLocked(renewed, nil, true, false)
-	}
-	return grant, nil
 }
 
 func (h *Handler) userTunnelRemove(w http.ResponseWriter, r *http.Request) {
@@ -450,9 +254,7 @@ func (h *Handler) userTunnelRemove(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSON(w, response.ErrDefault("隧道权限不存在"))
 		return
 	}
-	h.quotaControlMu.Lock()
 	err = h.repo.DeleteUserTunnel(existing.ID)
-	h.quotaControlMu.Unlock()
 	if err != nil {
 		response.WriteJSON(w, response.Err(-2, err.Error()))
 		return

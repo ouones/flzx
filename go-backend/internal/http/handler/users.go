@@ -13,38 +13,7 @@ import (
 	"go-backend/internal/store/repo"
 )
 
-const (
-	mibBytes = int64(1024 * 1024)
-	gibBytes = int64(1024 * 1024 * 1024)
-)
-
-// Users and tunnel grants prefer the MiB quota, falling back to GiB (0 = unlimited).
-func flowLimitBytes(flowGiB, flowMiB int64) int64 {
-	if flowMiB > 0 {
-		return flowMiB * mibBytes
-	}
-	if flowGiB > 0 {
-		return flowGiB * gibBytes
-	}
-	return 0
-}
-
-func isUserForwardFlowExceeded(u *model.User) bool {
-	if u == nil || u.RoleID == 0 {
-		return false
-	}
-	limit := flowLimitBytes(u.Flow, u.FlowMiB)
-	return limit > 0 && u.InFlow+u.OutFlow >= limit
-}
-
-func isUserForwardExpired(u *model.User, nowMs int64) bool {
-	if u == nil || u.RoleID == 0 {
-		return false
-	}
-	return u.ExpTime > 0 && u.ExpTime <= nowMs
-}
-
-func (h *Handler) checkUserForwardQuotaForCreate(userID int64, roleID int, tunnelID int64) error {
+func (h *Handler) checkForwardCreateAllowed(userID int64, roleID int, tunnelID int64) error {
 	if roleID == 0 {
 		return nil
 	}
@@ -55,49 +24,18 @@ func (h *Handler) checkUserForwardQuotaForCreate(userID int64, roleID int, tunne
 	if u == nil || u.Status != 1 {
 		return newForwardActionDeniedError("账号已停用，无法创建转发")
 	}
-	nowMs := time.Now().UnixMilli()
-	if isUserForwardExpired(u, nowMs) {
-		return newForwardActionDeniedError("账号中转已到期，无法创建转发")
-	}
-	if isUserForwardFlowExceeded(u) {
-		return newForwardActionDeniedError("中转流量已用完，无法创建转发")
-	}
-	if err := h.checkUserTunnelQuotaForAction(userID, roleID, tunnelID, true, "创建"); err != nil {
-		return err
-	}
-	if u.Num > 0 {
-		cnt, err := h.repo.CountForwardsByUser(userID)
-		if err != nil {
-			return err
-		}
-		if cnt >= int64(u.Num) {
-			return newForwardActionDeniedError("已达到最大转发规则数上限")
-		}
-	}
-	return nil
+	return h.checkTunnelGrant(h.repo, userID, roleID, tunnelID, "创建")
 }
 
-func (h *Handler) checkUserForwardQuotaForResume(userID int64, roleID int, tunnelID int64) error {
+func (h *Handler) checkForwardResumeAllowed(userID int64, roleID int, tunnelID int64) error {
 	u, err := h.repo.GetUserByID(userID)
 	if err != nil {
 		return err
 	}
-	if roleID == 0 && u != nil {
-		// An admin may manage another user's forward, but a removed grant
-		// must be restored before that user's service can run again.
-		return h.ensureTunnelPermission(userID, u.RoleID, tunnelID)
-	}
 	if u == nil || u.Status != 1 {
-		return errors.New("账号已停用，无法恢复转发")
+		return newForwardActionDeniedError("账号已停用，无法恢复转发")
 	}
-	nowMs := time.Now().UnixMilli()
-	if isUserForwardExpired(u, nowMs) {
-		return errors.New("账号中转已到期，无法恢复转发")
-	}
-	if isUserForwardFlowExceeded(u) {
-		return errors.New("中转流量已用完，无法恢复转发")
-	}
-	return h.checkUserTunnelQuotaForAction(userID, roleID, tunnelID, false, "恢复")
+	return h.checkTunnelGrant(h.repo, userID, u.RoleID, tunnelID, "恢复")
 }
 
 var errForwardActionDenied = errors.New("forward action denied")
@@ -113,32 +51,11 @@ func newForwardActionDeniedError(msg string) error {
 	return forwardActionDeniedError{msg: msg}
 }
 
-func (h *Handler) checkUserForwardActionAllowed(userID int64, roleID int, tunnelID int64, actionVerb string) error {
-	if roleID == 0 {
-		return nil
-	}
-	u, err := h.repo.GetUserByID(userID)
-	if err != nil {
-		return err
-	}
-	if u == nil || u.Status != 1 {
-		return newForwardActionDeniedError("账号已停用，无法" + actionVerb + "转发")
-	}
-	nowMs := time.Now().UnixMilli()
-	if isUserForwardExpired(u, nowMs) {
-		return newForwardActionDeniedError("账号中转已到期，无法" + actionVerb + "转发")
-	}
-	if isUserForwardFlowExceeded(u) {
-		return newForwardActionDeniedError("中转流量已用完，无法" + actionVerb + "转发")
-	}
-	return h.checkUserTunnelQuotaForAction(userID, roleID, tunnelID, false, actionVerb)
-}
-
 func (h *Handler) pauseUserActiveForwardsWithReason(userID int64, reason string) {
 	h.pauseUserForwardsOnTunnelWithReason(userID, 0, reason)
 }
 
-// tunnelID zero applies the user-wide limit, including partially resumed rules.
+// tunnelID zero applies the user-wide limit, including partially paused rules.
 // All callers hold quotaControlMu while checking eligibility and applying it.
 func (h *Handler) pauseUserForwardsOnTunnelWithReason(userID, tunnelID int64, reason string) {
 	if h == nil || h.repo == nil || userID <= 0 {
@@ -149,9 +66,7 @@ func (h *Handler) pauseUserForwardsOnTunnelWithReason(userID, tunnelID int64, re
 		log.Printf("list active forwards user=%d tunnel=%d: %v", userID, tunnelID, err)
 		return
 	}
-	if h.reconcileAutoForwardsLocked(forwards, &reason, false, false) {
-		h.notifyQuotaExhausted(userID, tunnelID)
-	}
+	h.reconcilePauseForwardsLocked(forwards, &reason, false)
 }
 
 func (h *Handler) currentAutoPauseReasonForForward(f *forwardRecord, now int64) (string, error) {
@@ -159,22 +74,16 @@ func (h *Handler) currentAutoPauseReasonForForward(f *forwardRecord, now int64) 
 	if err != nil {
 		return "", err
 	}
-	if u == nil {
+	if u == nil || u.Status != 1 {
 		return model.ForwardPauseReasonDisabled, nil
 	}
 	if u.RoleID != 0 {
-		if reason := userPauseReason(u, now); reason != model.ForwardPauseReasonNone {
-			return reason, nil
-		}
 		ut, err := h.repo.GetUserTunnelByUserAndTunnel(f.UserID, f.TunnelID)
 		if err != nil {
 			return "", err
 		}
-		if ut == nil {
+		if ut == nil || ut.Status != 1 {
 			return model.ForwardPauseReasonDisabled, nil
-		}
-		if reason := userTunnelPauseReason(ut, now); reason != model.ForwardPauseReasonNone {
-			return reason, nil
 		}
 	}
 	tunnel, err := h.repo.GetTunnelRecord(f.TunnelID)
@@ -199,11 +108,11 @@ type autoForwardReconcilePlan struct {
 // Persist intent for every candidate before issuing whole-node KernelApply RPCs,
 // sync each affected node once with the combined desired state, and confirm each
 // forward independently once all of its entry nodes have acknowledged the change.
-// All callers hold quotaControlMu. Only a newly persisted quota pause of a
-// running rule counts as a trigger, even if the node needs a later retry.
-func (h *Handler) reconcileAutoForwardsLocked(forwards []forwardRecord, forcedReason *string, requireResumePending, requirePausePending bool) (quotaTriggered bool) {
+// All callers hold quotaControlMu. Only a newly persisted disabled pause of a
+// running rule triggers; resuming is always an explicit administrator action.
+func (h *Handler) reconcilePauseForwardsLocked(forwards []forwardRecord, forcedReason *string, requirePausePending bool) {
 	if len(forwards) == 0 {
-		return false
+		return
 	}
 	now := time.Now().UnixMilli()
 	plans := make([]autoForwardReconcilePlan, 0, len(forwards))
@@ -213,9 +122,6 @@ func (h *Handler) reconcileAutoForwardsLocked(forwards []forwardRecord, forcedRe
 	for i := range forwards {
 		cur, err := h.getForwardRecord(forwards[i].ID)
 		if err != nil || cur == nil {
-			continue
-		}
-		if requireResumePending && cur.ResumePending == 0 {
 			continue
 		}
 		if requirePausePending && cur.PausePending == 0 {
@@ -235,41 +141,22 @@ func (h *Handler) reconcileAutoForwardsLocked(forwards []forwardRecord, forcedRe
 				continue
 			}
 		}
-
-		action, status := forwardActionPause, 0
-		var prepErr error
 		if reason == model.ForwardPauseReasonNone {
-			if cur.PauseReason != model.ForwardPauseReasonQuota && cur.PausePending == 0 && cur.ResumePending == 0 {
+			continue
+		}
+		if cur.Status == 0 && cur.PausePending == 0 {
+			continue
+		}
+		if cur.PausePending == 0 || reason != cur.PauseReason {
+			if err := h.repo.MarkForwardPausePending(cur.ID, reason, now); err != nil {
+				log.Printf("apply pause forward=%d user=%d: %v", cur.ID, cur.UserID, err)
 				continue
-			}
-			action, status = forwardActionResume, 1
-			if cur.ResumePending == 0 {
-				if err := h.repo.MarkForwardResumePending(cur.ID, now); err != nil {
-					log.Printf("apply %s forward=%d user=%d: %v", action, cur.ID, cur.UserID, err)
-					continue
-				}
-			}
-			if _, err := h.prepareForwardForRuntime(cur); err != nil {
-				prepErr = err
-			}
-		} else {
-			if cur.Status == 0 && cur.PausePending == 0 && cur.ResumePending == 0 {
-				continue
-			}
-			if cur.PausePending == 0 || reason != cur.PauseReason {
-				if err := h.repo.MarkForwardPausePending(cur.ID, reason, now); err != nil {
-					log.Printf("apply %s forward=%d user=%d: %v", action, cur.ID, cur.UserID, err)
-					continue
-				}
-				if reason == model.ForwardPauseReasonQuota && cur.Status == 1 && cur.PausePending == 0 {
-					quotaTriggered = true
-				}
 			}
 		}
 
 		ports, err := h.listForwardPorts(cur.ID)
 		if err != nil {
-			log.Printf("apply %s forward=%d user=%d: %v", action, cur.ID, cur.UserID, err)
+			log.Printf("apply pause forward=%d user=%d: %v", cur.ID, cur.UserID, err)
 			continue
 		}
 		nodeIDs := forwardPortNodeIDs(ports)
@@ -281,15 +168,14 @@ func (h *Handler) reconcileAutoForwardsLocked(forwards []forwardRecord, forcedRe
 		}
 		plans = append(plans, autoForwardReconcilePlan{
 			forward: cur,
-			action:  action,
-			status:  status,
+			action:  forwardActionPause,
+			status:  0,
 			reason:  reason,
 			nodeIDs: nodeIDs,
-			prepErr: prepErr,
 		})
 	}
 	if len(plans) == 0 {
-		return quotaTriggered
+		return
 	}
 
 	nodeErrors := make(map[int64]error, len(allNodeIDs))
@@ -321,28 +207,13 @@ func (h *Handler) reconcileAutoForwardsLocked(forwards []forwardRecord, forcedRe
 			log.Printf("apply %s forward=%d user=%d: %v", plan.action, plan.forward.ID, plan.forward.UserID, err)
 		}
 	}
-	return quotaTriggered
 }
 
 func (h *Handler) retryPendingPauseForwards() {
-	h.retryPendingForwards(false)
-}
-
-func (h *Handler) retryPendingResumeForwards() {
-	h.retryPendingForwards(true)
-}
-
-func (h *Handler) retryPendingForwards(resume bool) {
 	if h == nil || h.repo == nil || h.wsServer == nil {
 		return
 	}
-	var pending []forwardRecord
-	var err error
-	if resume {
-		pending, err = h.repo.ListPendingResumeForwards()
-	} else {
-		pending, err = h.repo.ListPendingPauseForwards()
-	}
+	pending, err := h.repo.ListPendingPauseForwards()
 	if err != nil {
 		log.Printf("list pending forwards: %v", err)
 		return
@@ -352,75 +223,7 @@ func (h *Handler) retryPendingForwards(resume bool) {
 	}
 	h.quotaControlMu.Lock()
 	defer h.quotaControlMu.Unlock()
-	h.reconcileAutoForwardsLocked(pending, nil, resume, !resume)
-}
-
-func userPauseReason(u *model.User, nowMs int64) string {
-	if u == nil || u.RoleID == 0 {
-		return model.ForwardPauseReasonNone
-	}
-	if u.Status != 1 {
-		return model.ForwardPauseReasonDisabled
-	}
-	if isUserForwardExpired(u, nowMs) {
-		return model.ForwardPauseReasonExpired
-	}
-	if isUserForwardFlowExceeded(u) {
-		return model.ForwardPauseReasonQuota
-	}
-	return model.ForwardPauseReasonNone
-}
-
-func (h *Handler) resumeUserPausedForwards(userID int64) {
-	h.resumeUserPausedForwardsOnTunnel(userID, 0)
-}
-
-// enforceUserForwardFlowLimit pauses active forwards if userID is disabled,
-// expired, or has exceeded forwarding quota.
-func (h *Handler) enforceUserForwardFlowLimit(userID int64) {
-	if h == nil || h.repo == nil || userID <= 0 {
-		return
-	}
-	h.quotaControlMu.Lock()
-	defer h.quotaControlMu.Unlock()
-	u, err := h.repo.GetUserByID(userID)
-	if err != nil || u == nil || u.RoleID == 0 {
-		return
-	}
-	if reason := userPauseReason(u, time.Now().UnixMilli()); reason != model.ForwardPauseReasonNone {
-		h.pauseUserActiveForwardsWithReason(userID, reason)
-	}
-}
-
-func (h *Handler) pauseExpiredUsersForwards(nowMs int64) {
-	if h == nil || h.repo == nil {
-		return
-	}
-	userIDs, err := h.repo.ListExpiredUsersWithActiveForwards(nowMs)
-	if err != nil {
-		log.Printf("list expired users with active forwards failed: %v", err)
-	} else {
-		for _, uid := range userIDs {
-			h.quotaControlMu.Lock()
-			h.pauseUserActiveForwardsWithReason(uid, model.ForwardPauseReasonExpired)
-			h.quotaControlMu.Unlock()
-		}
-	}
-
-	expiredUTs, err := h.repo.ListExpiredUserTunnelsWithActiveForwards(nowMs)
-	if err != nil {
-		log.Printf("list expired user tunnels with active forwards failed: %v", err)
-		return
-	}
-	for _, ut := range expiredUTs {
-		reason := model.ForwardPauseReasonExpired
-		if ut.Status != 1 {
-			reason = model.ForwardPauseReasonDisabled
-		}
-		h.quotaControlMu.Lock()
-		h.pauseUserForwardsOnTunnelWithReason(ut.UserID, ut.TunnelID, reason)
-		h.quotaControlMu.Unlock()
-	}
+	h.reconcilePauseForwardsLocked(pending, nil, true)
 }
 
 func (h *Handler) deleteUserAndForwards(userID int64) ([]int64, error) {
@@ -429,7 +232,7 @@ func (h *Handler) deleteUserAndForwards(userID int64) ([]int64, error) {
 	h.forwardPortMu.Lock()
 	defer h.forwardPortMu.Unlock()
 
-	// Block creation between the quota check and insert. Reserve existing
+	// Block creation between the access check and insert. Reserve existing
 	// rules so a concurrent edit cannot put ports back after the deletion.
 	ids, err := h.repo.ListForwardIDsByUser(userID)
 	if err != nil {
@@ -472,47 +275,31 @@ func (h *Handler) flushDeletedUserNodes(nodeIDs []int64) bool {
 // ─── Admin User Management APIs ──────────────────────────────────────
 
 type userView struct {
-	ID             int64   `json:"id"`
-	User           string  `json:"user"`
-	RoleID         int     `json:"roleId"`
-	Status         int     `json:"status"`
-	ExpTime        int64   `json:"expTime"`
-	Flow           int64   `json:"flow"`
-	FlowMiB        int64   `json:"flowMiB"`
-	FlowLimitBytes int64   `json:"flowLimitBytes"`
-	InFlow         int64   `json:"inFlow"`
-	OutFlow        int64   `json:"outFlow"`
-	FlowResetTime  int64   `json:"flowResetTime"`
-	Num            int     `json:"num"`
-	ForwardCount   int     `json:"forwardCount"`
-	TunnelIDs      []int64 `json:"tunnelIds"`
-	CreatedTime    int64   `json:"createdTime"`
-	OverQuota      bool    `json:"overQuota"`
-	Expired        bool    `json:"expired"`
+	ID           int64   `json:"id"`
+	User         string  `json:"user"`
+	RoleID       int     `json:"roleId"`
+	Status       int     `json:"status"`
+	InFlow       int64   `json:"inFlow"`
+	OutFlow      int64   `json:"outFlow"`
+	ForwardCount int     `json:"forwardCount"`
+	TunnelIDs    []int64 `json:"tunnelIds"`
+	CreatedTime  int64   `json:"createdTime"`
 }
 
-func buildUserView(u *model.User, forwardCount int, tunnelIDs []int64, nowMs int64) userView {
+func buildUserView(u *model.User, forwardCount int, tunnelIDs []int64) userView {
 	if tunnelIDs == nil {
 		tunnelIDs = []int64{}
 	}
 	return userView{
-		ID:             u.ID,
-		User:           u.User,
-		RoleID:         u.RoleID,
-		Status:         u.Status,
-		ExpTime:        u.ExpTime,
-		Flow:           u.Flow,
-		FlowMiB:        u.FlowMiB,
-		FlowLimitBytes: flowLimitBytes(u.Flow, u.FlowMiB),
-		InFlow:         u.InFlow,
-		OutFlow:        u.OutFlow,
-		FlowResetTime:  u.FlowResetTime,
-		Num:            u.Num,
-		ForwardCount:   forwardCount,
-		TunnelIDs:      tunnelIDs,
-		CreatedTime:    u.CreatedTime,
-		OverQuota:      isUserForwardFlowExceeded(u),
-		Expired:        isUserForwardExpired(u, nowMs),
+		ID:           u.ID,
+		User:         u.User,
+		RoleID:       u.RoleID,
+		Status:       u.Status,
+		InFlow:       u.InFlow,
+		OutFlow:      u.OutFlow,
+		ForwardCount: forwardCount,
+		TunnelIDs:    tunnelIDs,
+		CreatedTime:  u.CreatedTime,
 	}
 }
 
@@ -536,45 +323,23 @@ func (h *Handler) userList(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSON(w, response.Err(-2, err.Error()))
 		return
 	}
-	nowMs := time.Now().UnixMilli()
 	items := make([]userView, 0, len(users))
 	for i := range users {
 		u := &users[i]
 		if u.RoleID == 0 {
 			continue
 		}
-		items = append(items, buildUserView(u, fwdCounts[u.ID], tunnelMap[u.ID], nowMs))
+		items = append(items, buildUserView(u, fwdCounts[u.ID], tunnelMap[u.ID]))
 	}
 	response.WriteJSON(w, response.OK(items))
 }
 
 type userMutationRequest struct {
-	ID            int64    `json:"id"`
-	User          string   `json:"user"`
-	Pwd           string   `json:"pwd"`
-	Status        *int     `json:"status"`
-	ExpTime       int64    `json:"expTime"`
-	Flow          int64    `json:"flow"`
-	FlowMiB       int64    `json:"flowMiB"`
-	FlowResetTime int64    `json:"flowResetTime"`
-	Num           int      `json:"num"`
-	TunnelIDs     *[]int64 `json:"tunnelIds"`
-}
-
-func normalizeUserFlowQuota(flow, flowMiB int64) (int64, int64) {
-	if flowMiB < 0 {
-		flowMiB = 0
-	}
-	if flow < 0 {
-		flow = 0
-	}
-	if flowMiB > 0 {
-		return flowMiB / 1024, flowMiB
-	}
-	if flow > 0 {
-		return flow, flow * 1024
-	}
-	return 0, 0
+	ID        int64    `json:"id"`
+	User      string   `json:"user"`
+	Pwd       string   `json:"pwd"`
+	Status    *int     `json:"status"`
+	TunnelIDs *[]int64 `json:"tunnelIds"`
 }
 
 func (h *Handler) userCreate(w http.ResponseWriter, r *http.Request) {
@@ -583,7 +348,7 @@ func (h *Handler) userCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req userMutationRequest
-	if err := decodeJSON(r.Body, &req); err != nil {
+	if err := decodeJSONLenient(r.Body, &req); err != nil {
 		response.WriteJSON(w, response.ErrDefault("请求参数错误"))
 		return
 	}
@@ -595,16 +360,6 @@ func (h *Handler) userCreate(w http.ResponseWriter, r *http.Request) {
 	if err := security.ValidateNewPassword(req.Pwd); err != nil {
 		response.WriteJSON(w, response.ErrDefault(err.Error()))
 		return
-	}
-	if req.FlowResetTime < 0 || req.FlowResetTime > 28 {
-		response.WriteJSON(w, response.ErrDefault("每月重置日只能是 0–28（0 表示不重置）"))
-		return
-	}
-	if req.Num < 0 {
-		req.Num = 0
-	}
-	if req.ExpTime < 0 {
-		req.ExpTime = 0
 	}
 	existing, err := h.repo.GetUserByUsername(username)
 	if err != nil {
@@ -624,7 +379,6 @@ func (h *Handler) userCreate(w http.ResponseWriter, r *http.Request) {
 	if req.Status != nil && *req.Status == 0 {
 		status = 0
 	}
-	flow, flowMiB := normalizeUserFlowQuota(req.Flow, req.FlowMiB)
 	now := time.Now().UnixMilli()
 	var (
 		userID      int64
@@ -639,7 +393,7 @@ func (h *Handler) userCreate(w http.ResponseWriter, r *http.Request) {
 			businessErr = errors.New("用户名已存在")
 			return businessErr
 		}
-		id, err := tx.CreateUser(username, pwdHash, 1, req.ExpTime, flow, req.FlowResetTime, req.Num, status, now, flowMiB)
+		id, err := tx.CreateUser(username, pwdHash, 1, status, now)
 		if err != nil {
 			return err
 		}
@@ -681,7 +435,7 @@ func (h *Handler) userUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req userMutationRequest
-	if err := decodeJSON(r.Body, &req); err != nil {
+	if err := decodeJSONLenient(r.Body, &req); err != nil {
 		response.WriteJSON(w, response.ErrDefault("请求参数错误"))
 		return
 	}
@@ -728,22 +482,9 @@ func (h *Handler) userUpdate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if req.FlowResetTime < 0 || req.FlowResetTime > 28 {
-		response.WriteJSON(w, response.ErrDefault("每月重置日只能是 0–28（0 表示不重置）"))
-		return
-	}
-	if req.Num < 0 {
-		req.Num = 0
-	}
-	if req.ExpTime < 0 {
-		req.ExpTime = 0
-	}
-	flow, flowMiB := normalizeUserFlowQuota(req.Flow, req.FlowMiB)
-
 	var (
-		renewed        []forwardRecord
-		pauseReason    string
-		quotaTriggered bool
+		previousStatus int
+		statusChanged  bool
 		businessErr    error
 		txErr          error
 	)
@@ -775,7 +516,8 @@ func (h *Handler) userUpdate(w http.ResponseWriter, r *http.Request) {
 				return businessErr
 			}
 			nextStatus := updatedLimitStatus(cur.Status, req.Status)
-			if err := tx.UpdateUser(cur.ID, username, pwdHash, req.ExpTime, flow, flowMiB, req.FlowResetTime, req.Num, nextStatus, now); err != nil {
+			previousStatus = cur.Status
+			if err := tx.UpdateUser(cur.ID, username, pwdHash, nextStatus, now); err != nil {
 				return err
 			}
 			if req.TunnelIDs != nil {
@@ -786,41 +528,25 @@ func (h *Handler) userUpdate(w http.ResponseWriter, r *http.Request) {
 					return err
 				}
 			}
-			saved, err := tx.GetUserByID(cur.ID)
-			if err != nil {
-				return err
-			}
-			if isUserForwardExpired(cur, now) && !isUserForwardExpired(saved, now) {
-				renewed, err = tx.QueueExpiredForwardResumes(cur.ID, 0, now)
-				if err != nil {
-					return err
-				}
-			}
-			pauseReason = userPauseReason(saved, now)
-			if pauseReason != model.ForwardPauseReasonNone {
-				// This edit pre-marks all pauses in the transaction, before
-				// reconciliation can distinguish a new pause from a retry.
-				cfg := h.telegram.active.Load()
-				if pauseReason == model.ForwardPauseReasonQuota && cfg != nil && cfg.Enabled && cfg.Alerts.QuotaExhausted {
-					// A notification lookup must never block enforcement.
-					active, err := tx.HasUnpausedUserForward(cur.ID)
-					quotaTriggered = err == nil && active
-				}
-				return tx.MarkUserActiveForwardsPausePending(cur.ID, pauseReason, now)
-			}
+			statusChanged = previousStatus != nextStatus
 			return nil
 		})
 		h.forwardPortMu.Unlock()
 		if txErr != nil {
 			return
 		}
-		if quotaTriggered {
-			h.notifyQuotaExhausted(req.ID, 0)
-		}
-		if pauseReason != model.ForwardPauseReasonNone {
-			h.pauseUserActiveForwardsWithReason(req.ID, pauseReason)
+		if statusChanged && updatedLimitStatus(previousStatus, req.Status) == 0 {
+			h.pauseUserActiveForwardsWithReason(req.ID, model.ForwardPauseReasonDisabled)
 		} else {
-			h.reconcileAutoForwardsLocked(renewed, nil, true, false)
+			// Grant removals already mark affected rules paused in ReplaceUserTunnels.
+			// Reconcile inactive grants and disabled tunnels without resuming anything.
+			u, err := h.repo.GetUserByID(req.ID)
+			if err == nil && u != nil {
+				active, lerr := h.repo.ListActiveForwardsByUserTunnel(req.ID, 0)
+				if lerr == nil && len(active) > 0 {
+					h.reconcilePauseForwardsLocked(active, nil, false)
+				}
+			}
 		}
 	}()
 	if txErr != nil {
@@ -866,63 +592,6 @@ func (h *Handler) userDelete(w http.ResponseWriter, r *http.Request) {
 			"warnings": []string{"用户已删除，部分服务器的转发监听尚未清理，系统将自动重试。"},
 		}))
 		return
-	}
-	response.WriteJSON(w, response.OKEmpty())
-}
-
-type userResetFlowRequest struct {
-	ID   int64 `json:"id"`
-	Type int   `json:"type"`
-}
-
-func (h *Handler) userResetFlow(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		response.WriteJSON(w, response.ErrDefault("请求失败"))
-		return
-	}
-	var req userResetFlowRequest
-	if err := decodeJSON(r.Body, &req); err != nil || req.ID <= 0 {
-		response.WriteJSON(w, response.ErrDefault("ID不能为空"))
-		return
-	}
-	now := time.Now().UnixMilli()
-	if req.Type == 2 {
-		ut, err := h.repo.GetUserTunnelByID(req.ID)
-		if err != nil {
-			response.WriteJSON(w, response.Err(-2, err.Error()))
-			return
-		}
-		if ut == nil {
-			response.WriteJSON(w, response.ErrDefault("隧道权限不存在"))
-			return
-		}
-		if err := h.repo.ResetUserTunnelFlow(ut.ID, now); err != nil {
-			response.WriteJSON(w, response.Err(-2, err.Error()))
-			return
-		}
-		h.quotaControlMu.Lock()
-		h.resumeUserPausedForwardsOnTunnel(ut.UserID, ut.TunnelID)
-		h.quotaControlMu.Unlock()
-		response.WriteJSON(w, response.OKEmpty())
-		return
-	}
-	existing, err := h.repo.GetUserByID(req.ID)
-	if err != nil {
-		writeInternalError(w, "user/reset:get", err)
-		return
-	}
-	if existing == nil {
-		response.WriteJSON(w, response.ErrDefault("用户不存在"))
-		return
-	}
-	if err := h.repo.ResetUserFlow(req.ID, now); err != nil {
-		response.WriteJSON(w, response.Err(-2, err.Error()))
-		return
-	}
-	if existing.RoleID != 0 {
-		h.quotaControlMu.Lock()
-		h.resumeUserPausedForwards(req.ID)
-		h.quotaControlMu.Unlock()
 	}
 	response.WriteJSON(w, response.OKEmpty())
 }
@@ -977,8 +646,7 @@ func (h *Handler) userPackage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := time.Now()
-	nowMs := now.UnixMilli()
-	tunnelPermissions := buildUserTunnelPermissionViews(utRows, fwdCountsByTunnel, nowMs)
+	tunnelPermissions := buildUserTunnelPermissionViews(utRows, fwdCountsByTunnel)
 	windowStart, _ := statisticsFlowWindow24h(now)
 	flowRows, err := h.repo.ListStatisticsFlowsByUserSince(userID, windowStart.UnixMilli())
 	if err != nil {
@@ -988,21 +656,13 @@ func (h *Handler) userPackage(w http.ResponseWriter, r *http.Request) {
 	statisticsFlows := buildHourlyStatisticsFlowSeries(flowRows, userID, now)
 	response.WriteJSON(w, response.OK(map[string]interface{}{
 		"userInfo": map[string]interface{}{
-			"id":             u.ID,
-			"name":           u.User,
-			"roleId":         u.RoleID,
-			"status":         u.Status,
-			"expTime":        u.ExpTime,
-			"flow":           u.Flow,
-			"flowMiB":        u.FlowMiB,
-			"flowLimitBytes": flowLimitBytes(u.Flow, u.FlowMiB),
-			"inFlow":         u.InFlow,
-			"outFlow":        u.OutFlow,
-			"flowResetTime":  u.FlowResetTime,
-			"num":            u.Num,
-			"forwardCount":   fwdCount,
-			"overQuota":      isUserForwardFlowExceeded(u),
-			"expired":        isUserForwardExpired(u, nowMs),
+			"id":           u.ID,
+			"name":         u.User,
+			"roleId":       u.RoleID,
+			"status":       u.Status,
+			"inFlow":       u.InFlow,
+			"outFlow":      u.OutFlow,
+			"forwardCount": fwdCount,
 		},
 		"tunnels":           tunnels,
 		"tunnelPermissions": tunnelPermissions,

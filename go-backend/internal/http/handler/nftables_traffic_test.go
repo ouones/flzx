@@ -201,35 +201,30 @@ func TestBuildNftCounterDeltasSkipsUnknownDirectionAndOversizedDelta(t *testing.
 	}
 }
 
-func TestBuildNftFlowUploadBatchCountsRealBytesByNodeAndKeepsLegacyBilling(t *testing.T) {
+func TestBuildNftFlowUploadBatchCountsRealBytesByNode(t *testing.T) {
 	batch := buildNftFlowUploadBatch([]nftTrafficDelta{
 		{ForwardID: 20, NodeID: 1, BytesIn: 80, BytesOut: 110},
 		{ForwardID: 21, NodeID: 1, BytesIn: 7, BytesOut: 11},
 		{ForwardID: 20, NodeID: 1, BytesIn: 20, BytesOut: 10},
 		{ForwardID: 20, NodeID: 2, BytesIn: 5, BytesOut: 6},
 	}, map[int64]repo.FlowUploadForwardMeta{
-		20: {ForwardID: 20, UserID: 2, UserTunnelID: 10, TunnelID: 1, TrafficRatio: 2, TunnelFlow: 2},
-		21: {ForwardID: 21, UserID: 2, UserTunnelID: 10, TunnelID: 1, TrafficRatio: 1.5, TunnelFlow: 2},
+		20: {ForwardID: 20, UserID: 2, TunnelID: 1},
+		21: {ForwardID: 21, UserID: 2, TunnelID: 1},
 	})
 
 	if len(batch.flowDeltas) != 3 {
 		t.Fatalf("expected three per-node flow deltas, got %#v", batch.flowDeltas)
 	}
-	// Forward 20 node 1: real (100,120); legacy billed *2*2 = (400,480).
 	first := batch.flowDeltas[0]
-	if first.ForwardID != 20 || first.NodeID != 1 || first.TunnelID != 1 || first.InFlow != 100 || first.OutFlow != 120 ||
-		first.BilledInFlow != 400 || first.BilledOutFlow != 480 || first.UserTunnelID != 10 {
+	if first.ForwardID != 20 || first.NodeID != 1 || first.TunnelID != 1 || first.InFlow != 100 || first.OutFlow != 120 {
 		t.Fatalf("unexpected first flow delta: %#v", first)
 	}
-	// Forward 20 node 2 keeps only that server's own real bytes (5,6).
 	second := batch.flowDeltas[1]
 	if second.ForwardID != 20 || second.NodeID != 2 || second.InFlow != 5 || second.OutFlow != 6 {
 		t.Fatalf("unexpected node 2 delta: %#v", second)
 	}
-	// Forward 21 real (7,11); legacy billed floor(7*1.5)*2 = 20, floor(11*1.5)*2 = 32.
 	third := batch.flowDeltas[2]
-	if third.ForwardID != 21 || third.NodeID != 1 || third.InFlow != 7 || third.OutFlow != 11 ||
-		third.BilledInFlow != 20 || third.BilledOutFlow != 32 {
+	if third.ForwardID != 21 || third.NodeID != 1 || third.InFlow != 7 || third.OutFlow != 11 {
 		t.Fatalf("unexpected third flow delta: %#v", third)
 	}
 	if traffic := batch.forwardTraffic[20]; traffic.bytesIn != 105 || traffic.bytesOut != 126 {
@@ -245,7 +240,7 @@ func TestBuildNftFlowUploadBatchSkipsRawForwardTrafficOverflow(t *testing.T) {
 		{ForwardID: 20, BytesIn: math.MaxInt64, BytesOut: 0},
 		{ForwardID: 20, BytesIn: 1, BytesOut: 0},
 	}, map[int64]repo.FlowUploadForwardMeta{
-		20: {ForwardID: 20, UserID: 2, UserTunnelID: 10, TrafficRatio: 0.5, TunnelFlow: 1},
+		20: {ForwardID: 20, UserID: 2, TunnelID: 1},
 	})
 
 	traffic := batch.forwardTraffic[20]
@@ -262,7 +257,7 @@ func TestBuildNftFlowUploadBatchSkipsMissingMeta(t *testing.T) {
 		{ForwardID: 20, BytesIn: 80, BytesOut: 110},
 		{ForwardID: 99, BytesIn: 1, BytesOut: 2},
 	}, map[int64]repo.FlowUploadForwardMeta{
-		20: {ForwardID: 20, UserID: 2, UserTunnelID: 10, TrafficRatio: 1, TunnelFlow: 1},
+		20: {ForwardID: 20, UserID: 2, TunnelID: 1},
 	})
 
 	if len(batch.flowDeltas) != 1 || batch.flowDeltas[0].ForwardID != 20 {
@@ -277,7 +272,7 @@ func TestNftBatchCoversDeltasRequiresRawAndFlowEntries(t *testing.T) {
 	deltas := []nftTrafficDelta{{ForwardID: 20, BytesIn: 1, BytesOut: 0}}
 	batch := flowUploadBatch{
 		forwardTraffic: map[int64]tunnelTrafficDelta{20: {bytesIn: 1}},
-		flowDeltas:     []repo.FlowUploadCounterDelta{{ForwardID: 20, UserID: 2, UserTunnelID: 10, InFlow: 1}},
+		flowDeltas:     []repo.FlowUploadCounterDelta{{ForwardID: 20, UserID: 2, InFlow: 1}},
 	}
 	if missing, ok := firstNftBatchMissingDelta(deltas, batch); ok || missing != 0 {
 		t.Fatalf("expected batch to cover delta, missing=%d ok=%v", missing, ok)
@@ -301,7 +296,7 @@ func TestNftBatchCoversDeltasRequiresAggregateRawTotals(t *testing.T) {
 		{ForwardID: 20, BytesIn: 1, BytesOut: 0},
 	}
 	batch := buildNftFlowUploadBatch(deltas, map[int64]repo.FlowUploadForwardMeta{
-		20: {ForwardID: 20, UserID: 2, UserTunnelID: 10, TrafficRatio: 0.5, TunnelFlow: 1},
+		20: {ForwardID: 20, UserID: 2, TunnelID: 1},
 	})
 
 	if missing, ok := firstNftBatchMissingDelta(deltas, batch); !ok || missing != 20 {
@@ -310,10 +305,9 @@ func TestNftBatchCoversDeltasRequiresAggregateRawTotals(t *testing.T) {
 }
 
 type nftablesCollectionFixture struct {
-	handler      *Handler
-	nodeID       int64
-	forwardID    int64
-	userTunnelID int64
+	handler   *Handler
+	nodeID    int64
+	forwardID int64
 }
 
 func setupNftablesCollectionFixture(t *testing.T) nftablesCollectionFixture {
@@ -325,7 +319,7 @@ func setupNftablesCollectionFixture(t *testing.T) nftablesCollectionFixture {
 	t.Cleanup(func() { _ = r.Close() })
 	h := New(r, "test-secret")
 	now := time.Now().UnixMilli()
-	if _, err := r.CreateUser("admin", "hash", 0, now+86400000, 1, 1, 100, 1, now); err != nil {
+	if _, err := r.CreateUser("admin", "hash", 0, 1, now); err != nil {
 		t.Fatalf("create user: %v", err)
 	}
 	if err := r.CreateNode("counter-node", "secret", "198.51.100.10", nil, nil, "1000-65535", nil, nil, nil, nil, nil, now, 1, "", "", 1, nil); err != nil {
@@ -337,22 +331,15 @@ func setupNftablesCollectionFixture(t *testing.T) nftablesCollectionFixture {
 	}
 	nodeID := node.ID
 	tunnelID := seedTunnelForNftables(t, h, "realm-traffic-tunnel", nodeID)
-	if err := h.repo.DB().Exec("UPDATE tunnel SET flow = 1 WHERE id = ?", tunnelID).Error; err != nil {
-		t.Fatal(err)
-	}
 	if err := h.repo.DB().Exec(`
-		INSERT INTO user_tunnel(user_id, tunnel_id, num, flow, in_flow, out_flow, flow_reset_time, exp_time, status)
-		VALUES(1, ?, 99999, 99999, 0, 0, 1, 2727251700000, 1)
-	`, tunnelID).Error; err != nil {
+		INSERT INTO user_tunnel(user_id,tunnel_id,status) VALUES (1,?,1)`, tunnelID).Error; err != nil {
 		t.Fatalf("seed user_tunnel: %v", err)
 	}
 	forward := seedForwardForNftables(t, h, tunnelID, nodeID, "203.0.113.9:8080")
-	userTunnelID := mustHandlerCount(t, h, `SELECT id FROM user_tunnel WHERE user_id = 1 AND tunnel_id = ?`, tunnelID)
 	return nftablesCollectionFixture{
-		handler:      h,
-		nodeID:       nodeID,
-		forwardID:    forward.ID,
-		userTunnelID: userTunnelID,
+		handler:   h,
+		nodeID:    nodeID,
+		forwardID: forward.ID,
 	}
 }
 
