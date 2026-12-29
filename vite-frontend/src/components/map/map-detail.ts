@@ -112,6 +112,11 @@ export function externalHostGroups(
     .sort((a, b) => compareText(a.host, b.host));
 }
 
+/** Unique external host count across resolved branches of the same host. */
+export function externalHostCount(nodes: GlobeExternalNode[]): number {
+  return externalHostGroups(nodes).length;
+}
+
 /** Unique external hostnames with all resolved IP addresses preserved. */
 export function externalHostSummaries(
   nodes: GlobeExternalNode[],

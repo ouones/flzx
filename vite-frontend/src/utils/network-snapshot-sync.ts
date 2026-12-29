@@ -74,3 +74,20 @@ export function snapshotNeedsSyncForAnyTunnel(
 
   return false;
 }
+
+export type ForwardSnapshotMutationOutcome =
+  | "success"
+  | "failure"
+  | "cancelled";
+
+/**
+ * Single-forward delete and service toggle reload the snapshot once only after
+ * a confirmed success; failures and cancellations must not request it.
+ */
+export function syncForwardSnapshotAfterMutation(
+  outcome: ForwardSnapshotMutationOutcome,
+  reloadSnapshot: () => Promise<void> | void,
+): void {
+  if (outcome !== "success") return;
+  void reloadSnapshot();
+}

@@ -20,9 +20,14 @@ import {
   lineSelectionForFilter,
   selectionLabel,
   selectionParent,
+  unlocatedNodeCount,
 } from "../globe/model.ts";
 
-import { externalHostGroups, regionDetailNodes } from "./map-detail.ts";
+import {
+  externalHostCount,
+  externalHostGroups,
+  regionDetailNodes,
+} from "./map-detail.ts";
 import {
   MANAGED_REGION_STATUS_LABEL,
   managedRegionStatus,
@@ -128,6 +133,12 @@ function MapSidePanel({
     (selectedRegionCode ? regionName(selectedRegionCode) : "");
   const selectedRegionServers = selectedRegionNodes.servers;
   const selectedRegionExternalNodes = selectedRegionNodes.externalNodes;
+  const selectedRegionExternalHostCount = externalHostCount(
+    selectedRegionExternalNodes,
+  );
+  const unlocatedExternalHostCount = externalHostCount(
+    model.unlocatedExternalNodes,
+  );
   const regionSelection = selection?.kind === "region" ? selection : null;
   const selectedRegionLines = useMemo<
     Array<{
@@ -384,10 +395,7 @@ function MapSidePanel({
             {(model.unlocatedServers.length > 0 ||
               model.unlocatedExternalNodes.length > 0) && (
               <option value="unlocated">
-                {t("未定位")} (
-                {model.unlocatedServers.length +
-                  model.unlocatedExternalNodes.length}
-                )
+                {t("未定位")} ({unlocatedNodeCount(model)})
               </option>
             )}
           </optgroup>
@@ -567,7 +575,7 @@ function MapSidePanel({
       {selectedRegionExists && selectedRegionCode && (
         <div
           className="space-y-1.5"
-          data-globe-region-external-count={selectedRegionExternalNodes.length}
+          data-globe-region-external-count={selectedRegionExternalHostCount}
           data-globe-region-marker={selectedMarker ?? "all"}
           data-globe-region-server-count={selectedRegionServers.length}
           data-testid="globe-region-details"
@@ -616,9 +624,9 @@ function MapSidePanel({
                       count: selectedRegionServers.length,
                     })
                   : null,
-                selectedRegionExternalNodes.length > 0
+                selectedRegionExternalHostCount > 0
                   ? t("{count} 个外部节点", {
-                      count: selectedRegionExternalNodes.length,
+                      count: selectedRegionExternalHostCount,
                     })
                   : null,
               ]
@@ -989,7 +997,11 @@ function MapSidePanel({
       )}
 
       {selection?.kind === "unlocated" && (
-        <div className="space-y-1.5" data-testid="globe-unlocated-details">
+        <div
+          className="space-y-1.5"
+          data-globe-unlocated-external-count={unlocatedExternalHostCount}
+          data-testid="globe-unlocated-details"
+        >
           <div className="font-medium text-foreground">
             {t("未定位")} ·{" "}
             {[
@@ -998,9 +1010,9 @@ function MapSidePanel({
                     count: model.unlocatedServers.length,
                   })
                 : null,
-              model.unlocatedExternalNodes.length > 0
+              unlocatedExternalHostCount > 0
                 ? t("{count} 个外部节点", {
-                    count: model.unlocatedExternalNodes.length,
+                    count: unlocatedExternalHostCount,
                   })
                 : null,
             ]

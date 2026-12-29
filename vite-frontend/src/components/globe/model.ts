@@ -608,7 +608,7 @@ function buildRegions(
       serverIds: list.map((server) => server.id),
       externalNodes: externalList,
       externalNodeIds: externalList.map((node) => node.id),
-      nodeCount: list.length + externalList.length,
+      nodeCount: list.length + uniqueExternalHosts(externalList).length,
       onlineCount: list.length - offlineCount,
       offlineCount,
       hasOffline: offlineCount > 0,
@@ -920,7 +920,10 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
 }
 
 export function unlocatedNodeCount(model: GlobeModel): number {
-  return model.unlocatedServers.length + model.unlocatedExternalNodes.length;
+  return (
+    model.unlocatedServers.length +
+    uniqueExternalHosts(model.unlocatedExternalNodes).length
+  );
 }
 
 export function isGlobeSelectionValid(

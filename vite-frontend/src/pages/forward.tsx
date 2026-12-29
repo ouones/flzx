@@ -407,6 +407,7 @@ export default function ForwardPage() {
     allTunnels,
     nodes,
     refreshForwardList,
+    reloadNetworkSnapshot,
     invalidateForwardListRequests,
     removeSelectedId,
   });

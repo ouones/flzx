@@ -3,9 +3,14 @@ import type { GlobeSegmentInput, GlobeServerInput } from "../globe/model.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildGlobeModel } from "../globe/model.ts";
+import {
+  buildGlobeModel,
+  isGlobeSelectionValid,
+  unlocatedNodeCount,
+} from "../globe/model.ts";
 
 import {
+  externalHostCount,
   externalHostGroups,
   externalHostSummaries,
   regionDetailNodes,
@@ -24,6 +29,7 @@ function segment(
   target: {
     nodeId?: number | null;
     countryCode?: string;
+    countrySource?: string;
     host?: string;
     ip?: string;
     port?: number;
@@ -38,6 +44,7 @@ function segment(
     target: {
       nodeId: target.nodeId ?? null,
       countryCode: target.countryCode,
+      countrySource: target.countrySource,
       host: target.host,
       ip: target.ip,
       port: target.port,
@@ -204,4 +211,96 @@ test("aggregated route badge uses result/rule counts instead of line count", () 
   };
 
   assert.equal(formatMapRouteBadge(single), "42 ms");
+});
+
+test("P2-3 region and unlocated detail counts use deduped hosts while keeping IP and port branches", () => {
+  const model = buildGlobeModel({
+    servers: [
+      ...servers,
+      { id: 3, name: "JP-01", status: 1, countryCode: "JP" },
+    ],
+    segments: [
+      segment("relay-1", 1, 1, {
+        countryCode: "JP",
+        host: "relay.example",
+        ip: "198.51.100.10",
+        port: 20001,
+        externalNodeId: "ext:relay.example@198.51.100.10",
+      }),
+      segment("relay-2", 2, 1, {
+        countryCode: "JP",
+        host: "relay.example",
+        ip: "198.51.100.11",
+        port: 20002,
+        externalNodeId: "ext:relay.example@198.51.100.11",
+      }),
+      segment("private-1", 3, 1, {
+        countrySource: "private",
+        host: "internal.example",
+        ip: "10.0.0.8",
+        port: 80,
+        externalNodeId: "ext:internal.example@10.0.0.8",
+      }),
+      segment("private-2", 4, 1, {
+        countrySource: "private",
+        host: "internal.example",
+        ip: "10.0.0.9",
+        port: 443,
+        externalNodeId: "ext:internal.example@10.0.0.9",
+      }),
+    ],
+  });
+  const jpNodes = regionDetailNodes(model, "JP", "external").externalNodes;
+
+  assert.equal(
+    model.regions.find((region) => region.regionCode === "JP")?.nodeCount,
+    2,
+  );
+  assert.equal(jpNodes.length, 2);
+  assert.equal(externalHostCount(jpNodes), 1);
+  const jpGroups = externalHostGroups(jpNodes);
+
+  assert.equal(jpGroups.length, 1);
+  assert.deepEqual(jpGroups[0].endpoints, [
+    { ip: "198.51.100.10", ports: [20001] },
+    { ip: "198.51.100.11", ports: [20002] },
+  ]);
+  assert.equal(model.unlocatedExternalNodes.length, 2);
+  assert.equal(unlocatedNodeCount(model), 1);
+  assert.equal(externalHostCount(model.unlocatedExternalNodes), 1);
+  assert.deepEqual(
+    externalHostGroups(model.unlocatedExternalNodes)[0].endpoints,
+    [
+      { ip: "10.0.0.8", ports: [80] },
+      { ip: "10.0.0.9", ports: [443] },
+    ],
+  );
+});
+
+test("P2-3 removing the last external reference invalidates the external selection", () => {
+  const before = buildGlobeModel({
+    servers,
+    segments: [
+      segment("relay-1", 1, 1, {
+        countryCode: "JP",
+        host: "relay.example",
+        ip: "198.51.100.10",
+        port: 20001,
+        externalNodeId: "ext:relay.example@198.51.100.10",
+      }),
+    ],
+  });
+  const selection = {
+    kind: "region" as const,
+    regionCode: "JP",
+    marker: "external" as const,
+  };
+
+  assert.equal(isGlobeSelectionValid(before, selection), true);
+
+  const after = buildGlobeModel({ servers, segments: [] });
+
+  assert.equal(after.externalNodes.length, 0);
+  assert.equal(after.externalRegions.length, 0);
+  assert.equal(isGlobeSelectionValid(after, selection), false);
 });
