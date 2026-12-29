@@ -321,7 +321,8 @@ export function useNetworkSnapshot() {
       if (
         mountedRef.current &&
         requestSeqRef.current === requestId &&
-        currentUserKey() === userKey
+        currentUserKey() === userKey &&
+        shared.userKey === userKey
       ) {
         setSnapshot(shared.snapshot);
       }
@@ -329,12 +330,18 @@ export function useNetworkSnapshot() {
       if (
         mountedRef.current &&
         requestSeqRef.current === requestId &&
-        currentUserKey() === userKey
+        currentUserKey() === userKey &&
+        shared.userKey === userKey
       ) {
         setError(err instanceof Error ? err.message : "获取网络快照失败");
       }
     } finally {
-      if (mountedRef.current && requestSeqRef.current === requestId) {
+      if (
+        mountedRef.current &&
+        requestSeqRef.current === requestId &&
+        currentUserKey() === userKey &&
+        shared.userKey === userKey
+      ) {
         setLoading(false);
       }
     }
@@ -346,7 +353,7 @@ export function useNetworkSnapshot() {
     const requestId = ++requestSeqRef.current;
     const syncFromShared = () => {
       if (!mountedRef.current) return;
-      if (shared.userKey !== currentUserKey()) return;
+      if (shared.userKey !== userKey || currentUserKey() !== userKey) return;
       setSnapshot(shared.snapshot);
     };
 
@@ -362,7 +369,8 @@ export function useNetworkSnapshot() {
           !cancelled &&
           mountedRef.current &&
           requestSeqRef.current === requestId &&
-          currentUserKey() === userKey
+          currentUserKey() === userKey &&
+          shared.userKey === userKey
         ) {
           setSnapshot(shared.snapshot);
         }
@@ -372,7 +380,8 @@ export function useNetworkSnapshot() {
           !cancelled &&
           mountedRef.current &&
           requestSeqRef.current === requestId &&
-          currentUserKey() === userKey
+          currentUserKey() === userKey &&
+          shared.userKey === userKey
         ) {
           setError(err instanceof Error ? err.message : "获取网络快照失败");
         }
@@ -381,7 +390,9 @@ export function useNetworkSnapshot() {
         if (
           !cancelled &&
           mountedRef.current &&
-          requestSeqRef.current === requestId
+          requestSeqRef.current === requestId &&
+          currentUserKey() === userKey &&
+          shared.userKey === userKey
         ) {
           setLoading(false);
         }

@@ -402,14 +402,25 @@ export function UserOverview() {
 
         {/* 24h Traffic */}
         <div className="flex min-w-0 flex-col justify-between bg-content1 px-3 py-3 sm:px-4 sm:py-3.5">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-default-500">
-            <Activity className="h-3.5 w-3.5 text-muted-data" />
-            {t("近 24 小时")}
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs font-medium text-default-500">
+            <span className="flex items-center gap-1.5">
+              <Activity className="h-3.5 w-3.5 text-muted-data" />
+              {t("近 24 小时")}
+            </span>
+            <span
+              className="rounded bg-default-100 px-1 py-0.5 text-[0.6rem] font-normal text-muted-data"
+              data-testid="user-24h-scope"
+            >
+              {t("当前账号 · 不受地图筛选影响")}
+            </span>
           </div>
           <div className="mt-2 text-lg font-semibold tabular-nums tracking-tight text-foreground sm:text-xl">
             {formatTrafficCompact(total24h)}
           </div>
-          <div className="mt-2 text-xs tabular-nums text-muted-data">
+          <div
+            className="mt-2 text-xs tabular-nums text-muted-data"
+            data-testid="user-24h-peak"
+          >
             {peak24hFlow > 0
               ? `${t("峰值")} ${formatTrafficCompact(peak24hFlow)}${peak24hLabel ? ` (${peak24hLabel})` : ""}`
               : t("近 24 小时暂无流量记录")}
@@ -444,7 +455,11 @@ export function UserOverview() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
         <div className="space-y-4 lg:col-span-7">
           <OverviewCard title={t("24 小时流量统计")}>
-            <HourlyFlowChart flows={statisticsFlows} height={144} />
+            <HourlyFlowChart
+              flows={statisticsFlows}
+              height={144}
+              scopeNote={t("当前账号 · 全量 · 不受地图筛选影响")}
+            />
           </OverviewCard>
 
           <ForwardSummary

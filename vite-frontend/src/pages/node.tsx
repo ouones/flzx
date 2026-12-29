@@ -34,10 +34,9 @@ import { PageLoadingState } from "@/components/page-state";
 import { NetworkGlobe } from "@/components/globe/network-globe";
 import {
   buildGlobeModel,
-  isGlobeSelectionValid,
   selectionMatchesServer,
-  type GlobeSelection,
 } from "@/components/globe/model";
+import { useGlobeSelection } from "@/components/globe/use-globe-selection";
 import { ActionSheet } from "@/components/action-sheet";
 import { useI18n } from "@/i18n";
 import {
@@ -76,9 +75,12 @@ import {
 } from "@/hooks/use-cached-state";
 import { useVisiblePolling } from "@/hooks/use-visible-polling";
 import { useNetworkSnapshot } from "@/hooks/use-network-snapshot";
+import {
+  snapshotNeedsSyncForAnyNode,
+  snapshotNeedsSyncForNode,
+} from "@/utils/network-snapshot-sync";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
 import { loadStoredOrder, saveOrder } from "@/utils/order-storage";
-import { getRoleId, getUserId } from "@/utils/session";
 import { Node, NodeForm, NodeFilterMode } from "@/pages/node/types";
 import {
   getNodeReminderEnabled,
@@ -128,7 +130,7 @@ const validateIpv6Literal = (ip: string): boolean => ipv6Regex.test(ip.trim());
 const hostnameRegex =
   /^(?=.{1,253}$)(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)(?:\.(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?))*$/;
 
-type LoadNodesOptions = { silent?: boolean; afterEdit?: boolean };
+type LoadNodesOptions = { silent?: boolean };
 
 const PAGE = "node";
 const MOUSE_SENSOR_OPTIONS = { activationConstraint: { distance: 8 } };
@@ -145,12 +147,8 @@ export default function NodePage({
   onEditorChange?: (open: boolean) => void;
 }) {
   const { t: tr } = useI18n();
-  const { snapshot: networkSnapshot } = useNetworkSnapshot();
-  const tokenUserId = getUserId();
-  const tokenRoleId = getRoleId();
-  const [globeSelection, setGlobeSelection] = useState<GlobeSelection | null>(
-    null,
-  );
+  const { snapshot: networkSnapshot, reload: reloadNetworkSnapshot } =
+    useNetworkSnapshot();
   // A revisit shows the last data at once and reloads in the background;
   // live metrics then arrive over the WebSocket as usual.
   const [nodeList, setNodeList] = useCachedState<Node[]>(PAGE, "nodes", []);
@@ -292,28 +290,26 @@ export default function NodePage({
   });
 
   // 加载节点列表
-  const nodesLoadingRef = useRef(false);
-  // A reload asked for during a silent poll (after an edit) runs after it.
-  const nodesReloadRef = useRef(false);
+  const nodeListRequestSeq = useRef(0);
+  const nodeOrderRequestSeq = useRef(0);
+  const activeNodeLoadsRef = useRef(0);
+  const invalidateNodeListRequests = useCallback(() => {
+    nodeListRequestSeq.current += 1;
+  }, []);
   const loadNodes = useCallback(async (options?: LoadNodesOptions) => {
     const silent = options?.silent ?? false;
-
-    if (nodesLoadingRef.current) {
-      if (!silent || options?.afterEdit) nodesReloadRef.current = true;
-
-      return;
-    }
-    nodesLoadingRef.current = true;
+    const requestId = ++nodeListRequestSeq.current;
 
     if (!silent) {
+      activeNodeLoadsRef.current += 1;
       setLoading(true);
     }
 
     try {
       const res = await getNodeList();
 
-      // A response started before the edit would briefly restore stale data.
-      if (nodesReloadRef.current) return;
+      // Ignore responses superseded by an edit, deletion, order save or reload.
+      if (requestId !== nodeListRequestSeq.current) return;
       if (res.code === 0) {
         const nodesData: Node[] = (res.data || []).map((node: any) => ({
           ...node,
@@ -357,17 +353,18 @@ export default function NodePage({
         }
       }
     } catch {
-      if (!silent) {
+      if (!silent && requestId === nodeListRequestSeq.current) {
         toast.error("网络错误，请重试");
       }
     } finally {
-      nodesLoadingRef.current = false;
       if (!silent) {
-        setLoading(false);
-      }
-      if (nodesReloadRef.current) {
-        nodesReloadRef.current = false;
-        void loadNodes({ silent: true });
+        activeNodeLoadsRef.current = Math.max(
+          0,
+          activeNodeLoadsRef.current - 1,
+        );
+        if (activeNodeLoadsRef.current === 0) {
+          setLoading(false);
+        }
       }
     }
   }, []);
@@ -621,7 +618,12 @@ export default function NodePage({
 
     setDeleteLoading(true);
     try {
-      const res = await deleteNode(nodeToDelete.id, uninstall);
+      const deletedNodeId = nodeToDelete.id;
+      const shouldSyncSnapshot = snapshotNeedsSyncForNode(
+        networkSnapshot,
+        deletedNodeId,
+      );
+      const res = await deleteNode(deletedNodeId, uninstall);
 
       if (res.code === 0) {
         if (res.data?.uninstall === "done") {
@@ -634,9 +636,11 @@ export default function NodePage({
           toast.success("删除成功");
         }
         showDeleteWarnings(res.data?.warnings);
-        setNodeList((prev) => prev.filter((n) => n.id !== nodeToDelete.id));
+        invalidateNodeListRequests();
+        setNodeList((prev) => prev.filter((n) => n.id !== deletedNodeId));
         setDeleteModalOpen(false);
         setNodeToDelete(null);
+        if (shouldSyncSnapshot) void reloadNetworkSnapshot();
       } else {
         toast.error(res.msg || "删除失败");
       }
@@ -702,6 +706,11 @@ export default function NodePage({
 
     try {
       const edit = editSnapshot ? nodeEditPayload(form, editSnapshot) : null;
+      const shouldSyncSnapshot = snapshotNeedsSyncForNode(
+        networkSnapshot,
+        edit?.id ?? 0,
+        !edit,
+      );
       const res = edit
         ? await updateNode(edit)
         : await createNode({ id: form.id, ...nodeFields(form) });
@@ -728,11 +737,12 @@ export default function NodePage({
         if (edit) {
           setNodeList((prev) => prev.map((n) => mergeNodeEdit(n, edit)));
           if (import.meta.env.VITE_DEMO !== "true") {
-            void loadNodes({ silent: true, afterEdit: true });
+            void loadNodes({ silent: true });
           }
         } else {
           void loadNodes();
         }
+        if (shouldSyncSnapshot) void reloadNetworkSnapshot();
       } else {
         toast.error(res.msg || (isEdit ? "更新失败" : "创建失败"));
       }
@@ -802,6 +812,9 @@ export default function NodePage({
       return nextId;
     });
 
+    const orderRequestId = ++nodeOrderRequestSeq.current;
+
+    invalidateNodeListRequests();
     setNodeOrder(newOrder);
 
     saveOrder("node-order", newOrder);
@@ -811,7 +824,10 @@ export default function NodePage({
       const nodesToUpdate = newOrder.map((id, index) => ({ id, inx: index }));
       const response = await updateNodeOrder({ nodes: nodesToUpdate });
 
+      if (orderRequestId !== nodeOrderRequestSeq.current) return;
+      invalidateNodeListRequests();
       if (response.code === 0) {
+        setNodeOrder(newOrder);
         setNodeList((prev) =>
           prev.map((node) => {
             const updated = nodesToUpdate.find((n) => n.id === node.id);
@@ -823,6 +839,8 @@ export default function NodePage({
         toast.error("保存排序失败：" + (response.msg || "未知错误"));
       }
     } catch {
+      if (orderRequestId !== nodeOrderRequestSeq.current) return;
+      invalidateNodeListRequests();
       toast.error("保存排序失败，请重试");
     }
   };
@@ -862,13 +880,20 @@ export default function NodePage({
 
   const handleBatchDelete = async (uninstall: boolean) => {
     if (selectedIds.size === 0) return;
+    const deletingIds = Array.from(selectedIds);
+    const shouldSyncSnapshot = snapshotNeedsSyncForAnyNode(
+      networkSnapshot,
+      deletingIds,
+    );
+
     setBatchLoading(true);
     try {
-      const res = await batchDeleteNodes(Array.from(selectedIds), uninstall);
+      const res = await batchDeleteNodes(deletingIds, uninstall);
 
       const r = res.data;
 
       if (res.code === 0) {
+        if (shouldSyncSnapshot) void reloadNetworkSnapshot();
         const parts = [`已删除 ${r.deleted} 个服务器`];
 
         if (r.failed) parts.push(`${r.failed} 个删除失败`);
@@ -1016,16 +1041,8 @@ export default function NodePage({
     [localNodes, networkSnapshot?.segments, networkSnapshot?.results],
   );
 
-  useEffect(() => {
-    setGlobeSelection(null);
-  }, [tokenUserId, tokenRoleId]);
-
-  useEffect(() => {
-    if (!globeSelection) return;
-    if (!isGlobeSelectionValid(globeModel, globeSelection)) {
-      setGlobeSelection(null);
-    }
-  }, [globeModel, globeSelection]);
+  const { globeSelection: activeGlobeSelection, setGlobeSelection } =
+    useGlobeSelection(globeModel);
 
   const filteredLocalNodes = useMemo(() => {
     const keywordFiltered = filterNodesByKeyword(
@@ -1066,15 +1083,15 @@ export default function NodePage({
             }
           });
 
-    if (!globeSelection) return filteredByMode;
+    if (!activeGlobeSelection) return filteredByMode;
 
     return filteredByMode.filter((node) =>
-      selectionMatchesServer(globeModel, globeSelection, node.id),
+      selectionMatchesServer(globeModel, activeGlobeSelection, node.id),
     );
   }, [
+    activeGlobeSelection,
     filterNodesByKeyword,
     globeModel,
-    globeSelection,
     localNodes,
     localSearchKeyword,
     nodeFilterMode,
@@ -1178,7 +1195,7 @@ export default function NodePage({
   const isDisplayFiltered =
     hasKeywordSearch ||
     hasActiveFilters ||
-    globeSelection !== null ||
+    activeGlobeSelection !== null ||
     sortMode !== "manual";
 
   const sortableNodeIds = useMemo(
@@ -1377,7 +1394,7 @@ export default function NodePage({
         className="mb-3"
         model={globeModel}
         pageKey="node"
-        selection={globeSelection}
+        selection={activeGlobeSelection}
         onSelectionChange={setGlobeSelection}
       />
 
@@ -1408,6 +1425,25 @@ export default function NodePage({
         />
       ) : displayNodes.length === 0 ? (
         <EmptyHint
+          action={
+            isDisplayFiltered
+              ? activeGlobeSelection
+                ? {
+                    key: "clear-globe",
+                    label: tr("清除地图条件"),
+                    onPress: () => setGlobeSelection(null),
+                  }
+                : {
+                    key: "reset",
+                    label: tr("清空条件"),
+                    onPress: () => {
+                      setLocalSearchKeyword("");
+                      setStatusFilter("all");
+                      resetNodeFilterMode();
+                    },
+                  }
+              : undefined
+          }
           text={isDisplayFiltered ? tr("没有匹配的服务器") : tr("暂无服务器")}
         />
       ) : viewMode === "table" ? (

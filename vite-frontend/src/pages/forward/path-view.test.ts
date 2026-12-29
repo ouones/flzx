@@ -1113,3 +1113,42 @@ test("target type follows managed flag, nodeId and linked compatibility", () => 
     cases.map((item) => item.expected),
   );
 });
+
+test("stale links to revoked visible segments keep the path model valid", () => {
+  const upstream = segment({
+    id: "visible-upstream",
+    forwardId: 21,
+    forwardName: "visible upstream",
+    linkState: "linked",
+  });
+  const data = snapshot(
+    [upstream],
+    [
+      {
+        upstreamSegmentId: upstream.id,
+        entryId: "removed-entry",
+        forwardId: 22,
+      },
+      {
+        upstreamSegmentId: "removed-upstream",
+        entryId: upstream.entry.id,
+        forwardId: 21,
+      },
+    ],
+  );
+  const model = buildPathModel(data);
+
+  assert.equal(model.totalRules, 1);
+  assert.equal(model.components.length, 1);
+  const members = model.components[0].levels.flatMap((level) =>
+    level.groups.flatMap((group) => group.members),
+  );
+
+  assert.deepEqual(
+    members.map((member) => member.forwardId),
+    [21],
+  );
+  assert.equal(members[0].branches[0].downstreamEntryId, undefined);
+  assert.deepEqual(traceDownstream(data, upstream.entry.id).entryIds, []);
+  assert.deepEqual(traceUpstream(data, upstream.entry.id).entryIds, []);
+});

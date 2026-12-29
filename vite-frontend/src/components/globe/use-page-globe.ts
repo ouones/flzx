@@ -1,20 +1,15 @@
-import type { GlobeModel, GlobeSelection } from "./model.ts";
+import type { GlobeModel } from "./model.ts";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 
-import { buildGlobeModel, isGlobeSelectionValid } from "./model.ts";
+import { buildGlobeModel } from "./model.ts";
+import { useGlobeSelection } from "./use-globe-selection.ts";
 
 import { useNetworkSnapshot } from "@/hooks/use-network-snapshot";
-import { getRoleId, getUserId } from "@/utils/session";
 
 /** Shared snapshot-backed globe model, selection and account reset. */
 export function usePageGlobe() {
   const { snapshot: networkSnapshot } = useNetworkSnapshot();
-  const tokenUserId = getUserId();
-  const tokenRoleId = getRoleId();
-  const [globeSelection, setGlobeSelection] = useState<GlobeSelection | null>(
-    null,
-  );
   const globeModel = useMemo<GlobeModel>(
     () =>
       buildGlobeModel({
@@ -31,17 +26,10 @@ export function usePageGlobe() {
       }),
     [networkSnapshot],
   );
-
-  useEffect(() => {
-    setGlobeSelection(null);
-  }, [tokenUserId, tokenRoleId]);
-
-  useEffect(() => {
-    if (!globeSelection || !networkSnapshot) return;
-    if (!isGlobeSelectionValid(globeModel, globeSelection)) {
-      setGlobeSelection(null);
-    }
-  }, [globeModel, globeSelection, networkSnapshot]);
+  const { globeSelection, setGlobeSelection } = useGlobeSelection(
+    globeModel,
+    Boolean(networkSnapshot),
+  );
 
   return {
     networkSnapshot,

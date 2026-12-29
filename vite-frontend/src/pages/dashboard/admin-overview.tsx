@@ -497,6 +497,7 @@ export function AdminOverview() {
         />
         <HourlyFlowPreview
           flows={statisticsFlows}
+          scopeNote={t("全局范围 · 不受地图筛选影响")}
           onPress={() => {
             const chart = trafficRef.current;
 
@@ -614,7 +615,17 @@ export function AdminOverview() {
             title={t("流量统计")}
           >
             <div className="mb-4 border-t border-divider/80 pt-3">
-              <div className="text-xs text-muted-data">{t("转发累计流量")}</div>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-data">
+                <span>{t("转发累计流量")}</span>
+                {hasGlobeFilter && (
+                  <span
+                    className="rounded bg-primary/10 px-1 py-0.5 text-[0.62rem] text-primary"
+                    data-testid="overview-filtered-traffic-scope"
+                  >
+                    {t("按当前地图筛选的可见规则")}
+                  </span>
+                )}
+              </div>
               <div className="mt-0.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 tabular-nums">
                 <div className="text-2xl font-semibold tracking-tight text-foreground">
                   {formatTraffic(forwardIn + forwardOut)}
@@ -635,7 +646,11 @@ export function AdminOverview() {
               className="mb-4 border-b border-divider/70 pb-3.5 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
               tabIndex={-1}
             >
-              <HourlyFlowChart flows={statisticsFlows} height={116} />
+              <HourlyFlowChart
+                flows={statisticsFlows}
+                height={116}
+                scopeNote={t("全局范围 · 全部账号 · 不受地图筛选影响")}
+              />
             </div>
 
             {topForwards.length === 0 ? (
@@ -655,7 +670,9 @@ export function AdminOverview() {
                       className="group block w-full py-1.5 text-left"
                       title={f.name}
                       type="button"
-                      onClick={() => navigate("/forward")}
+                      onClick={() =>
+                        navigate("/forward", { state: { forwardId: f.id } })
+                      }
                     >
                       <div className="flex items-center justify-between gap-2 text-[13px]">
                         <span className="min-w-0 truncate font-medium text-foreground">

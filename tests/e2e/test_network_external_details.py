@@ -14,6 +14,7 @@ from test_network_globe import (
     install_api,
     node,
     segment,
+    show_all_routes,
     snapshot,
     target,
     tunnel_item,
@@ -121,78 +122,28 @@ def expect_ratio(locator: Locator, online: int, total: int):
 
 
 def external_dot_clusters(page: Page):
-    """Find warning-colored external-node dots drawn on the globe canvas."""
+    """Return visible external-node diamond markers in the shared 2D map."""
     return page.evaluate(
         """() => {
-          const globe = document.querySelector('[data-testid="network-globe"]');
-          const sky = globe?.querySelector('[role="application"]');
-          const canvas = sky?.querySelector('canvas');
-          if (!canvas) return [];
-          const ctx = canvas.getContext('2d');
-          const width = canvas.width;
-          const height = canvas.height;
-          const pixels = ctx.getImageData(0, 0, width, height).data;
-          const probe = document.createElement('span');
-          probe.style.color = 'var(--warning)';
-          probe.style.display = 'none';
-          document.body.appendChild(probe);
-          const rgb = getComputedStyle(probe).color.match(/[\\d.]+/g).map(Number);
-          probe.remove();
-          const [targetR, targetG, targetB] = rgb;
-          const matches = (index) =>
-            pixels[index + 3] > 200 &&
-            Math.abs(pixels[index] - targetR) <= 16 &&
-            Math.abs(pixels[index + 1] - targetG) <= 16 &&
-            Math.abs(pixels[index + 2] - targetB) <= 16;
-          const visited = new Uint8Array(width * height);
-          const clusters = [];
-          const stack = [];
-          for (let y = 0; y < height; y += 1) {
-            for (let x = 0; x < width; x += 1) {
-              const start = y * width + x;
-              if (visited[start] || !matches(start * 4)) continue;
-              visited[start] = 1;
-              stack.push([x, y]);
-              let sumX = 0, sumY = 0, count = 0;
-              while (stack.length) {
-                const [cx, cy] = stack.pop();
-                sumX += cx;
-                sumY += cy;
-                count += 1;
-                for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-                  const nx = cx + dx;
-                  const ny = cy + dy;
-                  if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
-                  const ni = ny * width + nx;
-                  if (visited[ni] || !matches(ni * 4)) continue;
-                  visited[ni] = 1;
-                  stack.push([nx, ny]);
-                }
-              }
-              if (count >= 4) {
-                const cx = Math.round(sumX / count);
-                const cy = Math.round(sumY / count);
-                const index = (cy * width + cx) * 4;
-                clusters.push({
-                  x: sumX / count,
-                  y: sumY / count,
-                  count,
-                  color: [pixels[index], pixels[index + 1], pixels[index + 2]],
-                });
-              }
-            }
-          }
-          const rect = canvas.getBoundingClientRect();
-          const scale = width / rect.width;
-          return clusters.map((cluster) => ({
-            x: rect.left + cluster.x / scale,
-            y: rect.top + cluster.y / scale,
-            count: cluster.count,
-            color: cluster.color,
-          }));
+          const markers = [...document.querySelectorAll(
+            '[data-testid="network-globe"] [data-globe-external-marker]'
+          )];
+          return markers.map((el) => {
+            const shape = el.querySelector('[data-globe-external-diamond]');
+            const rect = (shape || el).getBoundingClientRect();
+            const style = getComputedStyle(shape || el);
+            const rgb = style.backgroundColor.match(/[\\d.]+/g)?.map(Number) || [0, 0, 0];
+            return {
+              x: rect.left + rect.width / 2,
+              y: rect.top + rect.height / 2,
+              color: rgb.slice(0, 3),
+              region: el.getAttribute('data-globe-external-marker'),
+              type: el.getAttribute('data-globe-marker'),
+              diamond: Boolean(shape),
+            };
+          });
         }"""
     )
-
 
 def wait_dot_count(page: Page, expected: int, timeout: float = 5.0):
     deadline = time.time() + timeout
@@ -209,44 +160,33 @@ def wait_dot_count(page: Page, expected: int, timeout: float = 5.0):
 
 
 def expected_region_point(page: Page, lon: float, lat: float):
-    """Project a region coordinate with the globe's default rotation."""
+    """Project a coordinate into the shared 1000x480 Pacific-centred map."""
     return page.evaluate(
         """([lon, lat]) => {
           const globe = document.querySelector('[data-testid="network-globe"]');
           const sky = globe.querySelector('[role="application"]');
           const rect = sky.getBoundingClientRect();
-          const width = sky.clientWidth;
-          const height = sky.clientHeight;
-          const cx = width / 2;
-          const cy = height / 2;
-          const radius = Math.max(40, Math.min(width * 0.43, height * 0.44));
-          const RAD = Math.PI / 180;
-          const rotationLon = 161;
-          const rotationLat = 21;
-          const lam = lon * RAD;
-          const phi = lat * RAD;
-          const lam0 = rotationLon * RAD;
-          const phi0 = rotationLat * RAD;
-          const cosPhi = Math.cos(phi);
-          const x = cosPhi * Math.sin(lam);
-          const y = Math.sin(phi);
-          const z = cosPhi * Math.cos(lam);
-          const x1 = x * Math.cos(lam0) - z * Math.sin(lam0);
-          const z1 = x * Math.sin(lam0) + z * Math.cos(lam0);
-          const y2 = y * Math.cos(phi0) - z1 * Math.sin(phi0);
-          return { x: rect.left + cx + radius * x1, y: rect.top + cy - radius * y2 };
+          const norm = ((lon + 20) % 360 + 360) % 360;
+          const x = norm / 360;
+          const y = (90 - lat) / 160;
+          return {
+            x: rect.left + x * rect.width,
+            y: rect.top + y * rect.height,
+          };
         }""",
         [lon, lat],
     )
 
-
 def expect_legend(globe: Locator):
     legend = globe.get_by_test_id("globe-legend")
     expect(legend).to_be_visible()
-    expect(legend).to_contain_text("旗帜 服务器地区")
-    expect(legend).to_contain_text("光点 外部节点")
-    expect(legend.get_by_test_id("globe-legend-flag")).to_be_visible()
+    expect(legend).to_contain_text("服务器地区")
+    expect(legend).to_contain_text("全部在线")
+    expect(legend).to_contain_text("部分离线")
+    expect(legend).to_contain_text("全部离线")
+    expect(legend).to_contain_text("外部节点")
     expect(legend.get_by_test_id("globe-legend-dot")).to_be_visible()
+    expect(legend.get_by_test_id("globe-legend-external")).to_be_visible()
     return legend
 
 
@@ -409,6 +349,7 @@ def test_admin_four_page_filters_external_scenario_without_extra_probe(
     expect(page.get_by_test_id("overview-metric-forwards")).to_contain_text("2")
 
     snapshots_before = requests.count("network/snapshot")
+    show_all_routes(globe)
     globe.locator('[data-globe-line="HK>JP"]').click()
     expect(page.get_by_test_id("globe-filter-chip")).to_be_visible()
     expect_ratio(page.get_by_test_id("overview-metric-servers"), 1, 1)
@@ -878,6 +819,7 @@ def test_issue20_desktop_flags_lines_and_four_page_filters(
     expect(choose.locator('option[value="region:US"]')).to_have_count(0)
     region_options = choose.locator('optgroup[label="地区"] option').all_inner_texts()
     assert not any("美国" in text for text in region_options)
+    show_all_routes(globe)
     expect(globe.locator('[data-globe-line="JP>US"]')).to_be_visible()
     expect(globe.locator('[data-globe-line="JP>US"]')).to_contain_text("57 ms")
 
@@ -1010,6 +952,7 @@ def test_issue20_aggregates_managed_and_external_targets_with_labels(
     expect(globe).to_contain_text("2 台服务器 · 2 个地区 · 1 个外部节点")
     expect(globe.locator('[data-globe-region="US"]')).to_have_count(1)
     expect(globe.locator('[data-globe-region="JP"]')).to_have_count(1)
+    show_all_routes(globe)
     line = globe.locator('[data-globe-line="JP>US"]')
     expect(line).to_have_count(1)
     expect(line).to_have_attribute("data-globe-line-rules", "2")
@@ -1055,7 +998,7 @@ def test_issue20_mobile_selects_line_and_reads_destination_details(
         page.goto(f"{frontend_url}/forward")
         globe = page.get_by_test_id("network-globe")
         expect(globe).to_be_visible(timeout=10000)
-        expand = globe.get_by_role("button", name="展开地球")
+        expand = globe.get_by_role("button", name="展开地图")
         if expand.count():
             expand.click()
         sky = globe.get_by_role("application")
@@ -1595,9 +1538,9 @@ def test_issue22_globe_external_dots_legend_aggregation_and_mixed_region(
     expect(globe).to_be_visible(timeout=10000)
     legend = expect_legend(globe)
     legend_box = legend.bounding_box()
-    canvas_box = globe.locator("canvas").bounding_box()
-    assert legend_box and canvas_box
-    assert legend_box["y"] + legend_box["height"] <= canvas_box["y"] + 1
+    map_box = globe.get_by_test_id("network-map").bounding_box()
+    assert legend_box and map_box
+    assert legend_box["y"] + legend_box["height"] <= map_box["y"] + 1
 
     expect(globe).to_contain_text("2 台服务器 · 2 个地区 · 4 个外部节点")
     expect(globe.locator('[data-globe-region="HK"]')).to_be_visible()
@@ -1607,6 +1550,7 @@ def test_issue22_globe_external_dots_legend_aggregation_and_mixed_region(
     expect(choose.locator('option[value="region:JP"]')).to_have_count(0)
     expect(choose.locator('option[value="region:HK"]')).to_have_count(1)
     expect(choose.locator('option[value="region:US"]')).to_have_count(1)
+    show_all_routes(globe)
     expect(globe.locator('[data-globe-line="HK>JP"]')).to_have_count(1)
     expect(globe.locator('[data-globe-line="HK>JP"]')).to_have_attribute(
         "data-globe-line-rules", "2"
@@ -1617,8 +1561,8 @@ def test_issue22_globe_external_dots_legend_aggregation_and_mixed_region(
     )
     expect(globe.locator('[data-globe-line="HK>HK"]')).to_have_count(0)
 
-    clusters = wait_dot_count(page, 2)
-    legend_dot_color = legend.get_by_test_id("globe-legend-dot").evaluate(
+    clusters = wait_dot_count(page, 3)
+    legend_dot_color = legend.get_by_test_id("globe-legend-external").evaluate(
         "(el) => getComputedStyle(el).backgroundColor"
     )
     color_match = re.match(
@@ -1626,8 +1570,10 @@ def test_issue22_globe_external_dots_legend_aggregation_and_mixed_region(
     )
     assert color_match, legend_dot_color
     legend_rgb = [int(color_match.group(i)) for i in (1, 2, 3)]
+    assert {cluster["region"] for cluster in clusters} == {"HK", "JP", "US"}
     for cluster in clusters:
-        assert cluster["count"] >= 10
+        assert cluster["type"] == "external"
+        assert cluster["diamond"] is True
         assert all(
             abs(cluster["color"][i] - legend_rgb[i]) <= 5 for i in range(3)
         )
@@ -1643,7 +1589,7 @@ def test_issue22_globe_external_dots_legend_aggregation_and_mixed_region(
     assert abs(jp_dot["x"] - jp_expected["x"]) <= 4
     assert abs(jp_dot["y"] - jp_expected["y"]) <= 4
 
-    us_box = globe.locator('[data-globe-region="US"] img').bounding_box()
+    us_box = globe.locator('[data-globe-region="US"]').bounding_box()
     assert us_box
     us_center = (
         us_box["x"] + us_box["width"] / 2,
@@ -1669,7 +1615,7 @@ def test_issue22_globe_external_dots_legend_aggregation_and_mixed_region(
     )
 
 
-def test_issue22_external_dot_rotates_hides_and_resets_with_globe(
+def test_issue22_external_dot_stays_visible_and_resets_with_flat_map(
     page: Page, frontend_url: str
 ):
     page.set_viewport_size({"width": 1280, "height": 900})
@@ -1732,31 +1678,15 @@ def test_issue22_external_dot_rotates_hides_and_resets_with_globe(
     y = box["y"] + box["height"] / 2
     page.mouse.move(x, y)
     page.mouse.down()
-    page.mouse.move(x - 30, y, steps=5)
+    page.mouse.move(x - 150, y, steps=8)
     page.mouse.up()
-    page.wait_for_timeout(250)
-    moved = wait_dot_count(page, 1)[0]
-    assert abs(moved["x"] - initial["x"]) > 1
+    page.wait_for_timeout(200)
+    # The flat Pacific map never hides the target on a back side.
+    assert len(external_dot_clusters(page)) == 1
+    expect(globe.locator('[data-globe-region="HK"]')).to_be_visible()
 
     globe.get_by_role("button", name="复位视角").click()
     page.wait_for_timeout(250)
-    reset = wait_dot_count(page, 1)[0]
-    assert abs(reset["x"] - initial["x"]) <= 2
-    assert abs(reset["y"] - initial["y"]) <= 2
-
-    for _ in range(3):
-        page.mouse.move(x, y)
-        page.mouse.down()
-        page.mouse.move(x - 150, y, steps=8)
-        page.mouse.up()
-        page.wait_for_timeout(200)
-        if not external_dot_clusters(page):
-            break
-    assert external_dot_clusters(page) == []
-    expect(globe.locator('[data-globe-region="HK"]')).to_be_hidden()
-
-    globe.get_by_role("button", name="复位视角").click()
-    page.wait_for_timeout(300)
     restored = wait_dot_count(page, 1)[0]
     assert abs(restored["x"] - initial["x"]) <= 2
     assert abs(restored["y"] - initial["y"]) <= 2

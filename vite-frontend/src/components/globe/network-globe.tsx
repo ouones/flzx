@@ -1,29 +1,48 @@
 import type { GlobeModel, GlobeSelection } from "./model.ts";
 import type { ReactNode } from "react";
 
-import { Component, lazy, Suspense, useMemo, useState } from "react";
+import {
+  Component,
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+
+import {
+  MAP_ROUTE_STATUS_COLOR,
+  MAP_ROUTE_STATUS_LABEL,
+  type MapRouteStatus,
+} from "../map/map-status.ts";
 
 import {
   formatGlobeLineSummary,
+  globeLineRuleCount,
   globeLineSummary,
+  lineSelectionForFilter,
   selectionLabel,
   toggleGlobeSelection,
+  uniqueExternalHostCount,
   unlocatedNodeCount,
 } from "./model.ts";
 import { useGlobeCollapsed } from "./use-globe-collapsed";
 
-import { CountryFlag, countryFlagUrl } from "@/components/country";
+import { CountryFlag } from "@/components/country";
 import { useI18n } from "@/i18n";
 
-const GlobeView = lazy(() => import("./globe-view.tsx"));
+const MapView = lazy(() => import("../map/map-view.tsx"));
 
 function GlobeFallbackList({
   model,
   selection,
+  unlocatedCount,
   onSelectionChange,
 }: {
   model: GlobeModel;
   selection: GlobeSelection | null;
+  unlocatedCount: number;
   onSelectionChange: (next: GlobeSelection | null) => void;
 }) {
   const { t } = useI18n();
@@ -42,7 +61,8 @@ function GlobeFallbackList({
         {model.regions.map((region) => {
           const active =
             selection?.kind === "region" &&
-            selection.regionCode === region.regionCode;
+            selection.regionCode === region.regionCode &&
+            !selection.marker;
 
           return (
             <button
@@ -64,7 +84,33 @@ function GlobeFallbackList({
             </button>
           );
         })}
-        {unlocatedNodeCount(model) > 0 && (
+        {model.externalRegions.map((region) => {
+          const active =
+            selection?.kind === "region" &&
+            selection.regionCode === region.regionCode &&
+            !selection.marker;
+
+          return (
+            <button
+              key={`external:${region.regionCode}`}
+              aria-pressed={active}
+              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs transition-colors ${
+                active
+                  ? "border-primary bg-primary/10 font-medium text-foreground"
+                  : "border-divider text-default-700 hover:bg-default-100"
+              }`}
+              data-globe-fallback-external-region={region.regionCode}
+              type="button"
+              onClick={() =>
+                pick({ kind: "region", regionCode: region.regionCode })
+              }
+            >
+              <CountryFlag code={region.regionCode} />
+              {region.name} · {t("{count} 个主机", { count: region.hostCount })}
+            </button>
+          );
+        })}
+        {unlocatedCount > 0 && (
           <button
             aria-pressed={selection?.kind === "unlocated"}
             className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs transition-colors ${
@@ -75,7 +121,7 @@ function GlobeFallbackList({
             type="button"
             onClick={() => pick({ kind: "unlocated" })}
           >
-            {t("未定位")} · {unlocatedNodeCount(model)}
+            {t("未定位")} · {unlocatedCount}
           </button>
         )}
       </div>
@@ -125,9 +171,7 @@ function GlobeFallbackList({
                   globeLineSummary(line, selection),
                 )}
                 type="button"
-                onClick={() =>
-                  pick({ kind: "line", from: line.from, to: line.to })
-                }
+                onClick={() => pick(lineSelectionForFilter(line, selection))}
               >
                 {selectionLabel(model, {
                   kind: "line",
@@ -135,7 +179,7 @@ function GlobeFallbackList({
                   to: line.to,
                 })}{" "}
                 · {formatGlobeLineSummary(globeLineSummary(line, selection))} ·{" "}
-                {line.members.length}
+                {globeLineRuleCount(line)}
               </button>
             );
           })}
@@ -181,7 +225,7 @@ export interface NetworkGlobeProps {
   className?: string;
 }
 
-/** Shared collapsible dotted globe panel for the network-related pages. */
+/** Shared collapsible Pacific-centred map panel for the network-related pages. */
 export function NetworkGlobe({
   pageKey,
   model,
@@ -194,18 +238,43 @@ export function NetworkGlobe({
 }: NetworkGlobeProps) {
   const { t } = useI18n();
   const [collapsed, setCollapsed] = useGlobeCollapsed(pageKey);
-  const [failed, setFailed] = useState(false);
+  const [showAllRoutes, setShowAllRoutes] = useState(false);
+  const preSelectionShowAllRoutes = useRef(false);
+  const previousSelectionRef = useRef(selection);
   const label = useMemo(
     () => selectionLabel(model, selection),
     [model, selection],
   );
   const unlocatedCount = unlocatedNodeCount(model);
-  const externalCount = model.externalNodes.length;
+  const externalCount = uniqueExternalHostCount(model.externalNodes);
   const heading = title ?? t("全球链路");
 
-  const clearFilter = () => onSelectionChange(null);
+  const handleSelectionChange = (next: GlobeSelection | null) => {
+    if (!selection && next) {
+      preSelectionShowAllRoutes.current = showAllRoutes;
+    }
+    onSelectionChange(next);
+  };
+
+  useEffect(() => {
+    if (previousSelectionRef.current && !selection) {
+      setShowAllRoutes(preSelectionShowAllRoutes.current);
+    }
+    previousSelectionRef.current = selection;
+  }, [selection]);
+  const clearSelection = () => handleSelectionChange(null);
+  const resetMap = () => {
+    onSelectionChange(null);
+    preSelectionShowAllRoutes.current = false;
+    setShowAllRoutes(false);
+  };
+  const toggleAllRoutes = () => {
+    setShowAllRoutes((value) => !value);
+  };
   const toggleUnlocated = () =>
-    onSelectionChange(toggleGlobeSelection(selection, { kind: "unlocated" }));
+    handleSelectionChange(
+      toggleGlobeSelection(selection, { kind: "unlocated" }),
+    );
 
   return (
     <section
@@ -223,16 +292,34 @@ export function NetworkGlobe({
               {t("可见路径")}
             </span>
           )}
-          <span className="text-xs tabular-nums text-muted-data">
-            {t("{servers} 台服务器 · {regions} 个地区", {
-              servers: model.servers.length,
-              regions: model.regions.length,
-            })}
-            {externalCount > 0 &&
-              ` · ${t("{count} 个外部节点", { count: externalCount })}`}
+          <span
+            className="text-xs tabular-nums text-muted-data"
+            data-testid="globe-summary"
+          >
+            {t(
+              "{servers} 台服务器 · {regions} 个地区 · {external} 个外部节点",
+              {
+                servers: model.servers.length,
+                regions: model.regions.length,
+                external: externalCount,
+              },
+            )}
           </span>
         </div>
         <div className="ml-auto flex items-center gap-1.5">
+          <button
+            aria-pressed={showAllRoutes}
+            className={`inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2 text-xs transition-colors ${
+              showAllRoutes
+                ? "border-primary bg-primary/10 font-medium text-foreground"
+                : "border-divider text-default-700 hover:bg-default-100"
+            }`}
+            data-testid="globe-toggle-routes"
+            type="button"
+            onClick={toggleAllRoutes}
+          >
+            {t("显示全部线路")}
+          </button>
           {unlocatedCount > 0 && (
             <button
               aria-pressed={selection?.kind === "unlocated"}
@@ -250,12 +337,12 @@ export function NetworkGlobe({
           )}
           <button
             aria-expanded={!collapsed}
-            aria-label={collapsed ? t("展开地球") : t("收起地球")}
+            aria-label={collapsed ? t("展开地图") : t("收起地图")}
             className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-divider px-2 text-xs text-default-700 transition-colors hover:bg-default-100"
             type="button"
             onClick={() => setCollapsed((value) => !value)}
           >
-            {collapsed ? t("展开地球") : t("收起地球")}
+            {collapsed ? t("展开地图") : t("收起地图")}
           </button>
         </div>
       </div>
@@ -273,7 +360,7 @@ export function NetworkGlobe({
             aria-label={t("清除地图筛选")}
             className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[0.7rem] text-muted-data transition-colors hover:bg-default-100 hover:text-foreground"
             type="button"
-            onClick={clearFilter}
+            onClick={clearSelection}
           >
             {t("清除地图筛选")} ×
           </button>
@@ -287,59 +374,119 @@ export function NetworkGlobe({
             data-testid="globe-legend"
           >
             <span className="inline-flex items-center gap-1">
-              <img
-                alt=""
+              <span
                 aria-hidden="true"
-                className="h-3 w-4 shrink-0 rounded-[1px] object-cover ring-1 ring-black/10 dark:ring-white/15"
-                data-testid="globe-legend-flag"
-                draggable={false}
-                src={countryFlagUrl("un")}
+                className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-success ring-[3px] ring-success/25"
+                data-testid="globe-legend-dot"
               />
-              <span>{t("旗帜 服务器地区")}</span>
+              <span>{t("服务器地区")}</span>
+            </span>
+            <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span
+                className="inline-flex items-center gap-1"
+                data-testid="globe-legend-online"
+              >
+                <span
+                  aria-hidden="true"
+                  className="inline-block h-2 w-2 shrink-0 rounded-full bg-success"
+                />
+                <span>{t("全部在线")}</span>
+              </span>
+              <span
+                className="inline-flex items-center gap-1"
+                data-testid="globe-legend-partial"
+              >
+                <span
+                  aria-hidden="true"
+                  className="inline-block h-2 w-2 shrink-0 rounded-full bg-warning"
+                />
+                <span>{t("部分离线")}</span>
+              </span>
+              <span
+                className="inline-flex items-center gap-1"
+                data-testid="globe-legend-offline"
+              >
+                <span
+                  aria-hidden="true"
+                  className="inline-block h-2 w-2 shrink-0 rounded-full bg-danger"
+                />
+                <span>{t("全部离线")}</span>
+              </span>
             </span>
             <span className="inline-flex items-center gap-1">
               <span
                 aria-hidden="true"
-                className="inline-block h-2 w-2 shrink-0 rounded-full bg-warning ring-[3px] ring-warning/20"
-                data-testid="globe-legend-dot"
+                className="inline-block h-2 w-2 shrink-0 rotate-45 bg-warning"
+                data-testid="globe-legend-external"
               />
-              <span>{t("光点 外部节点")}</span>
+              <span>{t("外部节点")}</span>
+            </span>
+            <span
+              className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5"
+              data-testid="globe-route-legend"
+            >
+              {(
+                [
+                  "success",
+                  "failure",
+                  "idle",
+                  "paused",
+                  "mixed",
+                ] as MapRouteStatus[]
+              ).map((status) => (
+                <span
+                  key={status}
+                  className="inline-flex items-center gap-1"
+                  data-globe-route-legend={status}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="inline-block w-4 border-t-2"
+                    style={{
+                      borderTopColor: MAP_ROUTE_STATUS_COLOR[status],
+                      borderTopStyle: status === "paused" ? "dashed" : "solid",
+                    }}
+                  />
+                  <span>{t(MAP_ROUTE_STATUS_LABEL[status])}</span>
+                </span>
+              ))}
             </span>
           </div>
-          {failed ? (
-            <GlobeFallbackList
-              model={model}
-              selection={selection}
-              onSelectionChange={onSelectionChange}
-            />
-          ) : (
-            <GlobeErrorBoundary
+          <GlobeErrorBoundary
+            fallback={
+              <GlobeFallbackList
+                model={model}
+                selection={selection}
+                unlocatedCount={unlocatedCount}
+                onSelectionChange={handleSelectionChange}
+              />
+            }
+            resetKey={`${model.servers.length}:${model.lines.length}`}
+          >
+            <Suspense
               fallback={
-                <GlobeFallbackList
-                  model={model}
-                  selection={selection}
-                  onSelectionChange={onSelectionChange}
-                />
+                <div
+                  className={`flex w-full items-center justify-center text-xs text-muted-data ${
+                    size === "large"
+                      ? "aspect-[1000/480] max-h-[470px] min-h-[260px]"
+                      : "aspect-[1000/480] max-h-[320px] min-h-[220px]"
+                  }`}
+                >
+                  {t("正在加载地图...")}
+                </div>
               }
-              resetKey={`${model.servers.length}:${model.lines.length}`}
             >
-              <Suspense
-                fallback={
-                  <div className="px-3 py-6 text-center text-xs text-muted-data sm:px-4">
-                    {t("正在加载地球...")}
-                  </div>
-                }
-              >
-                <GlobeView
-                  model={model}
-                  selection={selection}
-                  size={size}
-                  onFailure={() => setFailed(true)}
-                  onSelectionChange={onSelectionChange}
-                />
-              </Suspense>
-            </GlobeErrorBoundary>
-          )}
+              <MapView
+                model={model}
+                selection={selection}
+                showAllRoutes={showAllRoutes}
+                size={size}
+                onBlankClear={clearSelection}
+                onReset={resetMap}
+                onSelectionChange={handleSelectionChange}
+              />
+            </Suspense>
+          </GlobeErrorBoundary>
         </div>
       )}
     </section>

@@ -623,6 +623,9 @@ def test_large_snapshot_renders_bounded_and_remains_operable(page: Page, fronten
 
     # Selecting a dense line bounds detail rows while keeping the count.
     globe = page.get_by_test_id("network-globe")
+    toggle = globe.get_by_test_id("globe-toggle-routes")
+    toggle.click()
+    expect(toggle).to_have_attribute("aria-pressed", "true")
     line = globe.locator('[data-globe-line="HK>JP"]')
     expect(line).to_have_attribute("data-globe-line-rules", "10000")
     line.click()

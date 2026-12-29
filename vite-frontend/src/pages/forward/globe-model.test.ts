@@ -12,10 +12,15 @@ import {
   buildGlobeModel,
   formatGlobeLineSummary,
   globeLineSummary,
+  globeMemberResultReason,
+  globeLineVisibleMembers,
+  globeLineRuleCount,
   isGlobeSelectionValid,
+  lineSelectionForFilter,
   selectionMatchesForward,
   selectionMatchesServer,
   selectionMatchesTunnelIds,
+  selectionParent,
   unlocatedNodeCount,
 } from "../../components/globe/model.ts";
 
@@ -533,10 +538,26 @@ test("only managed server regions are selectable while external targets stay on 
   ]);
   assert.equal(
     isGlobeSelectionValid(model, { kind: "region", regionCode: "JP" }),
-    false,
+    true,
   );
   assert.equal(
     isGlobeSelectionValid(model, { kind: "region", regionCode: "US" }),
+    true,
+  );
+  assert.equal(
+    isGlobeSelectionValid(model, {
+      kind: "region",
+      regionCode: "JP",
+      marker: "external",
+    }),
+    true,
+  );
+  assert.equal(
+    isGlobeSelectionValid(model, {
+      kind: "region",
+      regionCode: "JP",
+      marker: "managed",
+    }),
     false,
   );
   assert.equal(
@@ -974,4 +995,453 @@ test("external landing dots aggregate by region across cross-region lines only",
   });
 
   assert.deepEqual(unlocated.externalLandingRegions, []);
+});
+
+test("#29 marker and region filters aggregate visible members and keep line parent context", () => {
+  const servers: GlobeServerInput[] = [
+    { id: 1, name: "HK-01", status: 1, countryCode: "HK" },
+    { id: 2, name: "HK-02", status: 1, countryCode: "HK" },
+    { id: 3, name: "US-01", status: 1, countryCode: "US" },
+  ];
+  const segments: GlobeSegmentInput[] = [
+    segment("hk-us-managed", 101, 1, 3, {
+      targetIP: "203.0.113.9",
+      targetPort: 22001,
+    }),
+    segment("hk-us-external", 102, 2, null, {
+      targetManaged: false,
+      targetCountryCode: "US",
+      targetHost: "198.51.100.20",
+      targetIP: "198.51.100.20",
+      targetPort: 443,
+      externalNodeId: "ext:198.51.100.20",
+    }),
+    segment("us-hk", 103, 3, 1, {
+      targetIP: "192.0.2.1",
+      targetPort: 22002,
+    }),
+  ];
+  const results = {
+    "hk-us-managed": { status: "ok", latencyMs: 82 },
+    "hk-us-external": { status: "timeout", latencyMs: null },
+    "us-hk": { status: "ok", latencyMs: 61 },
+  };
+  const model = buildGlobeModel({ servers, segments, results });
+  const line = model.lines.find((item) => item.key === "HK>US");
+
+  assert.ok(line);
+  const regionAll = globeLineSummary(line, {
+    kind: "region",
+    regionCode: "US",
+  });
+
+  assert.equal(regionAll.memberCount, 2);
+  assert.equal(regionAll.independentCount, 2);
+
+  const usDot = globeLineSummary(line, {
+    kind: "region",
+    regionCode: "US",
+    marker: "managed",
+  });
+
+  assert.equal(usDot.memberCount, 1);
+  assert.equal(usDot.status, "ok");
+  assert.equal(formatGlobeLineSummary(usDot), "82 ms");
+
+  const usDiamond = globeLineSummary(line, {
+    kind: "region",
+    regionCode: "US",
+    marker: "external",
+  });
+
+  assert.equal(usDiamond.memberCount, 1);
+  assert.equal(usDiamond.status, "timeout");
+  assert.equal(formatGlobeLineSummary(usDiamond), "超时");
+
+  const hkDot = globeLineSummary(line, {
+    kind: "region",
+    regionCode: "HK",
+    marker: "managed",
+  });
+
+  assert.equal(hkDot.memberCount, 2);
+  assert.equal(hkDot.independentCount, 2);
+
+  const parent = {
+    kind: "region" as const,
+    regionCode: "US",
+    marker: "managed" as const,
+  };
+  const nested = { kind: "line" as const, from: "HK", to: "US", parent };
+
+  assert.equal(globeLineSummary(line, nested).memberCount, 1);
+  assert.deepEqual(
+    globeLineVisibleMembers(line.members, nested).map(
+      (member) => member.segmentId,
+    ),
+    ["hk-us-managed"],
+  );
+  assert.deepEqual(selectionParent(nested), parent);
+  assert.equal(selectionParent({ kind: "line", from: "HK", to: "US" }), null);
+  assert.deepEqual([...selectionMatchesForward(model, nested)].sort(), [101]);
+  assert.deepEqual(
+    [
+      ...selectionMatchesForward(model, {
+        kind: "region",
+        regionCode: "US",
+        marker: "external",
+      }),
+    ],
+    [102],
+  );
+});
+
+test("#29 shared probe keeps one result while independent equal values keep count", () => {
+  const shared = [
+    probeSegment("shared-a", 1, 1, 3, { targetPort: 22001 }),
+    probeSegment("shared-b", 2, 1, 3, { targetPort: 22001 }),
+  ];
+  const sharedModel = buildGlobeModel({
+    servers,
+    segments: shared,
+    results: {
+      "shared-a": { status: "ok", latencyMs: 42 },
+      "shared-b": { status: "ok", latencyMs: 42 },
+    },
+  });
+  const sharedLine = sharedModel.lines.find((item) => item.key === "HK>JP");
+
+  assert.ok(sharedLine);
+  const sharedSummary = globeLineSummary(sharedLine);
+
+  assert.equal(sharedSummary.independentCount, 1);
+  assert.equal(sharedSummary.memberCount, 2);
+  assert.equal(sharedSummary.groups[0].members.length, 2);
+  assert.equal(formatGlobeLineSummary(sharedSummary), "42 ms");
+
+  const independentModel = buildGlobeModel({
+    servers,
+    segments: [
+      probeSegment("shared-a", 1, 1, 3, { targetPort: 22001 }),
+      probeSegment("external-b", 2, 2, 3, { targetPort: 22002 }),
+    ],
+    results: {
+      "shared-a": { status: "ok", latencyMs: 42 },
+      "external-b": { status: "ok", latencyMs: 42 },
+    },
+  });
+  const independentLine = independentModel.lines.find(
+    (item) => item.key === "HK>JP",
+  );
+
+  assert.ok(independentLine);
+  const independentSummary = globeLineSummary(independentLine);
+
+  assert.equal(independentSummary.independentCount, 2);
+  assert.deepEqual(
+    independentSummary.groups.map((group) => group.latencyMs),
+    [42, 42],
+  );
+  assert.equal(formatGlobeLineSummary(independentSummary), "2 条线路");
+});
+
+test("#30 line selection with parent is invalid when no member intersects the parent", () => {
+  const baseSegments = (includeExternal: boolean) => [
+    segment("hk-us-managed", 1, 1, 4, {
+      targetCountryCode: "US",
+      targetIP: "203.0.113.9",
+      targetPort: 22001,
+    }),
+    ...(includeExternal
+      ? [
+          segment("hk-us-external", 2, 2, 4, {
+            targetManaged: false,
+            targetCountryCode: "US",
+            targetHost: "198.51.100.20",
+            targetIP: "198.51.100.20",
+            targetPort: 443,
+            externalNodeId: "ext:198.51.100.20",
+          }),
+        ]
+      : []),
+    // Keeps the line HK>US alive, the US external region present and the
+    // saved parent server/region individually valid after member removal.
+    segment("jp-us-external", 3, 3, 4, {
+      targetManaged: false,
+      targetCountryCode: "US",
+      targetHost: "198.51.100.21",
+      targetIP: "198.51.100.21",
+      targetPort: 443,
+      externalNodeId: "ext:198.51.100.21",
+    }),
+    segment("hk-jp-managed", 4, 1, 3, {
+      targetCountryCode: "JP",
+      targetIP: "198.51.100.8",
+      targetPort: 22002,
+    }),
+    segment("hk-us-server-2", 5, 2, 4, {
+      targetCountryCode: "US",
+      targetIP: "203.0.113.9",
+      targetPort: 22003,
+    }),
+  ];
+  const parentCases = [
+    {
+      parent: {
+        kind: "region" as const,
+        regionCode: "US",
+        marker: "external" as const,
+      },
+      retainedForwardId: 2,
+    },
+    {
+      parent: { kind: "server" as const, serverId: 2 },
+      retainedForwardId: 5,
+    },
+  ];
+
+  for (const item of parentCases) {
+    const beforeSegments = baseSegments(true);
+    const before = buildGlobeModel({ servers, segments: beforeSegments });
+    const lineSelection = {
+      kind: "line" as const,
+      from: "HK",
+      to: "US",
+      parent: item.parent,
+    };
+
+    assert.equal(isGlobeSelectionValid(before, lineSelection), true);
+    const beforeForwards = [
+      ...selectionMatchesForward(before, lineSelection),
+    ].sort();
+
+    assert.ok(beforeForwards.includes(item.retainedForwardId));
+
+    const afterSegments = beforeSegments.filter(
+      (seg) => seg.id !== "hk-us-external" && seg.id !== "hk-us-server-2",
+    );
+    const after = buildGlobeModel({ servers, segments: afterSegments });
+
+    assert.ok(
+      after.lines.some((line) => line.key === "HK>US"),
+      "line HK>US itself must remain",
+    );
+    assert.equal(
+      after.lines
+        .find((line) => line.key === "HK>US")!
+        .members.map((member) => member.segmentId)
+        .join(","),
+      "hk-us-managed",
+    );
+    assert.equal(
+      isGlobeSelectionValid(after, item.parent),
+      true,
+      "parent selection alone must remain valid",
+    );
+    assert.equal(isGlobeSelectionValid(after, lineSelection), false);
+    assert.deepEqual([...selectionMatchesForward(after, lineSelection)], []);
+  }
+});
+
+test("member result reason follows the effective state over a stale server message", () => {
+  assert.equal(
+    globeMemberResultReason({
+      paused: true,
+      offline: false,
+      status: "timeout",
+      message: "连接超时",
+    }),
+    "规则已暂停",
+  );
+  assert.equal(
+    globeMemberResultReason({
+      paused: false,
+      offline: true,
+      status: "ok",
+      message: "上次探测成功",
+    }),
+    "入口或目标离线",
+  );
+  assert.equal(
+    globeMemberResultReason({
+      paused: false,
+      offline: false,
+      status: "expired",
+      message: "连接超时",
+    }),
+    "检测结果已过期",
+  );
+  assert.equal(
+    globeMemberResultReason({
+      paused: false,
+      offline: false,
+      status: "untested",
+      message: "连接超时",
+    }),
+    "暂无有效结果",
+  );
+  assert.equal(
+    globeMemberResultReason({
+      paused: false,
+      offline: false,
+      status: "timeout",
+      message: "连接超时",
+    }),
+    "连接超时",
+  );
+});
+
+test("S1 out-of-projection regions stay unlocated with details and no lines", () => {
+  const model = buildGlobeModel({
+    servers: [
+      { id: 1, name: "AQ-01", status: 1, countryCode: "AQ" },
+      { id: 2, name: "HK-01", status: 1, countryCode: "HK" },
+    ],
+    externalNodes: [
+      {
+        id: "ext:aq.example@203.0.113.50",
+        host: "aq.example",
+        ip: "203.0.113.50",
+        ports: [443],
+        countryCode: "AQ",
+      },
+      {
+        id: "ext:hk.example@203.0.113.51",
+        host: "hk.example",
+        ip: "203.0.113.51",
+        ports: [443],
+        countryCode: "HK",
+      },
+    ],
+    segments: [
+      {
+        id: "aq-hk",
+        forwardId: 1,
+        forwardName: "AQ to HK",
+        entry: { nodeId: 1 },
+        target: {
+          nodeId: 2,
+          countryCode: "HK",
+          ip: "203.0.113.51",
+          host: "hk.example",
+          port: 443,
+          externalNodeId: "ext:hk.example@203.0.113.51",
+        },
+      },
+      {
+        id: "hk-aq",
+        forwardId: 2,
+        forwardName: "HK to AQ",
+        entry: { nodeId: 2 },
+        target: {
+          nodeId: null,
+          countryCode: "AQ",
+          ip: "203.0.113.50",
+          host: "aq.example",
+          port: 443,
+          externalNodeId: "ext:aq.example@203.0.113.50",
+        },
+      },
+    ],
+  });
+
+  assert.equal(
+    model.regions.some((region) => region.regionCode === "AQ"),
+    false,
+  );
+  assert.equal(
+    model.externalRegions.some((region) => region.regionCode === "AQ"),
+    false,
+  );
+  assert.deepEqual(
+    model.unlocatedServers.map((server) => server.name),
+    ["AQ-01"],
+  );
+  assert.deepEqual(
+    model.unlocatedExternalNodes.map((node) => node.id),
+    ["ext:aq.example@203.0.113.50"],
+  );
+  assert.equal(unlocatedNodeCount(model), 2);
+  assert.equal(
+    model.lines.some((line) => line.from === "AQ" || line.to === "AQ"),
+    false,
+  );
+  assert.equal(
+    model.segments.find((segment) => segment.segmentId === "hk-aq")
+      ?.targetRegion,
+    null,
+  );
+  assert.deepEqual(
+    [...selectionMatchesForward(model, { kind: "unlocated" })].sort(),
+    [1, 2],
+  );
+  assert.deepEqual(
+    model.servers
+      .filter((server) =>
+        selectionMatchesServer(model, { kind: "unlocated" }, server.id),
+      )
+      .map((server) => server.name),
+    ["AQ-01"],
+  );
+});
+
+test("S2 line selector keeps a related parent filter and opens unrelated lines", () => {
+  const model = buildGlobeModel({
+    servers,
+    segments: [
+      segment("s101", 101, 1, 3),
+      segment("s102", 102, 2, 3),
+      segment("s103", 103, 3, 4),
+      segment("s109", 104, 1, 2),
+    ],
+  });
+  const hkToJp = model.lines.find((line) => line.key === "HK>JP");
+  const jpToUs = model.lines.find((line) => line.key === "JP>US");
+  const hkRegion = { kind: "region" as const, regionCode: "HK" };
+
+  assert.ok(hkToJp && jpToUs);
+
+  const related = lineSelectionForFilter(hkToJp, hkRegion);
+
+  assert.deepEqual(related, {
+    kind: "line",
+    from: "HK",
+    to: "JP",
+    parent: hkRegion,
+  });
+  assert.deepEqual(globeLineSummary(hkToJp, related).memberCount, 2);
+
+  const unrelated = lineSelectionForFilter(jpToUs, hkRegion);
+
+  assert.deepEqual(unrelated, { kind: "line", from: "JP", to: "US" });
+  assert.equal(isGlobeSelectionValid(model, unrelated), true);
+
+  const lineWithParent = lineSelectionForFilter(hkToJp, hkRegion);
+  const relatedFromLine = lineSelectionForFilter(
+    model.lines.find((line) => line.key === "HK>HK")!,
+    lineWithParent,
+  );
+
+  assert.deepEqual(relatedFromLine, {
+    kind: "line",
+    from: "HK",
+    to: "HK",
+    parent: hkRegion,
+  });
+});
+
+test("S2 selector rule count uses unique forward rules", () => {
+  const model = buildGlobeModel({
+    servers,
+    segments: [
+      segment("a1", 101, 1, 3),
+      segment("a2", 101, 2, 3),
+      segment("a3", 102, 1, 3),
+    ],
+  });
+  const line = model.lines.find((item) => item.key === "HK>JP");
+
+  assert.ok(line);
+  assert.equal(line.members.length, 3);
+  assert.equal(globeLineRuleCount(line), 2);
 });

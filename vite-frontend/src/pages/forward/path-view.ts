@@ -241,6 +241,10 @@ function indexSnapshot(snapshot: NetworkSnapshotApiData): SnapshotIndex {
     segmentsByEntry.set(entryId, list);
   });
   for (const link of snapshot.links ?? []) {
+    // Links left over from a revoked or deleted visible segment must not
+    // introduce entries that have no visible segments.
+    if (!segmentById.has(link.upstreamSegmentId)) continue;
+    if (!segmentsByEntry.has(link.entryId)) continue;
     if (!linksBySegment.has(link.upstreamSegmentId)) {
       linksBySegment.set(link.upstreamSegmentId, link);
     }

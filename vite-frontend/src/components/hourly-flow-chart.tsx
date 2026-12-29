@@ -98,9 +98,11 @@ function useHourlyFlow(flows: StatisticsFlowApiItem[]) {
 export function HourlyFlowPreview({
   flows,
   onPress,
+  scopeNote,
 }: {
   flows: StatisticsFlowApiItem[];
   onPress: () => void;
+  scopeNote?: string;
 }) {
   const { t } = useI18n();
   const { buckets, total, maxFlow, peak } = useHourlyFlow(flows);
@@ -112,6 +114,14 @@ export function HourlyFlowPreview({
       onClick={onPress}
     >
       <span>{t("近 24 小时流量")}</span>
+      {scopeNote && (
+        <span
+          className="min-w-0 truncate text-[0.65rem] text-muted-data"
+          data-testid="hourly-flow-scope"
+        >
+          {scopeNote}
+        </span>
+      )}
       <span className="whitespace-nowrap text-sm font-semibold tabular-nums text-foreground">
         {formatTraffic(total)}
       </span>
@@ -137,9 +147,11 @@ export function HourlyFlowPreview({
 export function HourlyFlowChart({
   flows,
   height = 128,
+  scopeNote,
 }: {
   flows: StatisticsFlowApiItem[];
   height?: number;
+  scopeNote?: string;
 }) {
   const { t } = useI18n();
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
@@ -156,8 +168,16 @@ export function HourlyFlowChart({
   return (
     <div className="@container">
       <div className="mb-3 flex flex-col flex-wrap items-baseline justify-between gap-x-2 gap-y-1 text-xs text-muted-data @min-[22rem]:flex-row">
-        <div className="flex items-baseline gap-2">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <span>{t("近 24 小时流量")}</span>
+          {scopeNote && (
+            <span
+              className="rounded bg-default-100 px-1 py-0.5 text-[0.62rem] text-muted-data"
+              data-testid="hourly-flow-scope"
+            >
+              {scopeNote}
+            </span>
+          )}
           <span className="text-[13px] font-medium tabular-nums text-foreground">
             {formatTraffic(total)}
           </span>

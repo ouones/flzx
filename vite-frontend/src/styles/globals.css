@@ -105,6 +105,14 @@
   --danger: #dc2626;
   --success: #16a34a;
   --warning: #d97706;
+
+  --map-water: #fbfcfe;
+  --map-land: #edf0f4;
+  --map-coast: #d5dbe4;
+  --map-grid: #e3e8ef;
+  --map-grid-label: #6f7a89;
+  --map-route: #4b7f7a;
+  --map-route-idle: #6b7280;
 }
 
 .dark {
@@ -168,6 +176,48 @@
   --warning-50: #2b2214;
   --warning-100: #3a2d17;
   --warning-200: #523e1c;
+
+  --map-water: #181a1e;
+  --map-land: #232830;
+  --map-coast: #343b46;
+  --map-grid: #2a2f37;
+  --map-grid-label: #9aa3b2;
+  --map-route: #6fa8a1;
+  --map-route-idle: #9aa3b2;
+}
+
+.map-land-path,
+.map-grid-line,
+.map-route-line {
+  vector-effect: non-scaling-stroke;
+}
+
+@keyframes map-ripple {
+  0% {
+    opacity: 0.5;
+    transform: scale(0.55);
+  }
+  70% {
+    opacity: 0;
+    transform: scale(1.75);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.75);
+  }
+}
+
+.map-ripple-ring {
+  animation: map-ripple 2.4s ease-out infinite;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-ripple-ring {
+    animation: none;
+    opacity: 0;
+    transform: scale(0.55);
+  }
 }
 
 html,
