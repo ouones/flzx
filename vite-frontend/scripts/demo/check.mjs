@@ -416,9 +416,32 @@ await page("Page.reload");
 await sleep(SETTLE_MS);
 for (const r of USER_PAGES) await visit("user", r);
 await visit("user", "dashboard");
-const userGlobe = await evaluate(`document.querySelector('[data-testid="network-globe"]')?.innerText || ''`);
-if (!userGlobe.includes("1 台服务器 · 2 个地区 · 1 个外部节点")) {
-  problems.push("user dashboard: expected 1 managed server, 2 regions and 1 external node");
+const userGlobeState = await evaluate(`(() => {
+  const globe = document.querySelector('[data-testid="network-globe"]');
+  if (!globe) return { text: "", flags: [], regionOptions: [], hasLine: false };
+  const flags = [...globe.querySelectorAll('[data-globe-region]')]
+    .filter(btn => getComputedStyle(btn).visibility === 'visible')
+    .map(btn => btn.dataset.globeRegion);
+  const regionOptions = [...globe.querySelectorAll('select optgroup[label="地区"] option')]
+    .map(option => option.textContent || '');
+  return {
+    text: globe.innerText || '',
+    flags,
+    regionOptions,
+    hasLine: !!globe.querySelector('[data-globe-line="CN>HK"]'),
+  };
+})()`);
+if (!userGlobeState.text.includes("1 台服务器 · 1 个地区 · 1 个外部节点")) {
+  problems.push("user dashboard: expected 1 managed server, 1 region and 1 external node");
+}
+if (userGlobeState.flags.join(",") !== "CN") {
+  problems.push(`user dashboard: expected only CN managed-server flag, got ${userGlobeState.flags.join(",")}`);
+}
+if (userGlobeState.regionOptions.some(text => text.includes("香港"))) {
+  problems.push("user dashboard: external-only region should not be a region option");
+}
+if (!userGlobeState.hasLine) {
+  problems.push("user dashboard: expected CN>HK external destination line");
 }
 await visit("user", "forward");
 const userForwardText = await evaluate(`document.querySelector('main')?.innerText || ''`);

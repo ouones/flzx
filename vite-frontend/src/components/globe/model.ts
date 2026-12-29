@@ -447,9 +447,11 @@ function buildRegions(
   }
 
   const regions: GlobeRegionNode[] = [];
-  const codes = new Set([...serversByCode.keys(), ...externalByCode.keys()]);
 
-  for (const regionCode of codes) {
+  // Flags and region filters represent managed-server regions only. External
+  // targets keep their coordinates on lines and details without becoming a
+  // standalone region flag or dropdown option.
+  for (const regionCode of serversByCode.keys()) {
     const list = serversByCode.get(regionCode) ?? [];
     const externalList = externalByCode.get(regionCode) ?? [];
     const offlineCount = list.filter((server) => server.offline).length;

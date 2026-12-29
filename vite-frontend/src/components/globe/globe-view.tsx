@@ -11,6 +11,7 @@ import { geoDistance, geoInterpolate, geoOrthographic } from "d3-geo";
 
 import { layoutFlagNodes } from "./flag-layout.ts";
 import { LAND_DOTS } from "./land-dots.ts";
+import { REGION_COORDINATES } from "./region-coordinates.ts";
 import {
   formatGlobeGroupResult,
   formatGlobeLineSummary,
@@ -444,13 +445,28 @@ export default function GlobeView({
       // Point projection itself does not apply D3's stream clipping. Keep the
       // projected endpoints for arc clipping, but only draw front-facing nodes.
       const projectedRegions = new Map<string, Point & { visible: boolean }>();
+      const projectedRegionCoords = new Map<
+        string,
+        readonly [number, number]
+      >();
 
       for (const region of currentModel.regions) {
-        const [lon, lat] = region.coordinates;
+        projectedRegionCoords.set(region.regionCode, region.coordinates);
+      }
+      for (const line of currentModel.lines) {
+        for (const code of [line.from, line.to]) {
+          if (projectedRegionCoords.has(code)) continue;
+          const coordinates = REGION_COORDINATES[code];
+
+          if (coordinates) projectedRegionCoords.set(code, coordinates);
+        }
+      }
+      for (const [code, coordinates] of projectedRegionCoords) {
+        const [lon, lat] = coordinates;
         const point = projection([lon, lat]);
 
         if (point) {
-          projectedRegions.set(region.regionCode, {
+          projectedRegions.set(code, {
             x: point[0],
             y: point[1],
             visible: toCamera(lon, lat, rotation.lon, rotation.lat).z > 0.005,
@@ -537,12 +553,8 @@ export default function GlobeView({
           const toPoint = projectedRegions.get(line.to);
 
           if (fromPoint && toPoint) {
-            const fromCoord = currentModel.regions.find(
-              (region) => region.regionCode === line.from,
-            )?.coordinates;
-            const toCoord = currentModel.regions.find(
-              (region) => region.regionCode === line.to,
-            )?.coordinates;
+            const fromCoord = projectedRegionCoords.get(line.from);
+            const toCoord = projectedRegionCoords.get(line.to);
 
             if (fromCoord && toCoord) {
               const fromCenter = nodeCenter(line.from) ?? fromPoint;
@@ -1138,6 +1150,17 @@ export default function GlobeView({
 
   const memberStatusText = (member: (typeof model.segments)[number]) =>
     globeMemberResultLabel(member);
+  const memberTargetAddress = (member: GlobeLineMember) => {
+    const host = member.targetIP || member.targetHost;
+
+    if (!host) return "";
+    const address =
+      host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+
+    return member.targetPort > 0 ? `${address}:${member.targetPort}` : address;
+  };
+  const memberTargetType = (member: GlobeLineMember) =>
+    member.targetManaged ? t("受管服务器") : t("外部节点");
   const serverName = (serverId: number) =>
     model.servers.find((server) => server.id === serverId)?.name ??
     `#${serverId}`;
@@ -1692,30 +1715,48 @@ export default function GlobeView({
                     {members.map((member) => (
                       <li
                         key={member.segmentId}
-                        className="flex items-center justify-between gap-2"
+                        className="rounded-md bg-content1/70 px-1.5 py-1"
                         data-segment-id={member.segmentId}
                         data-testid="globe-line-member"
                       >
-                        <button
-                          aria-label={t("选择服务器 {name} 重新聚合", {
-                            name: serverName(member.sourceServerId),
-                          })}
-                          className="min-w-0 truncate text-left text-[0.68rem] text-default-700 hover:underline"
-                          title={`${member.forwardName} · ${serverName(member.sourceServerId)}`}
-                          type="button"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            onSelectionChange({
-                              kind: "server",
-                              serverId: member.sourceServerId,
-                            });
-                          }}
-                        >
-                          {member.forwardName}
-                        </button>
-                        <span className="shrink-0 whitespace-nowrap text-[0.65rem] tabular-nums text-muted-data">
-                          {memberStatusText(member)}
-                        </span>
+                        <div className="flex items-center justify-between gap-2">
+                          <button
+                            aria-label={t("选择服务器 {name} 重新聚合", {
+                              name: serverName(member.sourceServerId),
+                            })}
+                            className="min-w-0 truncate text-left text-[0.68rem] text-default-700 hover:underline"
+                            title={`${member.forwardName} · ${serverName(member.sourceServerId)}`}
+                            type="button"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onSelectionChange({
+                                kind: "server",
+                                serverId: member.sourceServerId,
+                              });
+                            }}
+                          >
+                            {member.forwardName}
+                          </button>
+                          <span className="shrink-0 whitespace-nowrap text-[0.65rem] tabular-nums text-muted-data">
+                            {memberStatusText(member)}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[0.62rem] text-muted-data">
+                          <span
+                            className="rounded bg-default-100 px-1 py-0.5"
+                            data-testid="globe-line-member-type"
+                          >
+                            {memberTargetType(member)}
+                          </span>
+                          {memberTargetAddress(member) && (
+                            <span
+                              className="break-all font-mono"
+                              data-testid="globe-line-member-target"
+                            >
+                              {memberTargetAddress(member)}
+                            </span>
+                          )}
+                        </div>
                       </li>
                     ))}
                   </ul>
