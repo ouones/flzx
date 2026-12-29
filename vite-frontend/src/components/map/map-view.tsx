@@ -7,7 +7,7 @@ import { toggleGlobeSelection } from "../globe/model.ts";
 import MapBaseLayer from "./map-base-layer.tsx";
 import {
   computeMapMarkerLayout,
-  mapMarkerSelection,
+  pickNearestMarker,
 } from "./map-marker-layout.ts";
 import MapMarkersLayer from "./map-markers-layer.tsx";
 import MapRouteBadges from "./map-route-badges.tsx";
@@ -123,39 +123,6 @@ export default function MapView({
     [onSelectionChange, selection],
   );
 
-  const pickNearestMarker = (
-    stage: HTMLDivElement,
-    x: number,
-    y: number,
-  ): GlobeSelection | null => {
-    let nearest: GlobeSelection | null = null;
-    let best = Infinity;
-
-    for (const button of stage.querySelectorAll<HTMLElement>(
-      "[data-globe-marker-type]",
-    )) {
-      const regionCode =
-        button.dataset.globeRegion ?? button.dataset.globeExternalMarker;
-      const marker = button.dataset.globeMarkerType;
-
-      if (!regionCode || (marker !== "managed" && marker !== "external")) {
-        continue;
-      }
-      const rect = button.getBoundingClientRect();
-      const distance = Math.hypot(
-        x - (rect.left + rect.width / 2),
-        y - (rect.top + rect.height / 2),
-      );
-
-      if (distance < best) {
-        best = distance;
-        nearest = mapMarkerSelection(marker, regionCode);
-      }
-    }
-
-    return nearest;
-  };
-
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented) return;
     const action = mapKeyboardAction(event.key, selection, event.target, {
@@ -222,10 +189,12 @@ export default function MapView({
           const target = event.target as Element | null;
 
           if (!target?.closest("[data-globe-marker-type]")) return;
+          const rect = event.currentTarget.getBoundingClientRect();
           const next = pickNearestMarker(
-            event.currentTarget,
-            event.clientX,
-            event.clientY,
+            { clientX: event.clientX, clientY: event.clientY },
+            markerLayout.markers,
+            rect,
+            view,
           );
 
           if (!next) return;
@@ -288,6 +257,7 @@ export default function MapView({
             event.stopPropagation();
             fullReset();
           }}
+          onPointerDown={(event) => event.stopPropagation()}
         >
           ↺ {t("复位")}
         </button>

@@ -25,7 +25,10 @@ import {
   managedRegionStatus,
   managedServerStatusLabel,
 } from "./map-status.ts";
-import { mapMarkerSelection } from "./map-marker-layout.ts";
+import {
+  mapMarkerSelection,
+  markerButtonTransform,
+} from "./map-marker-layout.ts";
 import { pointToPercent } from "./projection.ts";
 
 import { CountryFlag } from "@/components/country";
@@ -476,7 +479,7 @@ export default function MapMarkersLayer({
               data-globe-region={isManaged ? regionCode : undefined}
               style={{
                 opacity: dimmed ? 0.35 : 1,
-                transform: `translate(-50%, -50%) scale(${1 / zoom})`,
+                transform: markerButtonTransform(zoom),
               }}
               type="button"
               onClick={(event) => {
