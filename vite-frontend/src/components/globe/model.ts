@@ -508,7 +508,9 @@ function findExternalHint(
   const wantedHosts = new Set(
     [host, ...ids]
       .map((value) =>
-        value ? normalizeExternalHost(value.replace(/^ext:/, "").split("@")[0]) : "",
+        value
+          ? normalizeExternalHost(value.replace(/^ext:/, "").split("@")[0])
+          : "",
       )
       .filter(Boolean),
   );
@@ -666,9 +668,10 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
     if (!targetManaged) {
       const hinted = findExternalHint(
         externalInputById,
-        [explicitExternalId, externalNodeIdFor(segment.target?.host, segment.target?.ip)].filter(
-          Boolean,
-        ),
+        [
+          explicitExternalId,
+          externalNodeIdFor(segment.target?.host, segment.target?.ip),
+        ].filter(Boolean),
         segment.target?.host,
         segment.target?.ip,
       );
@@ -809,8 +812,7 @@ export function buildGlobeModel(input: BuildGlobeModelInput): GlobeModel {
       node =
         (nodeHost
           ? externalNodes.find(
-              (candidate) =>
-                normalizeExternalHost(candidate.host) === nodeHost,
+              (candidate) => normalizeExternalHost(candidate.host) === nodeHost,
             )
           : undefined) ??
         (nodeIp

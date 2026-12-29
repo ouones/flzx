@@ -27,8 +27,9 @@ import {
 import {
   computeMapMarkerLayout,
   mapMarkerSelection,
+  markerLeaderLines,
 } from "./map-marker-layout.ts";
-import { pointToPercent } from "./projection.ts";
+import { MAP_HEIGHT, MAP_WIDTH, pointToPercent } from "./projection.ts";
 
 import { CountryFlag } from "@/components/country";
 import { useI18n } from "@/i18n";
@@ -88,6 +89,7 @@ export default function MapMarkersLayer({
     [sharedLayout, model],
   );
   const layout = sharedLayout ?? computedLayout!;
+  const leaders = useMemo(() => markerLeaderLines(layout), [layout]);
   const managedRegions = useMemo(
     () => new Map(model.regions.map((region) => [region.regionCode, region])),
     [model.regions],
@@ -414,6 +416,53 @@ export default function MapMarkersLayer({
       className="pointer-events-none absolute inset-0 z-30"
       data-map-layer="markers"
     >
+      {leaders.length > 0 && (
+        <svg
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-10 h-full w-full overflow-visible"
+          data-map-marker-leaders="true"
+          preserveAspectRatio="none"
+          viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`}
+        >
+          {leaders.map((leader) => {
+            const dimmed =
+              relatedMarkerKeys !== null && !relatedMarkerKeys.has(leader.key);
+
+            return (
+              <g
+                key={leader.key}
+                data-globe-marker-leader={leader.key}
+                data-globe-marker-leader-region={leader.regionCode}
+                data-globe-marker-leader-type={leader.type}
+                opacity={dimmed ? 0.3 : 0.85}
+              >
+                <line
+                  data-globe-marker-leader-line="true"
+                  stroke="var(--muted-data)"
+                  strokeDasharray="3 2.5"
+                  strokeLinecap="round"
+                  strokeWidth={1.1}
+                  vectorEffect="non-scaling-stroke"
+                  x1={leader.point.x}
+                  x2={leader.anchor.x}
+                  y1={leader.point.y}
+                  y2={leader.anchor.y}
+                />
+                <circle
+                  cx={leader.anchor.x}
+                  cy={leader.anchor.y}
+                  data-globe-marker-leader-anchor="true"
+                  fill="var(--muted-data)"
+                  r={2.4}
+                  stroke="var(--content1)"
+                  strokeWidth={0.8}
+                />
+              </g>
+            );
+          })}
+        </svg>
+      )}
+
       {layout.markers.map((marker) => {
         const regionCode = marker.regionCode;
         const isManaged = marker.type === "managed";

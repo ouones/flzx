@@ -90,6 +90,19 @@ function clampBox(
   };
 }
 
+export interface MapRouteBadgeAnchor {
+  key: string;
+  point: MapPoint;
+}
+
+export interface MapRouteBadgeLeader {
+  key: string;
+  anchor: MapPoint;
+  point: MapPoint;
+}
+
+export const MAP_ROUTE_BADGE_LEADER_MIN_OFFSET = 12;
+
 /**
  * Deterministic badge collision avoidance. Badges stay in map coordinates so
  * they move with markers and routes while avoiding each other, map edges and
@@ -164,4 +177,31 @@ export function layoutMapRouteBadges(
   }
 
   return result;
+}
+
+/**
+ * Collision avoidance may move a badge away from its own route midpoint (the
+ * search radius goes up to 520 map units). A thin connector from the badge to
+ * that midpoint keeps dense badges from being mistaken for another route.
+ */
+export function routeBadgeLeaders(
+  anchors: ReadonlyArray<MapRouteBadgeAnchor>,
+  positions: Record<string, MapPoint | undefined>,
+  minOffset = MAP_ROUTE_BADGE_LEADER_MIN_OFFSET,
+): MapRouteBadgeLeader[] {
+  const leaders: MapRouteBadgeLeader[] = [];
+
+  for (const anchor of anchors) {
+    const point = positions[anchor.key];
+
+    if (!point) continue;
+    if (
+      Math.hypot(point.x - anchor.point.x, point.y - anchor.point.y) < minOffset
+    ) {
+      continue;
+    }
+    leaders.push({ key: anchor.key, anchor: anchor.point, point });
+  }
+
+  return leaders;
 }

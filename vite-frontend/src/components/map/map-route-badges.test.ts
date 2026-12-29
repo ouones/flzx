@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { layoutMapRouteBadges } from "./map-route-badge-layout.ts";
+import {
+  layoutMapRouteBadges,
+  routeBadgeLeaders,
+} from "./map-route-badge-layout.ts";
 
 test("dense route badges are offset into non-overlapping boxes inside the map", () => {
   const seeds = [
@@ -39,5 +42,46 @@ test("dense route badges are offset into non-overlapping boxes inside the map", 
 
       assert.equal(overlap, false, `${seeds[i].key} overlaps ${seeds[j].key}`);
     }
+  }
+});
+
+test("displaced route badges keep a leader back to their own route midpoint", () => {
+  const seeds = [
+    { key: "A>B", point: { x: 500, y: 200 } },
+    { key: "A>C", point: { x: 500, y: 200 } },
+    { key: "C>D", point: { x: 700, y: 220 } },
+  ];
+  const positions = layoutMapRouteBadges(
+    [
+      { ...seeds[0], width: 110, height: 24 },
+      { ...seeds[1], width: 110, height: 24 },
+      { ...seeds[2], width: 60, height: 24 },
+    ],
+    {
+      markers: [{ x: 500, y: 200 }],
+      markerRadius: 17,
+      gap: 4,
+      marginX: 8,
+      marginY: 8,
+    },
+  );
+  const leaders = routeBadgeLeaders(seeds, positions);
+  const leaderKeys = leaders.map((leader) => leader.key).sort();
+
+  // The isolated badge stays on its midpoint and needs no connector line.
+  assert.equal(leaderKeys.includes("C>D"), false);
+  assert.deepEqual(leaderKeys, ["A>B", "A>C"]);
+  for (const leader of leaders) {
+    const seed = seeds.find((item) => item.key === leader.key);
+
+    assert.ok(seed);
+    assert.deepEqual(leader.anchor, seed.point);
+    assert.deepEqual(leader.point, positions[leader.key]);
+    assert.ok(
+      Math.hypot(
+        leader.point.x - leader.anchor.x,
+        leader.point.y - leader.anchor.y,
+      ) >= 12,
+    );
   }
 });

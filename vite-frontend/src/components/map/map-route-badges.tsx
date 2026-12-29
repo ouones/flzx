@@ -12,11 +12,15 @@ import {
   segmentMatchesSelection,
 } from "../globe/model.ts";
 
-import { layoutMapRouteBadges } from "./map-route-badge-layout.ts";
+import {
+  layoutMapRouteBadges,
+  routeBadgeLeaders,
+} from "./map-route-badge-layout.ts";
 import { buildMapRoutes } from "./map-route-geometry.ts";
 import {
   formatMapRouteBadge,
   isMapRouteVisible,
+  MAP_ROUTE_STATUS_COLOR,
   MAP_ROUTE_STATUS_LABEL,
   mapRouteStatus,
   mapRouteVisibleMembers,
@@ -144,6 +148,19 @@ export default function MapRouteBadges({
   );
   const badgeRefs = useRef(new Map<string, HTMLButtonElement | null>());
   const [positions, setPositions] = useState<Record<string, MapPoint>>({});
+  const badgeAnchors = useMemo(
+    () =>
+      entries.flatMap((entry) =>
+        entry.route.mid
+          ? [{ key: entry.route.key, point: entry.route.mid }]
+          : [],
+      ),
+    [entries],
+  );
+  const badgeLeaders = useMemo(
+    () => routeBadgeLeaders(badgeAnchors, positions),
+    [badgeAnchors, positions],
+  );
 
   useLayoutEffect(() => {
     const width = stageSize?.width || 900;
@@ -190,6 +207,50 @@ export default function MapRouteBadges({
 
   return (
     <div className="pointer-events-none absolute inset-0 z-20 hidden md:block">
+      {badgeLeaders.length > 0 && (
+        <svg
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"
+          data-map-badge-leaders="true"
+          preserveAspectRatio="none"
+          viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`}
+        >
+          {badgeLeaders.map((leader) => {
+            const entry = entries.find((item) => item.route.key === leader.key);
+
+            if (!entry) return null;
+            const color = MAP_ROUTE_STATUS_COLOR[entry.status];
+
+            return (
+              <g
+                key={leader.key}
+                data-globe-badge-leader={leader.key}
+                opacity={entry.active ? 0.75 : 0.25}
+              >
+                <line
+                  data-globe-badge-leader-line="true"
+                  stroke={color}
+                  strokeDasharray="2.5 2.5"
+                  strokeLinecap="round"
+                  strokeWidth={1}
+                  vectorEffect="non-scaling-stroke"
+                  x1={leader.point.x}
+                  x2={leader.anchor.x}
+                  y1={leader.point.y}
+                  y2={leader.anchor.y}
+                />
+                <circle
+                  cx={leader.anchor.x}
+                  cy={leader.anchor.y}
+                  data-globe-badge-leader-anchor="true"
+                  fill={color}
+                  r={2.1}
+                />
+              </g>
+            );
+          })}
+        </svg>
+      )}
       {entries.map((entry) => {
         const { route, line, fromName, toName, pressed, summary } = entry;
         const position = pointToPercent(

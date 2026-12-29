@@ -113,8 +113,8 @@ python tests/acceptance/frontend_load.py \
 ```bash
 (cd vite-frontend && pnpm install --frozen-lockfile)
 
-# Node 单元测试（98 项）
-(cd vite-frontend && bash -c 'shopt -s globstar nullglob; files=(src/pages/forward/**/*.test.ts src/pages/forward/**/*.test.js src/pages/forward/**/*.test.mjs src/utils/**/*.test.ts); node --experimental-strip-types --test "${files[@]}" scripts/nginx-csp.test.mjs')
+# Node 单元测试（113 项，含地图投影、标记避让、引线、浮卡、键盘与线路徽标占位）
+(cd vite-frontend && bash -c 'shopt -s globstar nullglob; files=(src/pages/forward/**/*.test.ts src/pages/forward/**/*.test.js src/pages/forward/**/*.test.mjs src/utils/**/*.test.ts src/components/map/**/*.test.ts); node --experimental-strip-types --test "${files[@]}" scripts/nginx-csp.test.mjs')
 
 # 生产构建与离线演示浏览器检查（7 admin + 3 user 页面；含 2D 地图双标记避让、跨太平洋线路、外部节点、目标类型标签与端口互联流程）
 (cd vite-frontend && pnpm run build)
@@ -126,8 +126,8 @@ Playwright 端到端测试的依赖安装与手动运行方式见 [`tests/e2e/RE
 ```bash
 cd tests/e2e
 
-# 正常组（105 项）：API、导航、完整路径与目标类型标签、2D 太平洋地图四态／线路／触控／密集标记／筛选与权限、大快照与完整 IX 验收
-python with_server.py -- pytest test_api.py test_dashboard.py::TestNavigation test_forward_network.py test_network_globe.py test_network_external_details.py test_globe_flags.py test_network_review_regression.py test_user_permissions.py test_ix_acceptance.py test_forward_target_label.py test_pacific_map.py test_pacific_map_routes.py test_pacific_map_selection_29.py test_pacific_map_touch.py test_map_markers_26.py test_pacific_map_filtering_30.py test_pacific_map_24_closeout.py
+# 正常组（113 项）：API、导航、完整路径与目标类型标签、2D 太平洋地图四态／线路／触控／密集标记／筛选与权限、大快照、完整 IX 验收与交接修复回归
+python with_server.py -- pytest test_api.py test_dashboard.py::TestNavigation test_forward_network.py test_network_globe.py test_network_external_details.py test_globe_flags.py test_network_review_regression.py test_user_permissions.py test_ix_acceptance.py test_forward_target_label.py test_pacific_map.py test_pacific_map_routes.py test_pacific_map_selection_29.py test_pacific_map_touch.py test_map_markers_26.py test_pacific_map_filtering_30.py test_pacific_map_24_closeout.py test_pacific_map_review_fixes.py
 
 # 首次改密组（13 项）：登录、首次强制改密与初始仪表盘
 E2E_ADMIN_USER=admin_user python with_server.py -- pytest test_auth.py test_dashboard.py::TestDashboard

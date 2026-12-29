@@ -24,6 +24,16 @@ export interface MapMarkerLayout {
   points: Record<string, MapPoint>;
 }
 
+export interface MapMarkerLeader {
+  key: string;
+  type: MapMarkerType;
+  regionCode: string;
+  anchor: MapPoint;
+  point: MapPoint;
+}
+
+export const MAP_MARKER_LEADER_MIN_DISTANCE = 10;
+
 export interface MapMarkerLayoutOptions {
   minDistance?: number;
   margin?: number;
@@ -167,4 +177,26 @@ export function markerPoint(
   regionCode: string,
 ): MapPoint | undefined {
   return layout.points[markerKey(type, regionCode)];
+}
+
+/**
+ * Markers pushed aside by collision avoidance stay tied to their real region
+ * anchor with a thin leader line, so a displaced diamond is not mistaken for
+ * a neighbouring region. Markers placed on their anchor need no line.
+ */
+export function markerLeaderLines(
+  layout: MapMarkerLayout,
+  minDistance = MAP_MARKER_LEADER_MIN_DISTANCE,
+): MapMarkerLeader[] {
+  return layout.markers
+    .filter(
+      (marker) => Math.hypot(marker.offset.x, marker.offset.y) >= minDistance,
+    )
+    .map((marker) => ({
+      key: marker.key,
+      type: marker.type,
+      regionCode: marker.regionCode,
+      anchor: marker.anchor,
+      point: marker.point,
+    }));
 }
