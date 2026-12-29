@@ -32,11 +32,9 @@ import { GeoAttribution } from "@/components/country";
 import { NetworkGlobe } from "@/components/globe/network-globe";
 import {
   buildGlobeModel,
-  isGlobeSelectionValid,
-  resolveGlobeSelection,
   selectionMatchesTunnelIds,
-  type GlobeSelection,
 } from "@/components/globe/model";
+import { useGlobeSelection } from "@/components/globe/use-globe-selection";
 import { useNetworkSnapshot } from "@/hooks/use-network-snapshot";
 import {
   snapshotNeedsSyncForAnyTunnel,
@@ -91,7 +89,6 @@ import {
 } from "@/pages/tunnel/form";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
 import { loadStoredOrder, saveOrder } from "@/utils/order-storage";
-import { getRoleId, getUserId } from "@/utils/session";
 import {
   applyDiagnosisFallbackFailure,
   applyDiagnosisFallbackSuccess,
@@ -137,15 +134,8 @@ export default function TunnelPage() {
   const { t: tr } = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
-  const {
-    snapshot: networkSnapshot,
-    reload: reloadNetworkSnapshot,
-  } = useNetworkSnapshot();
-  const tokenUserId = getUserId();
-  const tokenRoleId = getRoleId();
-  const [globeSelection, setGlobeSelection] = useState<GlobeSelection | null>(
-    null,
-  );
+  const { snapshot: networkSnapshot, reload: reloadNetworkSnapshot } =
+    useNetworkSnapshot();
   const [loading, setLoading] = useState(true);
   const [tunnels, setTunnels] = useCachedState<Tunnel[]>(PAGE, "tunnels", []);
   const [tunnelOrder, setTunnelOrder] = useCachedState<number[]>(
@@ -195,10 +185,8 @@ export default function TunnelPage() {
       }),
     [networkSnapshot],
   );
-  const activeGlobeSelection = useMemo(
-    () => resolveGlobeSelection(globeModel, globeSelection),
-    [globeModel, globeSelection],
-  );
+  const { globeSelection: activeGlobeSelection, setGlobeSelection } =
+    useGlobeSelection(globeModel, Boolean(networkSnapshot));
   const globeTunnelIds = useMemo(
     () =>
       activeGlobeSelection
@@ -206,17 +194,6 @@ export default function TunnelPage() {
         : null,
     [activeGlobeSelection, globeModel],
   );
-
-  useEffect(() => {
-    setGlobeSelection(null);
-  }, [tokenUserId, tokenRoleId]);
-
-  useEffect(() => {
-    if (!globeSelection || !networkSnapshot) return;
-    if (!isGlobeSelectionValid(globeModel, globeSelection)) {
-      setGlobeSelection(null);
-    }
-  }, [globeModel, globeSelection, networkSnapshot]);
 
   // 模态框状态
   const [modalOpen, setModalOpen] = useState(false);
@@ -992,6 +969,7 @@ export default function TunnelPage() {
       networkSnapshot,
       deletingTunnelIds,
     );
+
     try {
       const res = await batchDeleteTunnelsWithForwards({
         ids: deletingTunnelIds,

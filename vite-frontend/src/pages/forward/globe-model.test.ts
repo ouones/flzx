@@ -1291,7 +1291,6 @@ test("member result reason follows the effective state over a stale server messa
   );
 });
 
-
 test("S1 out-of-projection regions stay unlocated with details and no lines", () => {
   const model = buildGlobeModel({
     servers: [
@@ -1404,11 +1403,13 @@ test("S2 line selector keeps a related parent filter and opens unrelated lines",
 
   const related = lineSelectionForFilter(hkToJp, hkRegion);
 
-  assert.deepEqual(related, { kind: "line", from: "HK", to: "JP", parent: hkRegion });
-  assert.deepEqual(
-    globeLineSummary(hkToJp, related).memberCount,
-    2,
-  );
+  assert.deepEqual(related, {
+    kind: "line",
+    from: "HK",
+    to: "JP",
+    parent: hkRegion,
+  });
+  assert.deepEqual(globeLineSummary(hkToJp, related).memberCount, 2);
 
   const unrelated = lineSelectionForFilter(jpToUs, hkRegion);
 

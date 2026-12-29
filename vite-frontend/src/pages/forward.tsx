@@ -20,11 +20,9 @@ import { GeoAttribution } from "@/components/country";
 import { NetworkGlobe } from "@/components/globe/network-globe";
 import {
   buildGlobeModel,
-  isGlobeSelectionValid,
-  resolveGlobeSelection,
   selectionMatchesForward,
-  type GlobeSelection,
 } from "@/components/globe/model";
+import { useGlobeSelection } from "@/components/globe/use-globe-selection";
 import {
   EmptyHint,
   PageHeader,
@@ -124,9 +122,6 @@ export default function ForwardPage() {
     reload: reloadNetworkSnapshot,
     refreshSegment,
   } = useNetworkSnapshot();
-  const [globeSelection, setGlobeSelection] = useState<GlobeSelection | null>(
-    null,
-  );
   const globeModel = useMemo(
     () =>
       buildGlobeModel({
@@ -143,10 +138,8 @@ export default function ForwardPage() {
       }),
     [networkSnapshot],
   );
-  const activeGlobeSelection = useMemo(
-    () => resolveGlobeSelection(globeModel, globeSelection),
-    [globeModel, globeSelection],
-  );
+  const { globeSelection: activeGlobeSelection, setGlobeSelection } =
+    useGlobeSelection(globeModel, Boolean(networkSnapshot));
   const globeForwardIds = useMemo(
     () =>
       activeGlobeSelection
@@ -154,17 +147,6 @@ export default function ForwardPage() {
         : null,
     [activeGlobeSelection, globeModel],
   );
-
-  useEffect(() => {
-    setGlobeSelection(null);
-  }, [tokenUserId, tokenRoleId]);
-
-  useEffect(() => {
-    if (!globeSelection || !networkSnapshot) return;
-    if (!isGlobeSelectionValid(globeModel, globeSelection)) {
-      setGlobeSelection(null);
-    }
-  }, [globeModel, globeSelection, networkSnapshot]);
   const [loading, setLoading] = useState(true);
   const [forwards, setForwards] = useCachedState<Forward[]>(
     PAGE,

@@ -34,11 +34,6 @@ export interface MapMarkerLeader {
 
 export const MAP_MARKER_LEADER_MIN_DISTANCE = 10;
 
-export interface MapMarkerLayoutOptions {
-  minDistance?: number;
-  margin?: number;
-}
-
 const DEFAULT_MIN_DISTANCE = 58;
 const DEFAULT_MARGIN = 18;
 
@@ -53,64 +48,176 @@ export function mapMarkerSelection(
   return { kind: "region", regionCode, marker: type };
 }
 
-function clampCandidate(point: MapPoint, margin: number): MapPoint | null {
-  if (
-    point.x < margin ||
-    point.x > MAP_WIDTH - margin ||
-    point.y < margin ||
-    point.y > MAP_HEIGHT - margin
-  ) {
-    return null;
-  }
-
-  return point;
+interface MarkerSeed {
+  type: MapMarkerType;
+  regionCode: string;
+  anchor: MapPoint;
 }
 
-function pointIsFree(
-  point: MapPoint,
-  placed: MapPoint[],
-  minDistance: number,
-): boolean {
-  return placed.every(
-    (other) => Math.hypot(point.x - other.x, point.y - other.y) >= minDistance,
+interface GridOffset {
+  i: number;
+  j: number;
+  distance: number;
+}
+
+class MarkerOccupancy {
+  private readonly cellSize: number;
+  private readonly cells = new Map<string, MapPoint[]>();
+
+  constructor(spacing: number) {
+    this.cellSize = Math.max(1, spacing);
+  }
+
+  private key(x: number, y: number): string {
+    return `${Math.floor(x / this.cellSize)}:${Math.floor(y / this.cellSize)}`;
+  }
+
+  add(point: MapPoint) {
+    const key = this.key(point.x, point.y);
+    const bucket = this.cells.get(key) ?? [];
+
+    bucket.push(point);
+    this.cells.set(key, bucket);
+  }
+
+  isFree(point: MapPoint, minDistance: number): boolean {
+    const cellX = Math.floor(point.x / this.cellSize);
+    const cellY = Math.floor(point.y / this.cellSize);
+
+    for (let dx = -1; dx <= 1; dx += 1) {
+      for (let dy = -1; dy <= 1; dy += 1) {
+        const bucket = this.cells.get(`${cellX + dx}:${cellY + dy}`);
+
+        if (!bucket) continue;
+        for (const other of bucket) {
+          if (Math.hypot(point.x - other.x, point.y - other.y) < minDistance) {
+            return false;
+          }
+        }
+      }
+    }
+
+    return true;
+  }
+}
+
+/**
+ * Chooses the largest collision distance that still keeps a bounded grid of
+ * candidate positions for every marker. Dense maps adapt spacing instead of
+ * scanning forever and falling back to overlapping markers.
+ */
+function markerSpacing(count: number): number {
+  if (count <= 1) return DEFAULT_MIN_DISTANCE;
+  const usableWidth = MAP_WIDTH - DEFAULT_MARGIN * 2;
+  const usableHeight = MAP_HEIGHT - DEFAULT_MARGIN * 2;
+  let spacing = DEFAULT_MIN_DISTANCE;
+
+  while (spacing > 1) {
+    const cols = Math.max(1, Math.floor(usableWidth / spacing));
+    const rows = Math.max(1, Math.floor(usableHeight / spacing));
+
+    // A square grid candidate can be blocked by at most four existing points.
+    if (cols * rows >= count * 4) break;
+    spacing -= 1;
+  }
+
+  return Math.max(1, spacing);
+}
+
+function buildGridOffsets(spacing: number): GridOffset[] {
+  const maxI = Math.ceil(MAP_WIDTH / spacing);
+  const maxJ = Math.ceil(MAP_HEIGHT / spacing);
+  const offsets: GridOffset[] = [];
+
+  for (let i = -maxI; i <= maxI; i += 1) {
+    for (let j = -maxJ; j <= maxJ; j += 1) {
+      if (i === 0 && j === 0) continue;
+      offsets.push({ i, j, distance: i * i + j * j });
+    }
+  }
+  offsets.sort((a, b) => {
+    if (a.distance !== b.distance) return a.distance - b.distance;
+    // Keep the same lower-left preference as the short spiral search.
+    const aLowerLeft = a.i < 0 && a.j >= 0 ? 0 : 1;
+    const bLowerLeft = b.i < 0 && b.j >= 0 ? 0 : 1;
+
+    if (aLowerLeft !== bLowerLeft) return aLowerLeft - bLowerLeft;
+    if (a.i !== b.i) return a.i - b.i;
+
+    return b.j - a.j;
+  });
+
+  return offsets;
+}
+
+function insideMap(point: MapPoint): boolean {
+  return (
+    point.x >= 0 &&
+    point.x <= MAP_WIDTH &&
+    point.y >= 0 &&
+    point.y <= MAP_HEIGHT
+  );
+}
+
+function insideMargin(point: MapPoint, margin: number): boolean {
+  return (
+    point.x >= margin &&
+    point.x <= MAP_WIDTH - margin &&
+    point.y >= margin &&
+    point.y <= MAP_HEIGHT - margin
   );
 }
 
 function placeMarker(
   anchor: MapPoint,
-  placed: MapPoint[],
+  occupancy: MarkerOccupancy,
   minDistance: number,
   margin: number,
-): MapPoint {
-  const clampedAnchor = clampCandidate(anchor, margin) ?? anchor;
+  offsets: GridOffset[],
+): MapPoint | null {
+  if (insideMap(anchor) && occupancy.isFree(anchor, minDistance)) {
+    return anchor;
+  }
 
-  if (pointIsFree(clampedAnchor, placed, minDistance)) return clampedAnchor;
+  const ringStep = Math.max(6, Math.round(minDistance / 2));
+  const maxRadius = Math.min(600, Math.hypot(MAP_WIDTH, MAP_HEIGHT));
 
-  // Deterministic spiral search: nearest free point to the anchor, preferring
-  // the lower-left ocean side of a shared anchor first.
-  const step = 6;
-  const maxRadius = 600;
+  // Bounded spiral around the anchor first; it preserves the lower-left
+  // preference for markers that share an anchor.
+  for (let radius = minDistance; radius <= maxRadius; radius += ringStep) {
+    for (let index = 0; index < 16; index += 1) {
+      const angle = Math.PI * 0.75 + (index * Math.PI * 2) / 16;
+      const candidate = {
+        x: anchor.x + Math.cos(angle) * radius,
+        y: anchor.y + Math.sin(angle) * radius,
+      };
 
-  for (let radius = step; radius <= maxRadius; radius += step) {
-    const count = Math.max(16, Math.ceil((2 * Math.PI * radius) / step));
-    const startAngle = (Math.PI * 3) / 4;
-
-    for (let index = 0; index < count; index += 1) {
-      const angle = startAngle + (index * 2 * Math.PI) / count;
-      const point = clampCandidate(
-        {
-          x: anchor.x + Math.cos(angle) * radius,
-          y: anchor.y + Math.sin(angle) * radius,
-        },
-        margin,
-      );
-
-      if (!point) continue;
-      if (pointIsFree(point, placed, minDistance)) return point;
+      if (
+        insideMargin(candidate, margin) &&
+        occupancy.isFree(candidate, minDistance)
+      ) {
+        return candidate;
+      }
     }
   }
 
-  return clampedAnchor;
+  // Guaranteed bounded fallback: a finite grid around the anchor with spacing
+  // large enough that a free slot exists while capacity remains.
+  for (const offset of offsets) {
+    const candidate = {
+      x: anchor.x + offset.i * minDistance,
+      y: anchor.y + offset.j * minDistance,
+    };
+
+    if (
+      insideMargin(candidate, margin) &&
+      occupancy.isFree(candidate, minDistance)
+    ) {
+      return candidate;
+    }
+  }
+
+  return null;
 }
 
 /**
@@ -118,17 +225,8 @@ function placeMarker(
  * hit targets. Returns each visible marker's original anchor and actual
  * rendered center in the shared 1000x480 map coordinate space.
  */
-export function computeMapMarkerLayout(
-  model: GlobeModel,
-  options: MapMarkerLayoutOptions = {},
-): MapMarkerLayout {
-  const minDistance = options.minDistance ?? DEFAULT_MIN_DISTANCE;
-  const margin = options.margin ?? DEFAULT_MARGIN;
-  const seeds: Array<{
-    type: MapMarkerType;
-    regionCode: string;
-    anchor: MapPoint;
-  }> = [];
+export function computeMapMarkerLayout(model: GlobeModel): MapMarkerLayout {
+  const seeds: MarkerSeed[] = [];
 
   for (const region of model.regions) {
     const anchor = projectRegionCode(region.regionCode);
@@ -145,12 +243,23 @@ export function computeMapMarkerLayout(
     }
   }
 
-  const placed: MapPoint[] = [];
+  const minDistance = markerSpacing(seeds.length);
+  const occupancy = new MarkerOccupancy(minDistance);
+  const offsets = buildGridOffsets(minDistance);
   const markers: MapMarker[] = [];
   const points: Record<string, MapPoint> = {};
 
   for (const seed of seeds) {
-    const point = placeMarker(seed.anchor, placed, minDistance, margin);
+    const point =
+      placeMarker(
+        seed.anchor,
+        occupancy,
+        minDistance,
+        DEFAULT_MARGIN,
+        offsets,
+      ) ?? seed.anchor;
+
+    occupancy.add(point);
     const marker: MapMarker = {
       key: markerKey(seed.type, seed.regionCode),
       type: seed.type,
@@ -163,7 +272,6 @@ export function computeMapMarkerLayout(
       },
     };
 
-    placed.push(point);
     markers.push(marker);
     points[marker.key] = point;
   }

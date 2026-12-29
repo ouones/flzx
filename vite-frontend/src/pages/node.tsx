@@ -34,11 +34,9 @@ import { PageLoadingState } from "@/components/page-state";
 import { NetworkGlobe } from "@/components/globe/network-globe";
 import {
   buildGlobeModel,
-  isGlobeSelectionValid,
-  resolveGlobeSelection,
   selectionMatchesServer,
-  type GlobeSelection,
 } from "@/components/globe/model";
+import { useGlobeSelection } from "@/components/globe/use-globe-selection";
 import { ActionSheet } from "@/components/action-sheet";
 import { useI18n } from "@/i18n";
 import {
@@ -83,7 +81,6 @@ import {
 } from "@/utils/network-snapshot-sync";
 import { useLocalStorageState } from "@/hooks/use-local-storage-state";
 import { loadStoredOrder, saveOrder } from "@/utils/order-storage";
-import { getRoleId, getUserId } from "@/utils/session";
 import { Node, NodeForm, NodeFilterMode } from "@/pages/node/types";
 import {
   getNodeReminderEnabled,
@@ -150,15 +147,8 @@ export default function NodePage({
   onEditorChange?: (open: boolean) => void;
 }) {
   const { t: tr } = useI18n();
-  const {
-    snapshot: networkSnapshot,
-    reload: reloadNetworkSnapshot,
-  } = useNetworkSnapshot();
-  const tokenUserId = getUserId();
-  const tokenRoleId = getRoleId();
-  const [globeSelection, setGlobeSelection] = useState<GlobeSelection | null>(
-    null,
-  );
+  const { snapshot: networkSnapshot, reload: reloadNetworkSnapshot } =
+    useNetworkSnapshot();
   // A revisit shows the last data at once and reloads in the background;
   // live metrics then arrive over the WebSocket as usual.
   const [nodeList, setNodeList] = useCachedState<Node[]>(PAGE, "nodes", []);
@@ -1051,21 +1041,8 @@ export default function NodePage({
     [localNodes, networkSnapshot?.segments, networkSnapshot?.results],
   );
 
-  const activeGlobeSelection = useMemo(
-    () => resolveGlobeSelection(globeModel, globeSelection),
-    [globeModel, globeSelection],
-  );
-
-  useEffect(() => {
-    setGlobeSelection(null);
-  }, [tokenUserId, tokenRoleId]);
-
-  useEffect(() => {
-    if (!globeSelection) return;
-    if (!isGlobeSelectionValid(globeModel, globeSelection)) {
-      setGlobeSelection(null);
-    }
-  }, [globeModel, globeSelection]);
+  const { globeSelection: activeGlobeSelection, setGlobeSelection } =
+    useGlobeSelection(globeModel);
 
   const filteredLocalNodes = useMemo(() => {
     const keywordFiltered = filterNodesByKeyword(

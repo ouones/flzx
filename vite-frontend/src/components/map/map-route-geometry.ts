@@ -24,6 +24,8 @@ export interface MapRouteGeometry {
   fromPoint: MapPoint;
   toPoint: MapPoint;
   polylines: MapPoint[][];
+  /** Serialized SVG path cached once with the geometry. */
+  path: string;
   arrows: MapRouteArrow[];
   mid: MapPoint | null;
 }
@@ -253,6 +255,7 @@ export function buildMapRoutes(
       fromPoint,
       toPoint,
       polylines,
+      path: polylinePath(polylines),
       arrows: arrowsForPolylines(polylines),
       mid: midpointForPolylines(polylines),
     });

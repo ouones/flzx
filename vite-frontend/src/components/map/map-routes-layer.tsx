@@ -1,22 +1,20 @@
-import type { GlobeLine, GlobeModel, GlobeSelection } from "../globe/model.ts";
+import type { GlobeModel, GlobeSelection } from "../globe/model.ts";
 import type { MapRouteGeometry } from "./map-route-geometry.ts";
-import type { MapMarkerLayout } from "./map-marker-layout.ts";
 
-import { useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 
 import {
   formatGlobeLineSummary,
   globeLineSummary,
   sameGlobeSelection,
-  segmentMatchesSelection,
 } from "../globe/model.ts";
 
-import { buildMapRoutes, polylinePath } from "./map-route-geometry.ts";
 import {
   isMapRouteVisible,
   MAP_ROUTE_STATUS_COLOR,
   MAP_ROUTE_STATUS_DASH,
   MAP_ROUTE_STATUS_LABEL,
+  mapLinePresentation,
   mapRouteStatus,
   mapRouteVisibleMembers,
 } from "./map-status.ts";
@@ -29,46 +27,11 @@ export interface MapRoutesLayerProps {
   selection: GlobeSelection | null;
   onSelectionChange: (next: GlobeSelection | null) => void;
   showAllRoutes?: boolean;
-  layout?: MapMarkerLayout;
-  routes?: MapRouteGeometry[];
-}
-
-function lineState(
-  line: GlobeLine,
-  selection: GlobeSelection | null,
-  onSelectionChange: MapRoutesLayerProps["onSelectionChange"],
-) {
-  const selected =
-    selection?.kind === "line" &&
-    selection.from === line.from &&
-    selection.to === line.to;
-  const active =
-    !selection ||
-    selected ||
-    (selection.kind !== "line" &&
-      line.members.some((member) =>
-        segmentMatchesSelection(member, selection),
-      ));
-
-  const parent = selection && selection.kind !== "line" ? selection : undefined;
-  const next = {
-    kind: "line" as const,
-    from: line.from,
-    to: line.to,
-    ...(parent ? { parent } : {}),
-  };
-
-  return {
-    selected,
-    active,
-    select: () => {
-      onSelectionChange(sameGlobeSelection(selection, next) ? null : next);
-    },
-  };
+  routes: MapRouteGeometry[];
 }
 
 function forwardNamesForLine(
-  line: GlobeLine,
+  line: GlobeModel["lines"][number],
   selection: GlobeSelection | null,
 ): string[] {
   return Array.from(
@@ -85,7 +48,7 @@ function RouteTooltip({
   route,
   selection,
 }: {
-  line: GlobeLine;
+  line: GlobeModel["lines"][number];
   route: MapRouteGeometry;
   selection: GlobeSelection | null;
 }) {
@@ -141,24 +104,14 @@ function RouteTooltip({
 }
 
 /** SVG route layer entry point (#27 arcs/arrows/status styling). */
-export default function MapRoutesLayer({
+function MapRoutesLayer({
   model,
   selection,
   onSelectionChange,
   showAllRoutes = false,
-  layout,
-  routes: sharedRoutes,
+  routes,
 }: MapRoutesLayerProps) {
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
-  const routes = useMemo(
-    () =>
-      sharedRoutes ??
-      buildMapRoutes(model, {
-        layout,
-        routeMembers: (line) => mapRouteVisibleMembers(line, selection),
-      }),
-    [sharedRoutes, model, layout, selection],
-  );
   const linesByKey = useMemo(
     () => new Map(model.lines.map((line) => [line.key, line])),
     [model.lines],
@@ -168,11 +121,17 @@ export default function MapRoutesLayer({
     setHoveredKey(null);
   }, [selection, showAllRoutes]);
 
-  const visibleRoutes = routes.filter((route) => {
-    const line = linesByKey.get(route.key);
+  const visibleRoutes = useMemo(
+    () =>
+      routes.filter((route) => {
+        const line = linesByKey.get(route.key);
 
-    return Boolean(line && isMapRouteVisible(line, selection, showAllRoutes));
-  });
+        return Boolean(
+          line && isMapRouteVisible(line, selection, showAllRoutes),
+        );
+      }),
+    [routes, linesByKey, selection, showAllRoutes],
+  );
   const hoveredRoute = visibleRoutes.find((route) => route.key === hoveredKey);
   const hoveredLine = hoveredRoute
     ? linesByKey.get(hoveredRoute.key)
@@ -184,18 +143,14 @@ export default function MapRoutesLayer({
         const line = linesByKey.get(route.key);
 
         if (!line) return null;
-        const path = polylinePath(route.polylines);
+        const path = route.path;
 
         if (!path) return null;
-        const { selected, active, select } = lineState(
-          line,
-          selection,
-          onSelectionChange,
-        );
-        const status = mapRouteStatus(mapRouteVisibleMembers(line, selection));
+        const presentation = mapLinePresentation(line, selection);
+        const { pressed, active, next, status } = presentation;
         const stroke = MAP_ROUTE_STATUS_COLOR[status];
         const dash = MAP_ROUTE_STATUS_DASH[status];
-        const opacity = selected ? 1 : active ? 0.8 : 0.22;
+        const opacity = pressed ? 1 : active ? 0.8 : 0.22;
 
         return (
           <g
@@ -207,11 +162,11 @@ export default function MapRoutesLayer({
               className="map-route-line"
               d={path}
               fill="none"
-              opacity={selected ? 0.18 : 0}
+              opacity={pressed ? 0.18 : 0}
               pointerEvents="none"
               stroke={stroke}
               strokeLinecap="round"
-              strokeWidth={selected ? 7 : 0}
+              strokeWidth={pressed ? 7 : 0}
             />
             <path
               className="map-route-line"
@@ -225,7 +180,7 @@ export default function MapRoutesLayer({
               strokeDasharray={dash}
               strokeLinecap="round"
               strokeLinejoin="round"
-              strokeWidth={selected ? 2.6 : 1.7}
+              strokeWidth={pressed ? 2.6 : 1.7}
             />
             {route.arrows.map((arrow, index) => (
               <polygon
@@ -251,7 +206,9 @@ export default function MapRoutesLayer({
               style={{ cursor: "pointer" }}
               onClick={(event) => {
                 event.stopPropagation();
-                select();
+                onSelectionChange(
+                  sameGlobeSelection(selection, next) ? null : next,
+                );
               }}
               onMouseLeave={() =>
                 setHoveredKey((current) =>
@@ -273,3 +230,5 @@ export default function MapRoutesLayer({
     </g>
   );
 }
+
+export default memo(MapRoutesLayer);

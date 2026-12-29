@@ -6,7 +6,7 @@ import type {
   GlobeSelection,
 } from "../globe/model.ts";
 
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import {
@@ -93,7 +93,7 @@ function selectionSelectValue(selection: GlobeSelection | null): string {
  * Right-hand panel entry point: selector, collapsible region groups, region
  * and marker details, and the hierarchical line detail with parent return.
  */
-export default function MapSidePanel({
+function MapSidePanel({
   model,
   selection,
   onSelectionChange,
@@ -129,27 +129,33 @@ export default function MapSidePanel({
   const selectedRegionServers = selectedRegionNodes.servers;
   const selectedRegionExternalNodes = selectedRegionNodes.externalNodes;
   const regionSelection = selection?.kind === "region" ? selection : null;
-  const selectedRegionLines: Array<{
-    line: GlobeLine;
-    summary: ReturnType<typeof globeLineSummary>;
-    status: ReturnType<typeof mapRouteStatus>;
-  }> = regionSelection
-    ? model.lines
-        .map((line) => {
-          const summary = globeLineSummary(line, regionSelection);
-          const visible = globeLineVisibleMembers(
-            line.members,
-            regionSelection,
-          );
+  const selectedRegionLines = useMemo<
+    Array<{
+      line: GlobeLine;
+      summary: ReturnType<typeof globeLineSummary>;
+      status: ReturnType<typeof mapRouteStatus>;
+    }>
+  >(
+    () =>
+      regionSelection
+        ? model.lines
+            .map((line) => {
+              const summary = globeLineSummary(line, regionSelection);
+              const visible = globeLineVisibleMembers(
+                line.members,
+                regionSelection,
+              );
 
-          return {
-            line,
-            summary,
-            status: mapRouteStatus(visible),
-          };
-        })
-        .filter((item) => item.summary.memberCount > 0)
-    : [];
+              return {
+                line,
+                summary,
+                status: mapRouteStatus(visible),
+              };
+            })
+            .filter((item) => item.summary.memberCount > 0)
+        : [],
+    [model.lines, regionSelection],
+  );
   const selectedServer =
     selection?.kind === "server"
       ? model.servers.find((server) => server.id === selection.serverId)
@@ -283,7 +289,8 @@ export default function MapSidePanel({
     <div
       key={group.host}
       className="rounded-lg border border-divider px-2 py-1.5 text-xs"
-      data-globe-external-host-count={group.ips.length}
+      data-globe-external-endpoint-count={group.nodes.length}
+      data-globe-external-host-count={1}
       data-globe-external-host-group={group.host}
       data-testid="globe-external-node"
     >
@@ -1023,3 +1030,5 @@ export default function MapSidePanel({
     </aside>
   );
 }
+
+export default memo(MapSidePanel);

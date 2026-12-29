@@ -1,4 +1,5 @@
 import type {
+  GlobeLine,
   GlobeLineMember,
   GlobeLineSummary,
   GlobeModel,
@@ -8,8 +9,10 @@ import type {
 
 import {
   formatGlobeLineSummary,
+  globeLineSummary,
   globeLineVisibleMembers,
   globeMemberEffectiveStatus,
+  lineSelectionForFilter,
   segmentMatchesSelection,
 } from "../globe/model.ts";
 
@@ -145,6 +148,41 @@ export function isMapRouteVisible(
   }
 
   return showAllRoutes;
+}
+
+export interface MapLinePresentation {
+  pressed: boolean;
+  active: boolean;
+  next: GlobeSelection;
+  members: GlobeLineMember[];
+  summary: GlobeLineSummary;
+  status: MapRouteStatus;
+}
+
+/** Shared line selection/status derivation for route strokes and badges. */
+export function mapLinePresentation(
+  line: GlobeLine,
+  selection: GlobeSelection | null,
+): MapLinePresentation {
+  const pressed =
+    selection?.kind === "line" &&
+    selection.from === line.from &&
+    selection.to === line.to;
+  const next = lineSelectionForFilter(line, selection);
+  const members = mapRouteVisibleMembers(line, next);
+  const matchesCurrent =
+    selection !== null &&
+    selection.kind !== "line" &&
+    line.members.some((member) => segmentMatchesSelection(member, selection));
+
+  return {
+    pressed,
+    active: !selection || pressed || matchesCurrent,
+    next,
+    members,
+    summary: globeLineSummary(members),
+    status: mapRouteStatus(members),
+  };
 }
 
 /**

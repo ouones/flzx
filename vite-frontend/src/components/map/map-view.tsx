@@ -256,7 +256,6 @@ export default function MapView({
           >
             <MapBaseLayer />
             <MapRoutesLayer
-              layout={markerLayout}
               model={model}
               routes={routeGeometry}
               selection={selection}

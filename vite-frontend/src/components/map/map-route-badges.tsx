@@ -3,27 +3,27 @@ import type { MapMarkerLayout } from "./map-marker-layout.ts";
 import type { MapRouteGeometry } from "./map-route-geometry.ts";
 import type { MapPoint } from "./projection.ts";
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-
 import {
-  formatGlobeLineSummary,
-  globeLineSummary,
-  sameGlobeSelection,
-  segmentMatchesSelection,
-} from "../globe/model.ts";
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+
+import { formatGlobeLineSummary, sameGlobeSelection } from "../globe/model.ts";
 
 import {
   layoutMapRouteBadges,
   routeBadgeLeaders,
 } from "./map-route-badge-layout.ts";
-import { buildMapRoutes } from "./map-route-geometry.ts";
 import {
   formatMapRouteBadge,
   isMapRouteVisible,
   MAP_ROUTE_STATUS_COLOR,
   MAP_ROUTE_STATUS_LABEL,
-  mapRouteStatus,
-  mapRouteVisibleMembers,
+  mapLinePresentation,
 } from "./map-status.ts";
 import { MAP_HEIGHT, MAP_WIDTH, pointToPercent } from "./projection.ts";
 
@@ -35,9 +35,9 @@ export interface MapRouteBadgesProps {
   selection: GlobeSelection | null;
   onSelectionChange: (next: GlobeSelection | null) => void;
   showAllRoutes?: boolean;
-  layout?: MapMarkerLayout;
-  routes?: MapRouteGeometry[];
-  stageSize?: { width: number; height: number };
+  layout: MapMarkerLayout;
+  routes: MapRouteGeometry[];
+  stageSize: { width: number; height: number };
 }
 
 function estimateBadgePixels(text: string): { width: number; height: number } {
@@ -54,25 +54,16 @@ function estimateBadgePixels(text: string): { width: number; height: number } {
  * DOM route badges over the SVG route layer (kept in its own file so #27's
  * status/aggregation work and #25 selection entry stay easy to evolve).
  */
-export default function MapRouteBadges({
+function MapRouteBadges({
   model,
   selection,
   onSelectionChange,
   showAllRoutes = false,
   layout,
-  routes: sharedRoutes,
+  routes,
   stageSize,
 }: MapRouteBadgesProps) {
   const { t } = useI18n();
-  const routes = useMemo(
-    () =>
-      sharedRoutes ??
-      buildMapRoutes(model, {
-        layout,
-        routeMembers: (line) => mapRouteVisibleMembers(line, selection),
-      }),
-    [sharedRoutes, model, layout, selection],
-  );
   const linesByKey = useMemo(
     () => new Map(model.lines.map((line) => [line.key, line])),
     [model.lines],
@@ -98,33 +89,17 @@ export default function MapRouteBadges({
         if (!line || !route.mid) return [];
         const fromName = regionName(line.from);
         const toName = regionName(line.to);
-        const pressed =
-          selection?.kind === "line" &&
-          selection.from === line.from &&
-          selection.to === line.to;
-        const summary = globeLineSummary(line, selection);
+        const presentation = mapLinePresentation(line, selection);
+        const { pressed, active, next, summary, status, members } =
+          presentation;
         const summaryText = formatGlobeLineSummary(summary);
         const badgeText = formatMapRouteBadge(summary);
-        const status = mapRouteStatus(mapRouteVisibleMembers(line, selection));
         const statusLabel = MAP_ROUTE_STATUS_LABEL[status];
-        const forwardNames = mapRouteVisibleMembers(line, selection)
-          .map((member) => member.forwardName.trim())
-          .filter(Boolean);
-        const active =
-          !selection ||
-          pressed ||
-          (selection.kind !== "line" &&
-            line.members.some((member) =>
-              segmentMatchesSelection(member, selection),
-            ));
-        const parent =
-          selection && selection.kind !== "line" ? selection : undefined;
-        const next = {
-          kind: "line" as const,
-          from: line.from,
-          to: line.to,
-          ...(parent ? { parent } : {}),
-        };
+        const forwardNames = Array.from(
+          new Set(
+            members.map((member) => member.forwardName.trim()).filter(Boolean),
+          ),
+        );
 
         return [
           {
@@ -161,10 +136,14 @@ export default function MapRouteBadges({
     () => routeBadgeLeaders(badgeAnchors, positions),
     [badgeAnchors, positions],
   );
+  const entriesByKey = useMemo(
+    () => new Map(entries.map((entry) => [entry.route.key, entry])),
+    [entries],
+  );
 
   useLayoutEffect(() => {
-    const width = stageSize?.width || 900;
-    const height = stageSize?.height || 430;
+    const width = stageSize.width || 900;
+    const height = stageSize.height || 430;
     const seeds = entries.map((entry) => {
       const node = badgeRefs.current.get(entry.route.key);
       const fallback = estimateBadgePixels(entry.badgeText);
@@ -179,7 +158,7 @@ export default function MapRouteBadges({
       };
     });
     const next = layoutMapRouteBadges(seeds, {
-      markers: layout?.markers.map((marker) => marker.point) ?? [],
+      markers: layout.markers.map((marker) => marker.point),
       markerRadius: 17,
       gap: 4,
       marginX: 8,
@@ -216,7 +195,7 @@ export default function MapRouteBadges({
           viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`}
         >
           {badgeLeaders.map((leader) => {
-            const entry = entries.find((item) => item.route.key === leader.key);
+            const entry = entriesByKey.get(leader.key);
 
             if (!entry) return null;
             const color = MAP_ROUTE_STATUS_COLOR[entry.status];
@@ -312,3 +291,5 @@ export default function MapRouteBadges({
     </div>
   );
 }
+
+export default memo(MapRouteBadges);

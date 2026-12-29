@@ -59,7 +59,8 @@ function GlobeFallbackList({
         {model.regions.map((region) => {
           const active =
             selection?.kind === "region" &&
-            selection.regionCode === region.regionCode;
+            selection.regionCode === region.regionCode &&
+            !selection.marker;
 
           return (
             <button
@@ -78,6 +79,36 @@ function GlobeFallbackList({
             >
               <CountryFlag code={region.regionCode} />
               {region.name} · {region.nodeCount}
+            </button>
+          );
+        })}
+        {model.externalRegions.map((region) => {
+          const active =
+            selection?.kind === "region" &&
+            selection.regionCode === region.regionCode &&
+            selection.marker === "external";
+
+          return (
+            <button
+              key={`external:${region.regionCode}`}
+              aria-pressed={active}
+              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs transition-colors ${
+                active
+                  ? "border-primary bg-primary/10 font-medium text-foreground"
+                  : "border-divider text-default-700 hover:bg-default-100"
+              }`}
+              data-globe-fallback-external-region={region.regionCode}
+              type="button"
+              onClick={() =>
+                pick({
+                  kind: "region",
+                  regionCode: region.regionCode,
+                  marker: "external",
+                })
+              }
+            >
+              <CountryFlag code={region.regionCode} />
+              {region.name} · {t("{count} 个主机", { count: region.hostCount })}
             </button>
           );
         })}
@@ -142,9 +173,7 @@ function GlobeFallbackList({
                   globeLineSummary(line, selection),
                 )}
                 type="button"
-                onClick={() =>
-                  pick(lineSelectionForFilter(line, selection))
-                }
+                onClick={() => pick(lineSelectionForFilter(line, selection))}
               >
                 {selectionLabel(model, {
                   kind: "line",
@@ -225,9 +254,6 @@ export function NetworkGlobe({
   const handleSelectionChange = (next: GlobeSelection | null) => {
     if (!selection && next) {
       preSelectionShowAllRoutes.current = showAllRoutes;
-    } else if (selection && !next) {
-      // Clearing a selection restores the all-routes switch from before it.
-      setShowAllRoutes(preSelectionShowAllRoutes.current);
     }
     onSelectionChange(next);
   };
@@ -238,8 +264,7 @@ export function NetworkGlobe({
     }
     previousSelectionRef.current = selection;
   }, [selection]);
-  const clearFilter = () => handleSelectionChange(null);
-  const clearToDefault = () => handleSelectionChange(null);
+  const clearSelection = () => handleSelectionChange(null);
   const resetMap = () => {
     onSelectionChange(null);
     preSelectionShowAllRoutes.current = false;
@@ -337,7 +362,7 @@ export function NetworkGlobe({
             aria-label={t("清除地图筛选")}
             className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[0.7rem] text-muted-data transition-colors hover:bg-default-100 hover:text-foreground"
             type="button"
-            onClick={clearFilter}
+            onClick={clearSelection}
           >
             {t("清除地图筛选")} ×
           </button>
@@ -457,7 +482,7 @@ export function NetworkGlobe({
                 selection={selection}
                 showAllRoutes={showAllRoutes}
                 size={size}
-                onBlankClear={clearToDefault}
+                onBlankClear={clearSelection}
                 onReset={resetMap}
                 onSelectionChange={handleSelectionChange}
               />

@@ -24,33 +24,21 @@ import {
   managedRegionStatus,
   managedServerStatusLabel,
 } from "./map-status.ts";
-import {
-  computeMapMarkerLayout,
-  mapMarkerSelection,
-  markerLeaderLines,
-} from "./map-marker-layout.ts";
+import { mapMarkerSelection, markerLeaderLines } from "./map-marker-layout.ts";
 import { MAP_HEIGHT, MAP_WIDTH, pointToPercent } from "./projection.ts";
 
 import { CountryFlag } from "@/components/country";
 import { useI18n } from "@/i18n";
 
-export type { MapMarker, MapMarkerType } from "./map-marker-layout.ts";
-export {
-  computeMapMarkerLayout,
-  mapMarkerSelection,
-  markerKey,
-  markerPoint,
-} from "./map-marker-layout.ts";
-
 export interface MapMarkersLayerProps {
   model: GlobeModel;
   selection: GlobeSelection | null;
-  zoom?: number;
-  view?: MapViewport;
-  layout?: MapMarkerLayout;
-  stageRef?: RefObject<HTMLDivElement | null>;
-  resetToken?: number;
-  relatedMarkerKeys?: Set<string> | null;
+  zoom: number;
+  view: MapViewport;
+  layout: MapMarkerLayout;
+  stageRef: RefObject<HTMLDivElement | null>;
+  resetToken: number;
+  relatedMarkerKeys: Set<string> | null;
   onSelectionChange: (next: GlobeSelection) => void;
 }
 
@@ -75,20 +63,15 @@ const CARD_CLASS =
 export default function MapMarkersLayer({
   model,
   selection,
-  zoom = 1,
+  zoom,
   view,
-  layout: sharedLayout,
+  layout,
   stageRef,
   resetToken,
-  relatedMarkerKeys = null,
+  relatedMarkerKeys,
   onSelectionChange,
 }: MapMarkersLayerProps) {
   const { t } = useI18n();
-  const computedLayout = useMemo(
-    () => (sharedLayout ? null : computeMapMarkerLayout(model)),
-    [sharedLayout, model],
-  );
-  const layout = sharedLayout ?? computedLayout!;
   const leaders = useMemo(() => markerLeaderLines(layout), [layout]);
   const managedRegions = useMemo(
     () => new Map(model.regions.map((region) => [region.regionCode, region])),
@@ -303,9 +286,7 @@ export default function MapMarkersLayer({
             );
             const own =
               resolved.length === 0
-                ? host.endpoints.find(
-                    (endpoint) => endpoint.ip === host.host,
-                  )
+                ? host.endpoints.find((endpoint) => endpoint.ip === host.host)
                 : undefined;
 
             return (

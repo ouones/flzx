@@ -5,7 +5,7 @@ import test from "node:test";
 
 import { buildGlobeModel, globeMemberEffectiveStatus } from "../globe/model.ts";
 
-import { buildMapRoutes } from "./map-route-geometry.ts";
+import { buildMapRoutes, polylinePath } from "./map-route-geometry.ts";
 import { MAP_ROUTE_STATUS_LABEL, mapRouteStatus } from "./map-status.ts";
 import { projectRegionCode } from "./projection.ts";
 
@@ -81,6 +81,7 @@ test("route geometry only draws located cross-region pairs and keeps direction",
     assert.ok(route.polylines.length > 0);
     assert.ok(route.polylines.every((points) => points.length > 1));
     assert.ok(route.arrows.length > 0);
+    assert.equal(route.path, polylinePath(route.polylines));
   }
 });
 

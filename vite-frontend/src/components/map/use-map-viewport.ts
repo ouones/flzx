@@ -22,11 +22,19 @@ interface Point {
   y: number;
 }
 
+interface StageRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
 interface GestureState {
   pointers: Map<number, Point>;
   startView: MapViewport;
   startPoint: Point | null;
   pinch: { startDistance: number; startMid: Point } | null;
+  rect: StageRect | null;
   moved: boolean;
   captured: boolean;
 }
@@ -76,13 +84,19 @@ export function useMapViewport() {
 
   viewRef.current = view;
 
-  const applyView = useCallback((next: MapViewport) => {
-    const rect = stageRef.current?.getBoundingClientRect();
-    const clamped = rect ? clampViewport(next, rect.width, rect.height) : next;
+  const applyView = useCallback(
+    (next: MapViewport, cachedRect?: StageRect | null) => {
+      const rect =
+        cachedRect ?? stageRef.current?.getBoundingClientRect() ?? null;
+      const clamped = rect
+        ? clampViewport(next, rect.width, rect.height)
+        : next;
 
-    viewRef.current = clamped;
-    setView(clamped);
-  }, []);
+      viewRef.current = clamped;
+      setView(clamped);
+    },
+    [],
+  );
 
   const reset = useCallback(() => {
     viewRef.current = MAP_HOME_VIEWPORT;
@@ -105,11 +119,21 @@ export function useMapViewport() {
 
       if (!current) {
         suppressClickUntilRef.current = 0;
+        const rect = stageRef.current?.getBoundingClientRect();
+
         gestureRef.current = {
           pointers: new Map([[event.pointerId, point]]),
           startView: viewRef.current,
           startPoint: point,
           pinch: null,
+          rect: rect
+            ? {
+                left: rect.left,
+                top: rect.top,
+                width: rect.width,
+                height: rect.height,
+              }
+            : null,
           moved: false,
           captured: false,
         };
@@ -122,6 +146,15 @@ export function useMapViewport() {
 
       const [first, second] = Array.from(current.pointers.values());
       const rect = stageRef.current?.getBoundingClientRect();
+
+      if (rect) {
+        current.rect = {
+          left: rect.left,
+          top: rect.top,
+          width: rect.width,
+          height: rect.height,
+        };
+      }
       const mid = midpoint(first, second);
 
       current.startView = viewRef.current;
@@ -155,11 +188,13 @@ export function useMapViewport() {
         if (!pinch) return;
         const [first, second] = Array.from(gesture.pointers.values());
         const currentMid = midpoint(first, second);
-        const rect = event.currentTarget.getBoundingClientRect();
-        const currentMidLocal = {
-          x: currentMid.x - rect.left,
-          y: currentMid.y - rect.top,
-        };
+        const rect = gesture.rect;
+        const currentMidLocal = rect
+          ? {
+              x: currentMid.x - rect.left,
+              y: currentMid.y - rect.top,
+            }
+          : currentMid;
         const zoom = clamp(
           gesture.startView.zoom *
             (distance(first, second) / pinch.startDistance),
@@ -168,15 +203,18 @@ export function useMapViewport() {
         );
         const scale = zoom / gesture.startView.zoom;
 
-        applyView({
-          zoom,
-          x:
-            currentMidLocal.x -
-            (pinch.startMid.x - gesture.startView.x) * scale,
-          y:
-            currentMidLocal.y -
-            (pinch.startMid.y - gesture.startView.y) * scale,
-        });
+        applyView(
+          {
+            zoom,
+            x:
+              currentMidLocal.x -
+              (pinch.startMid.x - gesture.startView.x) * scale,
+            y:
+              currentMidLocal.y -
+              (pinch.startMid.y - gesture.startView.y) * scale,
+          },
+          gesture.rect,
+        );
 
         return;
       }
@@ -192,11 +230,14 @@ export function useMapViewport() {
           capturePointer(event.pointerId);
           gesture.captured = true;
         }
-        applyView({
-          zoom: gesture.startView.zoom,
-          x: gesture.startView.x + dx,
-          y: gesture.startView.y + dy,
-        });
+        applyView(
+          {
+            zoom: gesture.startView.zoom,
+            x: gesture.startView.x + dx,
+            y: gesture.startView.y + dy,
+          },
+          gesture.rect,
+        );
       }
     },
     [applyView, capturePointer],

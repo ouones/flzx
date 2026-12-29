@@ -11,7 +11,6 @@ import {
   isManagedTargetSegment,
 } from "../../pages/forward/path-view.ts";
 import { probeKeyForParts } from "../../pages/forward/segment-latency.ts";
-
 import { projectRegionCode } from "../map/projection.ts";
 
 import { REGION_COORDINATES } from "./region-coordinates.ts";

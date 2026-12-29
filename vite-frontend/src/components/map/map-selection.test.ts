@@ -3,10 +3,11 @@ import type { GlobeServerInput, GlobeSegmentInput } from "../globe/model.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { buildGlobeModel } from "../globe/model.ts";
+import { buildGlobeModel, lineSelectionForFilter } from "../globe/model.ts";
 
 import {
   isMapRouteVisible,
+  mapLinePresentation,
   mapRouteVisibleMembers,
   relatedMapMarkerKeys,
 } from "./map-status.ts";
@@ -155,4 +156,39 @@ test("related map markers dim unrelated marker types and regions", () => {
   assert.equal(hkDot.has("external:US"), true);
   assert.equal(hkDot.has("external:JP"), true);
   assert.equal(relatedMapMarkerKeys(data, null), null);
+});
+
+test("S2 shared line presentation keeps the related parent filter only when members match", () => {
+  const data = model();
+  const hkUs = data.lines.find((line) => line.key === "HK>US");
+  const hkJp = data.lines.find((line) => line.key === "HK>JP");
+
+  assert.ok(hkUs && hkJp);
+  const usDot = {
+    kind: "region" as const,
+    regionCode: "US",
+    marker: "managed" as const,
+  };
+  const related = mapLinePresentation(hkUs, usDot);
+
+  assert.equal(related.pressed, false);
+  assert.equal(related.active, true);
+  assert.deepEqual(related.next, lineSelectionForFilter(hkUs, usDot));
+  assert.deepEqual(related.next, {
+    kind: "line",
+    from: "HK",
+    to: "US",
+    parent: usDot,
+  });
+  assert.equal(related.summary.memberCount, 1);
+  assert.deepEqual(
+    related.members.map((member) => member.segmentId),
+    ["hk-us-managed"],
+  );
+
+  const unrelated = mapLinePresentation(hkJp, usDot);
+
+  assert.equal(unrelated.active, false);
+  assert.deepEqual(unrelated.next, { kind: "line", from: "HK", to: "JP" });
+  assert.equal(unrelated.summary.memberCount, 1);
 });
