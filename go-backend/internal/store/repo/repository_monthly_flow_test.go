@@ -75,7 +75,7 @@ func TestMonthlyFlowRollsBeforeNewUsage(t *testing.T) {
 	if err := r.DB().Model(&model.User{}).Where("id = ?", id).Update("in_flow", 1000).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.ApplyTrafficAccounting([]FlowUploadCounterDelta{{UserID: id, InFlow: 100}}, nil, now); err != nil {
+	if _, err := r.ApplyTrafficAccounting([]FlowUploadCounterDelta{{UserID: id, InFlow: 100, BilledInFlow: 100}}, nil, now); err != nil {
 		t.Fatal(err)
 	}
 	var user model.User

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"go-backend/internal/http/response"
+	"go-backend/internal/network"
 )
 
 var (
@@ -347,14 +347,11 @@ func resolveDiagnosisTargets(remoteAddr string) ([]diagnosisTarget, error) {
 
 	targets := make([]diagnosisTarget, 0, len(rawTargets))
 	for _, raw := range rawTargets {
-		ip, port, err := parseTargetAddress(raw)
+		parsed, err := network.ParseTargetAddress(raw)
 		if err != nil {
-			continue
+			return nil, newDiagnosisClientError(err.Error())
 		}
-		targets = append(targets, diagnosisTarget{Address: raw, IP: ip, Port: port})
-	}
-	if len(targets) == 0 {
-		return nil, newDiagnosisClientError("目标地址格式错误")
+		targets = append(targets, diagnosisTarget{Address: parsed.Normalized, IP: parsed.Host, Port: parsed.Port})
 	}
 	return targets, nil
 }
@@ -583,39 +580,13 @@ func (h *Handler) tcpPingViaNodeCount(ctx context.Context, nodeID int64, ip stri
 }
 
 func splitRemoteTargets(remoteAddr string) []string {
-	parts := strings.Split(remoteAddr, ",")
-	out := make([]string, 0, len(parts))
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		out = append(out, processServerAddress(part))
-	}
-	return out
+	return network.SplitTargets(remoteAddr)
 }
 
 func parseTargetAddress(addr string) (string, int, error) {
-	addr = strings.TrimSpace(addr)
-	if addr == "" {
-		return "", 0, errors.New("empty address")
-	}
-	host, portStr, err := net.SplitHostPort(addr)
+	parsed, err := network.ParseTargetAddress(addr)
 	if err != nil {
-		idx := strings.LastIndex(addr, ":")
-		if idx <= 0 || idx >= len(addr)-1 {
-			return "", 0, err
-		}
-		host = strings.TrimSpace(addr[:idx])
-		portStr = strings.TrimSpace(addr[idx+1:])
+		return "", 0, err
 	}
-	port, err := strconv.Atoi(strings.TrimSpace(portStr))
-	if err != nil || port <= 0 || port > 65535 {
-		return "", 0, errors.New("invalid port")
-	}
-	host = strings.Trim(strings.TrimSpace(host), "[]")
-	if host == "" {
-		return "", 0, errors.New("invalid host")
-	}
-	return host, port, nil
+	return parsed.Host, parsed.Port, nil
 }

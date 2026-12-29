@@ -291,31 +291,48 @@ func TestRetiredReceiptDoesNotBlockCurrentGeneration(t *testing.T) {
 	}
 }
 
-func TestForwardRawFlowAndBilledFlow(t *testing.T) {
+func TestForwardRealFlowIgnoresTunnelRatioAndResets(t *testing.T) {
 	for _, ratio := range []int64{0, 2} {
 		a, _, _ := setupForwardReconciliation(t, nil)
 		db := a.h.repo.DB()
-		mustWriteFixture(t, db.Exec("UPDATE tunnel SET traffic_ratio=? WHERE id=10", ratio).Error)
+		mustWriteFixture(t, db.Exec("UPDATE tunnel SET traffic_ratio=?, flow=2 WHERE id=10", ratio).Error)
 		for _, n := range []int64{100, 1100} {
 			a.h.applyRealmCounters(1, "prev", []agentKernelCounter{auditCounter(31, n)}, time.Now())
 		}
-		check := func(raw, billed int64) {
-			t.Helper()
-			items, err := a.h.repo.ListForwards(0)
-			mustWriteFixture(t, err)
-			for _, item := range items {
-				if item["id"] == int64(31) {
-					if item["rawInFlow"] != raw || item["inFlow"] != billed {
-						t.Fatalf("ratio %d got raw=%v billed=%v", ratio, item["rawInFlow"], item["inFlow"])
-					}
-					return
-				}
+		items, err := a.h.repo.ListForwards(0)
+		mustWriteFixture(t, err)
+		var item map[string]interface{}
+		for _, candidate := range items {
+			if candidate["id"] == int64(31) {
+				item = candidate
 			}
+		}
+		if item == nil {
 			t.Fatal("missing forward")
 		}
-		check(1000, ratio*1000)
+		if item["inFlow"] != int64(1000) || item["rawInFlow"] != int64(1000) {
+			t.Fatalf("ratio %d real upload should stay 1000, got in=%v raw=%v", ratio, item["inFlow"], item["rawInFlow"])
+		}
+		// The tunnel and entry server show the same real bytes, regardless of ratio.
+		var tun model.Tunnel
+		mustWriteFixture(t, db.First(&tun, 10).Error)
+		if tun.InFlow != 1000 {
+			t.Fatalf("ratio %d tunnel upload = %d, want 1000", ratio, tun.InFlow)
+		}
+		var node model.Node
+		mustWriteFixture(t, db.First(&node, 1).Error)
+		if node.InFlow != 1000 {
+			t.Fatalf("ratio %d node upload = %d, want 1000", ratio, node.InFlow)
+		}
 		mustWriteFixture(t, a.h.repo.ResetForwardFlow(31, time.Now().UnixMilli()))
-		check(0, 0)
+		var f model.Forward
+		mustWriteFixture(t, db.First(&f, 31).Error)
+		if f.InFlow != 0 || f.OutFlow != 0 || f.RawInFlow != 0 || f.Status != 1 {
+			t.Fatalf("reset should clear only forward totals and keep status: %+v", f)
+		}
+		if tun.InFlow != 1000 {
+			t.Fatalf("forward reset changed tunnel total: %+v", tun)
+		}
 	}
 }
 

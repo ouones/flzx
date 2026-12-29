@@ -42,6 +42,7 @@ import {
   deleteTunnelWithForwards,
   getNodeList,
   diagnoseTunnel,
+  resetTunnelFlow,
   updateTunnelOrder,
   batchRedeployTunnels,
   previewBatchTunnelDelete,
@@ -55,6 +56,12 @@ import {
   useCachedState,
 } from "@/hooks/use-cached-state";
 import { ActionSheet } from "@/components/action-sheet";
+import {
+  ResetTrafficModal,
+  TrafficAmounts,
+  TrafficHistoryPanel,
+  resetTrafficFeedback,
+} from "@/components/traffic-history";
 import {
   EmptyHint,
   FilterPills,
@@ -146,6 +153,10 @@ export default function TunnelPage() {
   const [statusFilter, setStatusFilter] = useState<TunnelStatusFilter>("all");
   const [isGroupCollapsed, toggleGroupCollapsed] = useCollapsed();
   const [sheetTunnelId, setSheetTunnelId] = useState<number | null>(null);
+  const [tunnelToResetFlow, setTunnelToResetFlow] = useState<Tunnel | null>(
+    null,
+  );
+  const [resetFlowLoading, setResetFlowLoading] = useState(false);
 
   useEffect(() => {
     const state = location.state as { query?: string } | null;
@@ -1347,6 +1358,27 @@ export default function TunnelPage() {
   const addAction = { key: "add", label: tr("新建隧道"), onPress: handleAdd };
   const sheetTunnel = tunnels.find((t) => t.id === sheetTunnelId) ?? null;
 
+  const confirmResetTunnelFlow = async () => {
+    if (!tunnelToResetFlow) return;
+    setResetFlowLoading(true);
+    try {
+      const res = await resetTunnelFlow(tunnelToResetFlow.id);
+
+      if (
+        resetTrafficFeedback(res.code, res.msg, "隧道流量已重置", (msg) =>
+          toast.error(msg),
+        )
+      ) {
+        setTunnelToResetFlow(null);
+        await refreshTunnelList(false);
+      }
+    } catch {
+      toast.error("流量重置失败");
+    } finally {
+      setResetFlowLoading(false);
+    }
+  };
+
   const statusCounts = {
     all: tunnels.length,
     ok: tunnels.filter((t) => t.status === 1).length,
@@ -1449,6 +1481,14 @@ export default function TunnelPage() {
             <span className="max-w-full truncate font-medium text-foreground">
               {describeNodes(tunnel.inNodeId)}
             </span>
+          </div>
+          <div className="flex items-center justify-between gap-2 text-xs text-muted-data">
+            <span>{tr("累计流量")}</span>
+            <TrafficAmounts
+              className="text-default-700"
+              inFlow={tunnel.inFlow}
+              outFlow={tunnel.outFlow}
+            />
           </div>
         </div>
 
@@ -1650,6 +1690,7 @@ export default function TunnelPage() {
                 {selectMode && <th className="w-9 px-3 py-2.5" />}
                 <th className="px-3 py-2.5 font-medium">{tr("隧道名称")}</th>
                 <th className="px-3 py-2.5 font-medium">{tr("入口服务器")}</th>
+                <th className="px-3 py-2.5 font-medium">{tr("累计流量")}</th>
                 <th className="px-3 py-2.5 font-medium">{tr("流量计费")}</th>
                 <th className="px-3 py-2.5 text-right font-medium">
                   {tr("状态")}
@@ -1702,6 +1743,12 @@ export default function TunnelPage() {
                     </td>
                     <td className="max-w-[20rem] truncate px-3 py-2.5 text-default-600">
                       {describeRoute(tunnel)}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-default-600">
+                      <TrafficAmounts
+                        inFlow={tunnel.inFlow}
+                        outFlow={tunnel.outFlow}
+                      />
                     </td>
                     <td className="px-3 py-2.5">
                       <div className="flex flex-wrap gap-1">
@@ -1798,6 +1845,11 @@ export default function TunnelPage() {
                   onPress: () => handleDiagnose(sheetTunnel),
                 },
                 {
+                  key: "reset-flow",
+                  label: tr("重置流量"),
+                  onPress: () => setTunnelToResetFlow(sheetTunnel),
+                },
+                {
                   key: "delete",
                   label: tr("删除"),
                   color: "danger" as const,
@@ -1832,9 +1884,34 @@ export default function TunnelPage() {
                 </span>
               </div>
             ))}
+            <div className="flex justify-between gap-3">
+              <span className="shrink-0 text-default-500">
+                {tr("上传 / 下载")}
+              </span>
+              <TrafficAmounts
+                inFlow={sheetTunnel.inFlow}
+                outFlow={sheetTunnel.outFlow}
+              />
+            </div>
+            <TrafficHistoryPanel
+              active={Boolean(sheetTunnel)}
+              objectId={sheetTunnel.id}
+              scope="tunnel"
+            />
           </div>
         )}
       </ActionSheet>
+      <ResetTrafficModal
+        isOpen={Boolean(tunnelToResetFlow)}
+        loading={resetFlowLoading}
+        name={tunnelToResetFlow?.name ?? ""}
+        title="隧道"
+        onClose={() => {
+          if (!resetFlowLoading) setTunnelToResetFlow(null);
+        }}
+        onConfirm={() => void confirmResetTunnelFlow()}
+      />
+
       {/* 新增/编辑模态框 */}
       <TunnelFormModal
         errors={errors}

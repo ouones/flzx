@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"net/netip"
 	"sort"
 	"strings"
@@ -1142,28 +1141,13 @@ func (h *Handler) latencySegmentTargetCurrentContext(ctx context.Context, seg la
 	if err != nil || owner == nil {
 		return false, newForwardActionDeniedError("转发所属账号已停用或不存在")
 	}
-	prepared := forward
-	lookup := h.lookupForwardIPs
-	if owner.RoleID != 0 {
-		dnsLookup := lookup
-		if !DisableSafeRemoteAddrCheckForTesting {
-			dnsLookup = func(host string) ([]net.IP, error) {
-				return h.realmDNS.lookupContext(ctx, h.lookupForwardIPsContext, host)
-			}
-		} else {
-			dnsLookup = func(host string) ([]net.IP, error) {
-				return h.lookupForwardIPsContext(ctx, host)
-			}
+	if _, err := prepareForwardForRuntimeWithOwner(forward, owner, nil); err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
 		}
-		prepared, err = prepareForwardForRuntimeWithOwner(forward, owner, dnsLookup)
-		if err != nil {
-			if ctx.Err() != nil {
-				return false, ctx.Err()
-			}
-			return false, err
-		}
+		return false, err
 	}
-	contains := forwardContainsLatencyTarget(prepared.RemoteAddr, seg.Key, lookup)
+	contains := forwardContainsLatencyTarget(forward.RemoteAddr, seg.Key)
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
@@ -1181,26 +1165,14 @@ func (h *Handler) nodeOnlineForLatency(nodeID int64) bool {
 	return err == nil && node != nil && node.Status == 1
 }
 
-func forwardContainsLatencyTarget(remoteAddr string, key latencyProbeKey, lookup func(string) ([]net.IP, error)) bool {
-	for _, raw := range splitRemoteTargets(remoteAddr) {
-		host, port, err := parseTargetAddress(raw)
-		if err != nil || port != key.TargetPort {
+func forwardContainsLatencyTarget(remoteAddr string, key latencyProbeKey) bool {
+	for _, raw := range network.SplitTargets(remoteAddr) {
+		parsed, err := network.ParseTargetAddress(raw)
+		if err != nil || parsed.Port != key.TargetPort {
 			continue
 		}
-		if normalizeLatencyIP(host) == key.TargetIP {
+		if normalizeLatencyIP(parsed.Host) == key.TargetIP {
 			return true
-		}
-		if net.ParseIP(host) != nil {
-			continue
-		}
-		ips, err := lookup(host)
-		if err != nil {
-			continue
-		}
-		for _, ip := range ips {
-			if normalizeLatencyIP(ip.String()) == key.TargetIP {
-				return true
-			}
 		}
 	}
 	return false

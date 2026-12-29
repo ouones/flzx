@@ -19,6 +19,8 @@ export interface Tunnel {
   trafficRatio: number;
   ipPreference?: string;
   status: number;
+  inFlow?: number;
+  outFlow?: number;
   createdTime: string;
 }
 

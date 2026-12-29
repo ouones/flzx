@@ -269,6 +269,10 @@ export const resumeForwardService = (forwardId: number) =>
   Network.post("/forward/resume", { id: forwardId }, { timeout: 120 * 1000 });
 export const resetForwardFlow = (forwardId: number) =>
   Network.post("/forward/reset-flow", { id: forwardId });
+export const resetNodeFlow = (nodeId: number) =>
+  Network.post("/node/reset-flow", { id: nodeId });
+export const resetTunnelFlow = (tunnelId: number) =>
+  Network.post("/tunnel/reset-flow", { id: tunnelId });
 
 // 转发诊断操作
 export const diagnoseForward = (forwardId: number) =>
@@ -354,8 +358,10 @@ export const resetUserFlow = (data: { id: number; type?: number }) =>
   Network.post("/user/reset", data);
 export const getUserPackage = () =>
   Network.post<UserPackageApiData>("/user/package");
-export const getFlowStatistics = () =>
-  Network.post<StatisticsFlowApiItem[]>("/flow/statistics");
+export const getFlowStatistics = (data?: {
+  scope?: "node" | "tunnel" | "forward";
+  id?: number;
+}) => Network.post<StatisticsFlowApiItem[]>("/flow/statistics", data ?? {});
 
 // 网站配置相关接口
 export interface TelegramDailyReport {

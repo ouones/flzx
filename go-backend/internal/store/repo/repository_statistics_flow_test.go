@@ -21,12 +21,12 @@ func TestStatisticsFlowRecordsHourlyBucketsAndPrunes(t *testing.T) {
 
 	// Two uploads in the same hour merge into one bucket.
 	if _, err := r.ApplyTrafficAccounting([]FlowUploadCounterDelta{
-		{ForwardID: 20, UserID: 2, InFlow: 400, OutFlow: 600},
+		{ForwardID: 20, UserID: 2, InFlow: 400, OutFlow: 600, BilledInFlow: 400, BilledOutFlow: 600},
 	}, nil, base); err != nil {
 		t.Fatalf("first upload: %v", err)
 	}
 	if _, err := r.ApplyTrafficAccounting([]FlowUploadCounterDelta{
-		{ForwardID: 20, UserID: 2, InFlow: 200, OutFlow: 300},
+		{ForwardID: 20, UserID: 2, InFlow: 200, OutFlow: 300, BilledInFlow: 200, BilledOutFlow: 300},
 	}, nil, base.Add(20*time.Minute)); err != nil {
 		t.Fatalf("second upload: %v", err)
 	}
@@ -34,7 +34,7 @@ func TestStatisticsFlowRecordsHourlyBucketsAndPrunes(t *testing.T) {
 	// Next hour creates a separate bucket.
 	nextHour := base.Add(time.Hour)
 	if _, err := r.ApplyTrafficAccounting([]FlowUploadCounterDelta{
-		{ForwardID: 20, UserID: 2, InFlow: 100, OutFlow: 150},
+		{ForwardID: 20, UserID: 2, InFlow: 100, OutFlow: 150, BilledInFlow: 100, BilledOutFlow: 150},
 	}, nil, nextHour); err != nil {
 		t.Fatalf("next hour upload: %v", err)
 	}

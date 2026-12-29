@@ -1,3 +1,7 @@
+import { forwardTargetError, normalizeForwardTarget } from "./target-format.ts";
+
+export { isForwardTarget } from "./target-format.ts";
+
 export interface NyImportItem {
   dest: string[];
   listen_port: number | null;
@@ -8,36 +12,6 @@ export interface ParsedNyImportLine {
   line: string;
   parsed?: NyImportItem;
   error?: string;
-}
-
-export function isForwardTarget(address: string): boolean {
-  const match = /^(\[[\da-f:.]+\]|[^:\s]+):(\d+)$/i.exec(address);
-
-  if (!match || !isValidListenPort(Number(match[2]))) return false;
-  const host = match[1];
-
-  if (host.startsWith("[")) {
-    try {
-      return new URL(`http://${host}`).hostname.startsWith("[");
-    } catch {
-      return false;
-    }
-  }
-  if (/^[\d.]+$/.test(host)) {
-    const octets = host.split(".");
-
-    return (
-      octets.length === 4 &&
-      octets.every((n) => /^\d{1,3}$/.test(n) && Number(n) <= 255)
-    );
-  }
-
-  return (
-    host.length <= 253 &&
-    host
-      .split(".")
-      .every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
-  );
 }
 
 const getAliasField = (
@@ -154,18 +128,21 @@ const validateNyItem = (line: string, value: unknown): ParsedNyImportLine => {
     return { line, error: "listen_port必须为1-65535之间的数字" };
   }
 
-  const invalid = normalizedDest.find(
-    (itemValue) => !isForwardTarget(itemValue),
-  );
+  const normalizedTargets: string[] = [];
 
-  if (invalid) {
-    return { line, error: `目标地址格式错误: ${invalid}` };
+  for (const itemValue of normalizedDest) {
+    const error = forwardTargetError(itemValue);
+
+    if (error) {
+      return { line, error: `目标地址格式错误: ${itemValue}（${error}）` };
+    }
+    normalizedTargets.push(normalizeForwardTarget(itemValue)!);
   }
 
   return {
     line,
     parsed: {
-      dest: normalizedDest,
+      dest: normalizedTargets,
       listen_port: normalizedListenPort,
       name: name.trim(),
     },

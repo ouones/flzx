@@ -37,6 +37,7 @@ import { Checkbox } from "@/shadcn-bridge/heroui/checkbox";
 import { Chip } from "@/shadcn-bridge/heroui/chip";
 import { Switch } from "@/shadcn-bridge/heroui/switch";
 import { formatTraffic } from "@/utils/traffic";
+import { formatTrafficFlow } from "@/utils/traffic-scope";
 
 export const getStatusDisplay = (status: number) => {
   switch (status) {
@@ -75,9 +76,7 @@ export const hasForwardFlow = (forward: Forward) =>
   getForwardDisplayFlow(forward) > 0 || forward.inFlow + forward.outFlow > 0;
 
 export const getForwardFlowText = (inFlow = 0, outFlow = 0): string =>
-  inFlow + outFlow > 0
-    ? `↑${formatTraffic(inFlow)} ↓${formatTraffic(outFlow)}`
-    : formatTraffic(0);
+  formatTrafficFlow(inFlow, outFlow);
 
 interface ForwardRowRenderProps {
   forward: Forward;
@@ -100,7 +99,10 @@ function ForwardSortableListRow({
 }: ForwardRowRenderProps) {
   const statusDisplay = getStatusDisplay(forward.status);
   const canToggle = forward.status === 1 || forward.status === 0;
-  const traffic = formatTraffic(getForwardDisplayFlow(forward));
+  const traffic = getForwardFlowText(
+    forward.rawInFlow ?? forward.inFlow,
+    forward.rawOutFlow ?? forward.outFlow,
+  );
 
   return (
     <SortableForwardRow id={forward.id}>
@@ -365,7 +367,10 @@ export function ForwardTableView({
                   />
                 </td>
                 <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums text-foreground">
-                  {formatTraffic(getForwardDisplayFlow(forward))}
+                  {getForwardFlowText(
+                    forward.rawInFlow ?? forward.inFlow,
+                    forward.rawOutFlow ?? forward.outFlow,
+                  )}
                 </td>
                 {!selectMode && (
                   <td

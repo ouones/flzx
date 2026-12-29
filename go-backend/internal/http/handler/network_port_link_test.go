@@ -3,7 +3,6 @@ package handler
 import (
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -215,10 +214,6 @@ func TestTunnelUpdateDeployFailureRestoresPortLinkMarkers(t *testing.T) {
 }
 
 func TestNetworkPortLinkConcurrentCreatesCannotCloseCycle(t *testing.T) {
-	prev := DisableSafeRemoteAddrCheckForTesting
-	DisableSafeRemoteAddrCheckForTesting = true
-	t.Cleanup(func() { DisableSafeRemoteAddrCheckForTesting = prev })
-
 	router, h, r, secret := setupUsersTestRouter(t)
 	h.wsServer = nil
 	now := time.Now().UnixMilli()
@@ -281,8 +276,8 @@ func TestNetworkPortLinkConcurrentCreatesCannotCloseCycle(t *testing.T) {
 		}
 		return mustLastInsertID(t, r, name)
 	}
-	forwardA := insertForward("A", tunnelA, "a.example:9001")
-	forwardB := insertForward("B", tunnelB, "b.example:9002")
+	forwardA := insertForward("A", tunnelA, "198.51.100.201:9001")
+	forwardB := insertForward("B", tunnelB, "198.51.100.202:9002")
 	if err := r.DB().Exec(`INSERT INTO forward_port(forward_id, node_id, port) VALUES(?, ?, ?)`, forwardA, nodeA, 31001).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -294,21 +289,6 @@ func TestNetworkPortLinkConcurrentCreatesCannotCloseCycle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	arrived := make(chan struct{}, 2)
-	release := make(chan struct{})
-	h.forwardLookup = func(host string) ([]net.IP, error) {
-		if host == "a.example" {
-			arrived <- struct{}{}
-			select {
-			case <-release:
-			case <-time.After(3 * time.Second):
-			}
-		}
-		if host == "a.example" {
-			return []net.IP{net.ParseIP("198.51.100.201")}, nil
-		}
-		return []net.IP{net.ParseIP("198.51.100.202")}, nil
-	}
 	type result struct {
 		code int
 		msg  string
@@ -335,13 +315,6 @@ func TestNetworkPortLinkConcurrentCreatesCannotCloseCycle(t *testing.T) {
 		"upstreamForwardId": forwardB, "upstreamTargetIndex": 0,
 		"downstreamEntryId": entryToken(forwardA, nodeA, 31001),
 	})
-	for i := 0; i < 2; i++ {
-		select {
-		case <-arrived:
-		case <-time.After(2 * time.Second):
-		}
-	}
-	close(release)
 	r1 := <-results
 	r2 := <-results
 	successes := 0
@@ -423,43 +396,21 @@ func TestPortLinkDeleteRejectedDuringRollbackWindow(t *testing.T) {
 	check()
 }
 
-func TestPortLinkCreateRevalidatesOwnershipAfterPrefetch(t *testing.T) {
+func TestPortLinkCreateRevalidatesOwnership(t *testing.T) {
 	f := newNetworkDomainFixture(t)
-	up := f.addForward(2, "alice_domain", "up", f.tunnelHK, "up.example:443", f.nodeHK, 35001)
-	down := f.addForward(2, "alice_domain", "down", f.tunnelJP, "down.example:443", f.nodeJP, 22001)
-	arrived := make(chan struct{}, 1)
-	release := make(chan struct{})
-	f.setLookup(func(host string) ([]net.IP, error) {
-		if host == "up.example" {
-			select {
-			case arrived <- struct{}{}:
-			default:
-			}
-			<-release
-		}
-		return []net.IP{net.ParseIP("198.51.100.60")}, nil
-	})
-	result := make(chan int, 1)
-	go func() {
-		out := postJSON(t, f.router, f.userToken, "/api/v1/network/port-link/create", map[string]any{
-			"upstreamForwardId":      up,
-			"upstreamTargetIndex":    0,
-			"downstreamEntryId":      entryToken(down, f.nodeJP, 22001),
-			"upstreamTarget":         "up.example:443",
-			"downstreamEntryAddress": "198.51.100.8:22001",
-		})
-		result <- out.Code
-	}()
-	select {
-	case <-arrived:
-	case <-time.After(3 * time.Second):
-		t.Fatal("prefetch did not start")
-	}
+	up := f.addForward(2, "alice_domain", "up", f.tunnelHK, "198.51.100.60:443", f.nodeHK, 35001)
+	down := f.addForward(2, "alice_domain", "down", f.tunnelJP, "198.51.100.61:443", f.nodeJP, 22001)
 	if err := f.h.repo.DB().Exec(`UPDATE forward SET user_id = 1, user_name = 'admin_user' WHERE id = ?`, down).Error; err != nil {
 		t.Fatal(err)
 	}
-	close(release)
-	if code := <-result; code == 0 {
+	out := postJSON(t, f.router, f.userToken, "/api/v1/network/port-link/create", map[string]any{
+		"upstreamForwardId":      up,
+		"upstreamTargetIndex":    0,
+		"downstreamEntryId":      entryToken(down, f.nodeJP, 22001),
+		"upstreamTarget":         "198.51.100.60:443",
+		"downstreamEntryAddress": "198.51.100.8:22001",
+	})
+	if out.Code == 0 {
 		t.Fatal("create must reject after downstream ownership changed")
 	}
 	var count int64

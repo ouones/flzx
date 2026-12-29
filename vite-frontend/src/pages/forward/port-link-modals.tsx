@@ -319,7 +319,7 @@ export function PortLinkModal({
                     aria-label="搜索入口端口"
                     disabled={selectedTargetIndex === null}
                     id="port-link-search"
-                    placeholder="搜索规则名称、IP、域名或端口"
+                    placeholder="搜索规则名称、IP 或端口"
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
                   />

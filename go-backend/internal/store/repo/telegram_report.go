@@ -20,8 +20,8 @@ type TelegramTraffic struct {
 	Users, Tunnels, Forwards []TelegramRanking
 }
 
-// TelegramTraffic reads one consistent snapshot. Only the hourly series records
-// billed usage by date. Cumulative rankings use the forward list's raw counters.
+// TelegramTraffic reads one consistent snapshot. The hourly series records real
+// upload/download bytes by date; cumulative rankings use real forward counters.
 func (r *Repository) TelegramTraffic(now time.Time, report model.TelegramDailyReport) (TelegramTraffic, error) {
 	var out TelegramTraffic
 	if err := r.ensureReady(); err != nil {

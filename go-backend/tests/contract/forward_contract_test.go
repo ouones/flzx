@@ -558,6 +558,143 @@ func TestForwardUpdatePreservesNodeListenAddrInRealmConfigContract(t *testing.T)
 	}
 }
 
+func TestForwardIPv4IPv6MultiTargetContract(t *testing.T) {
+	secret := "contract-jwt-secret"
+	router, repo := setupContractRouter(t, secret)
+	server := httptest.NewServer(router)
+	defer server.Close()
+
+	adminToken, err := authtest.Session(repo, 1, secret)
+	if err != nil {
+		t.Fatalf("admin session: %v", err)
+	}
+	now := time.Now().UnixMilli()
+	if err := repo.DB().Exec(`
+		INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
+		VALUES('ip-target-tunnel', 1.0, 1, 1, ?, ?, 1, NULL, 0)
+	`, now, now).Error; err != nil {
+		t.Fatalf("insert tunnel: %v", err)
+	}
+	tunnelID := mustLastInsertID(t, repo, "ip-target-tunnel")
+	if err := repo.DB().Exec(`
+		INSERT INTO node(name, secret, server_ip, server_ip_v4, server_ip_v6, port, interface_name, version, created_time, updated_time, status, tcp_listen_addr, udp_listen_addr, inx)
+		VALUES('ip-target-node', 'ip-target-secret', '192.0.2.40', '192.0.2.40', '2001:db8::40', '42000-42010', '', 'v1', ?, ?, 1, '[::]', '[::]', 0)
+	`, now, now).Error; err != nil {
+		t.Fatalf("insert node: %v", err)
+	}
+	nodeID := mustLastInsertID(t, repo, "ip-target-node")
+	if err := repo.DB().Exec(`INSERT INTO chain_tunnel(tunnel_id, chain_type, node_id, port, strategy, inx) VALUES(?, '1', ?, 42001, 'round', 1)`, tunnelID, nodeID).Error; err != nil {
+		t.Fatalf("insert chain_tunnel: %v", err)
+	}
+
+	var mu sync.Mutex
+	counts := map[string]int{}
+	var applied string
+	stopNode := startMockNodeSessionWithCommandRecorder(t, server.URL, "ip-target-secret", func(cmdType string, data json.RawMessage) (bool, string) {
+		key := strings.ToLower(strings.TrimSpace(cmdType))
+		mu.Lock()
+		counts[key]++
+		if key == "kernelapply" {
+			applied = string(data)
+		}
+		mu.Unlock()
+		return false, ""
+	})
+	defer stopNode()
+	waitNodeStatus(t, repo, nodeID, 1)
+
+	multi := "192.0.2.1:443,[2001:db8::1]:443"
+	out := requestContractEnvelope(t, router, adminToken, "/api/v1/forward/create", map[string]any{
+		"name":       "multi-ip",
+		"tunnelId":   tunnelID,
+		"inPort":     42002,
+		"remoteAddr": "192.0.2.1:443\n[2001:DB8::1]:443",
+		"strategy":   "hash",
+	})
+	if out.Code != 0 {
+		t.Fatalf("create multi IP target: code=%d msg=%q", out.Code, out.Msg)
+	}
+	var forwardID int64
+	if err := repo.DB().Raw(`SELECT id FROM forward WHERE name = 'multi-ip'`).Scan(&forwardID).Error; err != nil || forwardID <= 0 {
+		t.Fatalf("created forward missing: id=%d err=%v", forwardID, err)
+	}
+	if stored := mustQueryString(t, repo, `SELECT remote_addr FROM forward WHERE id = ?`, forwardID); stored != multi {
+		t.Fatalf("stored canonical targets mismatch: %q", stored)
+	}
+	waitForwardPushed(t, &mu, counts)
+	mu.Lock()
+	payload := applied
+	mu.Unlock()
+	var apply struct {
+		Files []struct {
+			Content string `json:"content"`
+		} `json:"files"`
+	}
+	if err := json.Unmarshal([]byte(payload), &apply); err != nil || len(apply.Files) == 0 {
+		t.Fatalf("decode realm apply payload: %v payload=%s", err, payload)
+	}
+	cfg := apply.Files[0].Content
+	for _, want := range []string{`listen = "[::]:42002"`, `remote = "192.0.2.1:443"`, `extra_remotes = ["[2001:db8::1]:443"]`, `balance = "iphash: 1, 1"`} {
+		if !strings.Contains(cfg, want) {
+			t.Fatalf("realm apply misses %s: %s", want, cfg)
+		}
+	}
+
+	// Editing to a rule containing one invalid target rejects the whole rule and keeps the old one.
+	for _, bad := range []string{
+		"192.0.2.2:443,example.com:443",
+		"192.0.2.2:443,2001:db8::2:443",
+		"192.0.2.2:443,[2001:db8::2]",
+		"192.0.2.2:443,192.0.2.3:0",
+		"192.0.2.2:443,192.0.2.3:65536",
+		"192.0.2.2:443,999.1.1.1:80",
+		"192.0.2.2:443,192.0.2.3",
+	} {
+		res := requestContractEnvelope(t, router, adminToken, "/api/v1/forward/update", map[string]any{
+			"id": forwardID, "remoteAddr": bad,
+		})
+		if res.Code == 0 {
+			t.Fatalf("update accepted invalid targets %q", bad)
+		}
+		if res.Msg == "" {
+			t.Fatalf("update rejection for %q must explain why", bad)
+		}
+		stored := mustQueryString(t, repo, `SELECT remote_addr FROM forward WHERE id = ?`, forwardID)
+		if stored != multi {
+			t.Fatalf("failed update changed old rule: %q", stored)
+		}
+	}
+
+	// A valid IPv6-only edit persists and deploys canonically.
+	out = requestContractEnvelope(t, router, adminToken, "/api/v1/forward/update", map[string]any{
+		"id": forwardID, "remoteAddr": "[2001:db8::2]:443",
+	})
+	if out.Code != 0 {
+		t.Fatalf("update IPv6 target: code=%d msg=%q", out.Code, out.Msg)
+	}
+	if stored := mustQueryString(t, repo, `SELECT remote_addr FROM forward WHERE id = ?`, forwardID); stored != "[2001:db8::2]:443" {
+		t.Fatalf("updated target mismatch: %q", stored)
+	}
+
+	// Direct requests with domains or missing ports fail with reason and create nothing.
+	before := mustQueryInt(t, repo, `SELECT COUNT(*) FROM forward`)
+	for _, bad := range []string{"example.com:443", "192.0.2.10", "2001:db8::10:443", "[2001:db8::10]:0", "[2001:db8::10]:70000", "192.0.2.10:443,example.com:443"} {
+		res := requestContractEnvelope(t, router, adminToken, "/api/v1/forward/create", map[string]any{
+			"name": "bad", "tunnelId": tunnelID, "remoteAddr": bad,
+		})
+		if res.Code == 0 || res.Msg == "" {
+			t.Fatalf("create accepted %q: %+v", bad, res)
+		}
+	}
+	if after := mustQueryInt(t, repo, `SELECT COUNT(*) FROM forward`); after != before {
+		t.Fatalf("invalid creates changed rule count: %d -> %d", before, after)
+	}
+	rows := requestContractEnvelope(t, router, adminToken, "/api/v1/forward/list", map[string]any{})
+	if rows.Code != 0 || !strings.Contains(string(mustJSON(t, rows.Data)), "[2001:db8::2]:443") {
+		t.Fatalf("forward list must expose stored IP target: %+v", rows)
+	}
+}
+
 func waitForwardPushed(t *testing.T, mu *sync.Mutex, counts map[string]int) {
 	t.Helper()
 	const quiet = 300 * time.Millisecond

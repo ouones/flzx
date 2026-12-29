@@ -1,5 +1,11 @@
 import type { GeoLocation } from "@/lib/regions";
 
+import {
+  forwardTargetError,
+  normalizeForwardTarget,
+  normalizeForwardTargetList,
+} from "./target-format.ts";
+
 export interface ForwardAddressItem {
   id: number;
   address: string;
@@ -39,6 +45,8 @@ export type ForwardAddressAction =
 
 export const splitAddressEntries = (value: string): string[] => {
   return value
+    .replace(/\r/g, ",")
+    .replace(/\n/g, ",")
     .split(",")
     .map((item) => item.trim())
     .filter((item) => item);
@@ -71,6 +79,10 @@ export const targetIdentityKey = (raw: string): string => {
     }
   }
 
+  const canonical = normalizeForwardTarget(trimmed);
+
+  if (canonical) return canonical;
+
   const normalizedHost = addressHost(host);
 
   if (!normalizedHost) return "";
@@ -91,6 +103,25 @@ export const splitForwardTargets = (value: string): string[] => {
     .split(",")
     .map((item) => item.trim())
     .filter((item) => item);
+};
+
+/** Validate a multi-target string (comma/newline separated); returns first error. */
+export const validateForwardTargets = (value: string): string | null => {
+  const items = splitForwardTargets(value);
+
+  if (items.length === 0) return "请输入落地地址";
+  for (const item of items) {
+    const error = forwardTargetError(item);
+
+    if (error) return `${item}: ${error}`;
+  }
+
+  return null;
+};
+
+/** Normalize a multi-target string preserving order; returns null if invalid. */
+export const normalizeForwardTargets = (value: string): string | null => {
+  return normalizeForwardTargetList(value);
 };
 
 const formatAddressWithPort = (ip: string, port: number): string => {

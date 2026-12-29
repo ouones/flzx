@@ -29,7 +29,10 @@ type Fixtures = {
   admin: Record<string, Entry[]>;
 };
 
-function buildDemoStatisticsFlows() {
+function buildDemoStatisticsFlows(totals?: {
+  inFlow: number;
+  outFlow: number;
+}) {
   const now = new Date();
   const currentHour = new Date(
     now.getFullYear(),
@@ -40,32 +43,100 @@ function buildDemoStatisticsFlows() {
     0,
     0,
   );
-  let running = 210 * 1024 ** 3;
-
-  return Array.from({ length: 24 }, (_, idx) => {
-    const slot = new Date(currentHour.getTime() - (23 - idx) * 3600_000);
+  const baseIn = 60 * 1024 ** 3;
+  const baseOut = 110 * 1024 ** 3;
+  const targetIn = totals?.inFlow ?? baseIn;
+  const targetOut = totals?.outFlow ?? baseOut;
+  const waves = Array.from({ length: 24 }, (_, idx) => {
     const wave = 0.35 + 0.65 * Math.sin(((idx + 4) / 24) * Math.PI * 2) ** 2;
-    const flow = Math.round(
-      (280 + 960 * wave + ((idx * 137) % 190)) * 1024 * 1024,
-    );
 
-    running += flow;
+    return 280 + 960 * wave + ((idx * 137) % 190);
+  });
+  const weightSum = waves.reduce((sum, weight) => sum + weight, 0);
+  let runningIn = 0;
+  let runningOut = 0;
+
+  return waves.map((weight, idx) => {
+    const slot = new Date(currentHour.getTime() - (23 - idx) * 3600_000);
+    const inFlow = Math.round((targetIn * weight) / weightSum);
+    const outFlow = Math.round((targetOut * weight) / weightSum);
+
+    runningIn += inFlow;
+    runningOut += outFlow;
 
     return {
       id: idx + 1,
-      userId: 0,
-      flow,
-      totalFlow: running,
+      flow: inFlow + outFlow,
+      inFlow,
+      outFlow,
+      totalFlow: runningIn + runningOut,
       time: `${String(slot.getHours()).padStart(2, "0")}:00`,
       timestamp: slot.getTime(),
     };
   });
 }
 
-/**
- * Writes report success without a stored result; the first word of the
- * last path segment tells them apart ("latest-results" is a read).
- */
+function demoTrafficTotals(
+  book: Record<string, Entry[]>,
+  scope?: string,
+  id?: number,
+): { inFlow: number; outFlow: number } {
+  const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
+    id: number;
+    userId?: number;
+    tunnelId?: number;
+    inFlow?: number;
+    outFlow?: number;
+  }>;
+  const tunnels = (book["tunnel/list"]?.[0]?.res.data ?? []) as Array<{
+    id: number;
+    inNodeId?: Array<{ nodeId: number }>;
+  }>;
+  const visible = forwards;
+
+  if (scope === "forward") {
+    const row = visible.find((f) => f.id === id);
+
+    return { inFlow: row?.inFlow ?? 0, outFlow: row?.outFlow ?? 0 };
+  }
+  if (scope === "tunnel") {
+    return visible
+      .filter((f) => f.tunnelId === id)
+      .reduce(
+        (acc, f) => ({
+          inFlow: acc.inFlow + (f.inFlow ?? 0),
+          outFlow: acc.outFlow + (f.outFlow ?? 0),
+        }),
+        { inFlow: 0, outFlow: 0 },
+      );
+  }
+  if (scope === "node") {
+    const tunnelIds = new Set(
+      tunnels
+        .filter((t) => (t.inNodeId ?? []).some((n) => n.nodeId === id))
+        .map((t) => t.id),
+    );
+
+    return visible
+      .filter((f) => tunnelIds.has(f.tunnelId ?? 0))
+      .reduce(
+        (acc, f) => ({
+          inFlow: acc.inFlow + (f.inFlow ?? 0),
+          outFlow: acc.outFlow + (f.outFlow ?? 0),
+        }),
+        { inFlow: 0, outFlow: 0 },
+      );
+  }
+
+  return visible.reduce(
+    (acc, f) => ({
+      inFlow: acc.inFlow + (f.inFlow ?? 0),
+      outFlow: acc.outFlow + (f.outFlow ?? 0),
+    }),
+    { inFlow: 0, outFlow: 0 },
+  );
+}
+
 const WRITE_WORDS = new Set(
   "create save update delete remove assign reset toggle import install control regenerate pause resume redeploy batch force run refresh split rollback test dismiss restore export reconcile clear login register finish begin verify".split(
     " ",
@@ -143,16 +214,42 @@ let demoForwardTargetLabels: DemoForwardTargetLabel[] = [];
 function normalizeDemoTarget(
   raw: string,
 ): { host: string; port: number } | null {
-  const match = /^\s*\[?([^\]]+)\]?:(\d+)\s*$/.exec(raw.trim());
+  const trimmed = raw.trim();
+  const bracketed = /^\[([^\]]+)\]:(\d+)$/.exec(trimmed);
+  const plain = /^([^:]+):(\d+)$/.exec(trimmed);
 
-  if (!match) return null;
-  const host = match[1]
-    .trim()
-    .replace(/^\[|\]$/g, "")
-    .toLowerCase();
-  const port = Number(match[2]);
+  if (!bracketed && !plain) return null;
+  const rawHost = (bracketed ?? plain)![1];
+  const port = Number((bracketed ?? plain)![2]);
 
-  return host && port > 0 && port <= 65535 ? { host, port } : null;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  if (bracketed) {
+    try {
+      const canonical = new URL(`http://[${rawHost}]`).hostname;
+
+      if (!canonical.startsWith("[")) return null;
+      const host = canonical.slice(1, -1).toLowerCase();
+
+      return host.includes(":") ? { host, port } : null;
+    } catch {
+      return null;
+    }
+  }
+  const octets = rawHost.split(".");
+
+  if (
+    octets.length !== 4 ||
+    !octets.every(
+      (part) =>
+        /^\d{1,3}$/.test(part) &&
+        (part.length === 1 || !part.startsWith("0")) &&
+        Number(part) <= 255,
+    )
+  ) {
+    return null;
+  }
+
+  return { host: rawHost, port };
 }
 
 function formatDemoTargetHostPort(host: string, port: number): string {
@@ -650,10 +747,19 @@ async function answer(config: InternalAxiosRequestConfig) {
   }
 
   if (bare === "flow/statistics") {
+    let body: { scope?: string; id?: number } = {};
+
+    try {
+      body = JSON.parse(key || "{}");
+    } catch {
+      body = {};
+    }
+    const totals = demoTrafficTotals(book, body.scope, body.id);
+
     return {
       code: 0,
       msg: "操作成功",
-      data: buildDemoStatisticsFlows(),
+      data: buildDemoStatisticsFlows(totals),
       ts: Date.now(),
     };
   }
@@ -892,11 +998,52 @@ async function answer(config: InternalAxiosRequestConfig) {
         n.version = demoAgent(n.id, n.version).version;
     }
 
-    // This demo uses unscaled traffic examples for both counters.
+    // This demo uses unscaled real traffic examples for both counter pairs.
     if (bare === "forward/list" && Array.isArray(cloned.data)) {
       for (const row of cloned.data) {
         row.rawInFlow ??= row.inFlow;
         row.rawOutFlow ??= row.outFlow;
+      }
+    }
+    if (bare === "tunnel/list" && Array.isArray(cloned.data)) {
+      const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
+        tunnelId?: number;
+        inFlow?: number;
+        outFlow?: number;
+      }>;
+
+      for (const row of cloned.data as Array<Record<string, number>>) {
+        const matching = forwards.filter((f) => f.tunnelId === row.id);
+
+        row.inFlow = matching.reduce((sum, f) => sum + (f.inFlow ?? 0), 0);
+        row.outFlow = matching.reduce((sum, f) => sum + (f.outFlow ?? 0), 0);
+      }
+    }
+    if (bare === "node/list" && Array.isArray(cloned.data)) {
+      const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
+        tunnelId?: number;
+        userId?: number;
+        inFlow?: number;
+        outFlow?: number;
+      }>;
+      const tunnels = (book["tunnel/list"]?.[0]?.res.data ?? []) as Array<{
+        id: number;
+        inNodeId?: Array<{ nodeId: number }>;
+      }>;
+      const visible = forwards;
+
+      for (const row of cloned.data as Array<Record<string, number>>) {
+        const nodeTunnelIds = new Set(
+          tunnels
+            .filter((t) => (t.inNodeId ?? []).some((n) => n.nodeId === row.id))
+            .map((t) => t.id),
+        );
+        const matching = visible.filter((f) =>
+          nodeTunnelIds.has(f.tunnelId ?? 0),
+        );
+
+        row.inFlow = matching.reduce((sum, f) => sum + (f.inFlow ?? 0), 0);
+        row.outFlow = matching.reduce((sum, f) => sum + (f.outFlow ?? 0), 0);
       }
     }
 
