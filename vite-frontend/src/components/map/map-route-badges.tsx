@@ -146,7 +146,8 @@ function MapRouteBadges({
     const height = stageSize.height || 430;
     const seeds = entries.map((entry) => {
       const node = badgeRefs.current.get(entry.route.key);
-      const fallback = estimateBadgePixels(entry.badgeText);
+      const labelText = `${entry.statusLabel} · ${entry.badgeText}`;
+      const fallback = estimateBadgePixels(labelText);
       const pxWidth = node?.offsetWidth || fallback.width;
       const pxHeight = node?.offsetHeight || fallback.height;
 
@@ -284,6 +285,12 @@ function MapRouteBadges({
               );
             }}
           >
+            <span
+              className="shrink-0 font-medium"
+              data-globe-line-status-text={entry.status}
+            >
+              {t(entry.statusLabel)}
+            </span>
             <span className="truncate">{entry.badgeText}</span>
           </button>
         );
