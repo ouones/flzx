@@ -17,12 +17,6 @@ import {
 } from "@/api";
 import { BatchActionResultModal } from "@/components/batch-action-result-modal";
 import { GeoAttribution } from "@/components/country";
-import { NetworkGlobe } from "@/components/globe/network-globe";
-import {
-  buildGlobeModel,
-  selectionMatchesForward,
-} from "@/components/globe/model";
-import { useGlobeSelection } from "@/components/globe/use-globe-selection";
 import {
   EmptyHint,
   PageHeader,
@@ -122,31 +116,6 @@ export default function ForwardPage() {
     reload: reloadNetworkSnapshot,
     refreshSegment,
   } = useNetworkSnapshot();
-  const globeModel = useMemo(
-    () =>
-      buildGlobeModel({
-        servers: (networkSnapshot?.nodes ?? []).map((node) => ({
-          id: node.id,
-          name: node.name,
-          status: node.status,
-          countryCode: node.countryCode,
-          countrySource: node.countrySource,
-        })),
-        externalNodes: networkSnapshot?.externalNodes ?? [],
-        segments: networkSnapshot?.segments ?? [],
-        results: networkSnapshot?.results ?? {},
-      }),
-    [networkSnapshot],
-  );
-  const { globeSelection: activeGlobeSelection, setGlobeSelection } =
-    useGlobeSelection(globeModel, Boolean(networkSnapshot));
-  const globeForwardIds = useMemo(
-    () =>
-      activeGlobeSelection
-        ? selectionMatchesForward(globeModel, activeGlobeSelection)
-        : null,
-    [activeGlobeSelection, globeModel],
-  );
   const [loading, setLoading] = useState(true);
   const [forwards, setForwards] = useCachedState<Forward[]>(
     PAGE,
@@ -323,7 +292,6 @@ export default function ForwardPage() {
     tokenUserId,
     forwards,
     forwardOrder,
-    allowedForwardIds: globeForwardIds,
     refreshForwardList,
   });
 
@@ -735,15 +703,6 @@ export default function ForwardPage() {
         </div>
       )}
 
-      <NetworkGlobe
-        className="mb-3"
-        model={globeModel}
-        pageKey="forward"
-        scope={networkSnapshot?.scope}
-        selection={activeGlobeSelection}
-        onSelectionChange={setGlobeSelection}
-      />
-
       {forwards.length === 0 ? (
         <EmptyHint
           action={addAction}
@@ -751,19 +710,11 @@ export default function ForwardPage() {
         />
       ) : sortedForwards.length === 0 ? (
         <EmptyHint
-          action={
-            activeGlobeSelection
-              ? {
-                  key: "clear-globe",
-                  label: tr("清除地图条件"),
-                  onPress: () => setGlobeSelection(null),
-                }
-              : {
-                  key: "reset",
-                  label: tr("清空条件"),
-                  onPress: resetSearchParams,
-                }
-          }
+          action={{
+            key: "reset",
+            label: tr("清空条件"),
+            onPress: resetSearchParams,
+          }}
           text={tr("没有匹配的规则")}
         />
       ) : viewMode === "path" ? (
