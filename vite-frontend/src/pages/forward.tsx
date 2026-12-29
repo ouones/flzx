@@ -895,7 +895,7 @@ export default function ForwardPage() {
         setDeleteModalOpen={setDeleteModalOpen}
       />
 
-      {/* 规则流量清零确认模态框 */}
+      {/* 规则流量重置确认模态框 */}
       <ResetFlowModal
         confirmResetFlow={confirmResetFlow}
         forwardToResetFlow={forwardToResetFlow}

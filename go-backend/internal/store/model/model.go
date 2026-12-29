@@ -179,6 +179,8 @@ type Node struct {
 	HostArch           string `gorm:"column:host_arch;type:varchar(50);not null;default:''"`
 	HostCPUName        string `gorm:"column:host_cpu_name;type:varchar(200);not null;default:''"`
 	HostVirtualization string `gorm:"column:host_virtualization;type:varchar(50);not null;default:''"`
+	InFlow             int64  `gorm:"column:in_flow;not null;default:0"`
+	OutFlow            int64  `gorm:"column:out_flow;not null;default:0"`
 }
 
 // RenewalCycleMonths is the length of a renewal cycle in months: "month",
@@ -265,6 +267,21 @@ type StatisticsFlow struct {
 
 func (StatisticsFlow) TableName() string { return "statistics_flow" }
 
+// TrafficFlow stores hourly real upload/download bytes per scope (global,
+// node, tunnel or forward). Cumulative totals live on each object; these
+// buckets are the history trend and survive manual counter resets.
+type TrafficFlow struct {
+	ID          int64  `gorm:"primaryKey;autoIncrement" json:"id"`
+	Scope       string `gorm:"type:varchar(20);not null;uniqueIndex:idx_traffic_flow_bucket" json:"scope"`
+	ObjectID    int64  `gorm:"column:object_id;not null;default:0;uniqueIndex:idx_traffic_flow_bucket" json:"objectId"`
+	InFlow      int64  `gorm:"column:in_flow;not null;default:0" json:"inFlow"`
+	OutFlow     int64  `gorm:"column:out_flow;not null;default:0" json:"outFlow"`
+	Time        string `gorm:"type:varchar(100);not null" json:"time"`
+	CreatedTime int64  `gorm:"column:created_time;not null;uniqueIndex:idx_traffic_flow_bucket;index" json:"-"`
+}
+
+func (TrafficFlow) TableName() string { return "traffic_flow" }
+
 type Tunnel struct {
 	ID           int64          `gorm:"primaryKey;autoIncrement"`
 	Name         string         `gorm:"type:varchar(100);not null"`
@@ -277,6 +294,8 @@ type Tunnel struct {
 	InIP         sql.NullString `gorm:"column:in_ip;type:text"`
 	Inx          int            `gorm:"not null;default:0"`
 	IPPreference string         `gorm:"column:ip_preference;type:varchar(10);not null;default:''"`
+	InFlow       int64          `gorm:"column:in_flow;not null;default:0"`
+	OutFlow      int64          `gorm:"column:out_flow;not null;default:0"`
 }
 
 func (Tunnel) TableName() string { return "tunnel" }

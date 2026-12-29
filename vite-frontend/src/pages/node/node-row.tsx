@@ -10,6 +10,7 @@ import { Node } from "@/pages/node/types";
 import { getNodeExpiryMeta, SortableItem } from "@/pages/node/helpers";
 import { NodeLiveStats } from "@/pages/node/node-live-stats";
 import { formatUptime } from "@/pages/node/format";
+import { TrafficAmounts } from "@/components/traffic-history";
 
 export interface NodeRowActions {
   toggleSelect: (id: number) => void;
@@ -121,10 +122,16 @@ const NodeRowContent = memo(function NodeRowContent({
       }
       footer={
         !wide ? (
-          <NodeLiveStats
-            info={online ? (node.systemInfo ?? null) : null}
-            variant="footer"
-          />
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <span className="text-xs text-muted-data">
+              {t("累计流量")}{" "}
+              <TrafficAmounts inFlow={node.inFlow} outFlow={node.outFlow} />
+            </span>
+            <NodeLiveStats
+              info={online ? (node.systemInfo ?? null) : null}
+              variant="footer"
+            />
+          </div>
         ) : undefined
       }
       meta={metaParts.map((part, i) => (

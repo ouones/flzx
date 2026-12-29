@@ -310,8 +310,8 @@ func TestTunnelCreatePersistsZeroTrafficRatio(t *testing.T) {
 		{InboundID: kernel.RealmCounterID(501), Proto: "tcp", Dir: "in", Bytes: 8292},
 		{InboundID: kernel.RealmCounterID(501), Proto: "tcp", Dir: "out", Bytes: 4196},
 	}, now.Add(time.Minute))
-	if got := mustHandlerCount(t, h, "SELECT in_flow + out_flow FROM forward WHERE id = 501"); got != 0 {
-		t.Fatalf("expected 0 billed bytes on 0x forward, got %d", got)
+	if got := mustHandlerCount(t, h, "SELECT in_flow + out_flow FROM forward WHERE id = 501"); got != 8192+4096 {
+		t.Fatalf("expected real bytes on 0x forward despite 0 ratio, got %d", got)
 	}
 	if got := mustHandlerCount(t, h, "SELECT in_flow + out_flow FROM user WHERE id = 2"); got != 0 {
 		t.Fatalf("expected 0 billed bytes on user for 0x tunnel, got %d", got)

@@ -46,6 +46,8 @@ export interface Node {
   hostCpuName?: string;
   hostVirtualization?: string;
   nftError?: string;
+  inFlow?: number;
+  outFlow?: number;
   status: number;
   connectionStatus: "online" | "offline";
   systemInfo?: NodeSystemInfo | null;

@@ -497,7 +497,7 @@ export function AdminOverview() {
         />
         <HourlyFlowPreview
           flows={statisticsFlows}
-          scopeNote={t("全局范围 · 不受地图筛选影响")}
+          scopeNote={t("全局范围 · 真实上传/下载")}
           onPress={() => {
             const chart = trafficRef.current;
 
@@ -616,7 +616,7 @@ export function AdminOverview() {
           >
             <div className="mb-4 border-t border-divider/80 pt-3">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-data">
-                <span>{t("转发累计流量")}</span>
+                <span>{t("可见规则累计真实流量")}</span>
                 {hasGlobeFilter && (
                   <span
                     className="rounded bg-primary/10 px-1 py-0.5 text-[0.62rem] text-primary"
@@ -651,6 +651,14 @@ export function AdminOverview() {
                 height={116}
                 scopeNote={t("全局范围 · 全部账号 · 不受地图筛选影响")}
               />
+              <p
+                className="mt-1.5 text-[0.7rem] leading-4 text-muted-data"
+                data-testid="overview-traffic-scope-note"
+              >
+                {t(
+                  "真实上传与下载流量：按节点采集的原始字节统计，不乘计费倍率，也不依赖用户结算。近 24 小时图表为全局范围，不受地图筛选影响。",
+                )}
+              </p>
             </div>
 
             {topForwards.length === 0 ? (

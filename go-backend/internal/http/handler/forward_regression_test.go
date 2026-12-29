@@ -308,7 +308,7 @@ func TestForwardRegressionCycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		if early {
-			batch := flowUploadBatch{flowDeltas: []repo.FlowUploadCounterDelta{{ForwardID: 31, UserID: 2, UserTunnelID: 51, InFlow: 25}}}
+			batch := flowUploadBatch{flowDeltas: []repo.FlowUploadCounterDelta{{ForwardID: 31, UserID: 2, UserTunnelID: 51, InFlow: 25, BilledInFlow: 25}}}
 			if err := a.h.applyFlowUploadBatch(1, batch, now); err != nil {
 				t.Fatal(err)
 			}
@@ -509,7 +509,7 @@ func TestForwardUploadRollsGrantBeforeMaintenance(t *testing.T) {
 	if err := r.UpdateForwardStatusWithReason(31, 0, "quota", now.Add(-time.Hour).UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
-	batch := flowUploadBatch{flowDeltas: []repo.FlowUploadCounterDelta{{ForwardID: 31, UserID: 2, UserTunnelID: 51, InFlow: 25}}}
+	batch := flowUploadBatch{flowDeltas: []repo.FlowUploadCounterDelta{{ForwardID: 31, UserID: 2, UserTunnelID: 51, InFlow: 25, BilledInFlow: 25}}}
 	if err := a.h.applyFlowUploadBatch(1, batch, now); err != nil {
 		t.Fatal(err)
 	}

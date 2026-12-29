@@ -53,21 +53,6 @@ func (r *Repository) CreateUser(username, pwdHash string, roleID int, expTime, f
 	return user.ID, nil
 }
 
-func (r *Repository) ResetForwardFlow(forwardID int64, now int64) error {
-	if err := r.ensureReady(); err != nil {
-		return err
-	}
-	return r.db.Model(&model.Forward{}).
-		Where("id = ?", forwardID).
-		Updates(map[string]interface{}{
-			"in_flow":      0,
-			"out_flow":     0,
-			"raw_in_flow":  0,
-			"raw_out_flow": 0,
-			"updated_time": now,
-		}).Error
-}
-
 func (r *Repository) GetUsernameByID(userID int64) string {
 	if r.ensureReady() != nil {
 		return ""

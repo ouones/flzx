@@ -29,6 +29,7 @@ import {
   updateNodeOrder,
   batchDeleteNodes,
   dismissNodeExpiryReminder,
+  resetNodeFlow,
 } from "@/api";
 import { PageLoadingState } from "@/components/page-state";
 import { NetworkGlobe } from "@/components/globe/network-globe";
@@ -38,6 +39,12 @@ import {
 } from "@/components/globe/model";
 import { useGlobeSelection } from "@/components/globe/use-globe-selection";
 import { ActionSheet } from "@/components/action-sheet";
+import {
+  ResetTrafficModal,
+  TrafficAmounts,
+  TrafficHistoryPanel,
+  resetTrafficFeedback,
+} from "@/components/traffic-history";
 import { useI18n } from "@/i18n";
 import {
   EmptyHint,
@@ -195,6 +202,8 @@ export default function NodePage({
 
   const [selectMode, setSelectMode] = useState(false);
   const [sheetNodeId, setSheetNodeId] = useState<number | null>(null);
+  const [nodeToResetFlow, setNodeToResetFlow] = useState<Node | null>(null);
+  const [resetFlowLoading, setResetFlowLoading] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [batchDeleteModalOpen, setBatchDeleteModalOpen] = useState(false);
   const [batchLoading, setBatchLoading] = useState(false);
@@ -918,6 +927,31 @@ export default function NodePage({
     }
   };
 
+  const handleResetNodeFlow = useCallback((node: Node) => {
+    setNodeToResetFlow(node);
+  }, []);
+
+  const confirmResetNodeFlow = useCallback(async () => {
+    if (!nodeToResetFlow) return;
+    setResetFlowLoading(true);
+    try {
+      const res = await resetNodeFlow(nodeToResetFlow.id);
+
+      if (
+        resetTrafficFeedback(res.code, res.msg, "服务器流量已重置", (msg) =>
+          toast.error(msg),
+        )
+      ) {
+        setNodeToResetFlow(null);
+        await loadNodes({ silent: true });
+      }
+    } catch {
+      toast.error("流量重置失败");
+    } finally {
+      setResetFlowLoading(false);
+    }
+  }, [loadNodes, nodeToResetFlow]);
+
   const sensors = useSensors(
     useSensor(MouseSensor, MOUSE_SENSOR_OPTIONS),
     useSensor(TouchSensor, TOUCH_SENSOR_OPTIONS),
@@ -1508,6 +1542,14 @@ export default function NodePage({
                 />,
               ],
               ["版本", node.version || "未知"],
+              [
+                "上传 / 下载",
+                <TrafficAmounts
+                  key="traffic"
+                  inFlow={node.inFlow}
+                  outFlow={node.outFlow}
+                />,
+              ],
               ...(online && node.systemInfo
                 ? ([["已运行", formatUptime(node.systemInfo.uptime)]] as Array<
                     [string, React.ReactNode]
@@ -1567,6 +1609,11 @@ export default function NodePage({
                         ]
                       : []),
                     {
+                      key: "reset-flow",
+                      label: "重置流量",
+                      onPress: () => handleResetNodeFlow(node),
+                    },
+                    {
                       key: "delete",
                       label: "删除",
                       color: "danger" as const,
@@ -1602,11 +1649,27 @@ export default function NodePage({
                     {node.remark.trim()}
                   </p>
                 )}
+                <TrafficHistoryPanel
+                  active={Boolean(node)}
+                  objectId={node.id}
+                  scope="node"
+                />
               </div>
             )}
           </ActionSheet>
         );
       })()}
+      <ResetTrafficModal
+        isOpen={Boolean(nodeToResetFlow)}
+        loading={resetFlowLoading}
+        name={nodeToResetFlow?.name ?? ""}
+        title="服务器"
+        onClose={() => {
+          if (!resetFlowLoading) setNodeToResetFlow(null);
+        }}
+        onConfirm={() => void confirmResetNodeFlow()}
+      />
+
       {/* 新增/编辑节点对话框 */}
       <NodeFormModal
         dialogTitle={dialogTitle}

@@ -147,6 +147,7 @@ func TestOpenCreatesOnlyCoreSQLiteTables(t *testing.T) {
 		"statistics_flow",
 		"telegram_settings",
 		"totp_factor",
+		"traffic_flow",
 		"tunnel",
 		"user",
 		"user_tunnel",
@@ -447,5 +448,56 @@ func TestBackupRestorePreservesForwardNetworkData(t *testing.T) {
 		if err := r.Close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestV12AddsTrafficScopeColumnsAndHistoryTable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "traffic-upgrade.db")
+	r, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.DB().Exec(`INSERT INTO forward(id, user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, raw_in_flow, raw_out_flow, created_time, updated_time, status, inx) VALUES(20, 1, 'admin', 'existing', 1, '192.0.2.1:80', 'round', 99, 88, 99, 88, 1, 1, 1, 0)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := r.DB().Exec(`INSERT INTO tunnel(id, name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx) VALUES(1, 't', 1, 1, 1, 1, 1, 1, NULL, 0)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := r.DB().Exec(`INSERT INTO node(id, name, secret, server_ip, port, tcp_listen_addr, udp_listen_addr, created_time, updated_time, status) VALUES(1, 'n', 's', '198.51.100.1', '1000-2000', '[::]', '[::]', 1, 1, 1)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range []string{
+		`ALTER TABLE tunnel DROP COLUMN in_flow`,
+		`ALTER TABLE tunnel DROP COLUMN out_flow`,
+		`ALTER TABLE node DROP COLUMN in_flow`,
+		`ALTER TABLE node DROP COLUMN out_flow`,
+		`DROP TABLE traffic_flow`,
+	} {
+		if err := r.DB().Exec(statement).Error; err != nil {
+			t.Fatalf("simulate v12 before traffic scope: %v", err)
+		}
+	}
+	_ = r.Close()
+
+	r, err = Open(path)
+	if err != nil {
+		t.Fatalf("upgrade open: %v", err)
+	}
+	defer r.Close()
+	if !r.DB().Migrator().HasTable(&model.TrafficFlow{}) {
+		t.Fatal("traffic_flow table missing after upgrade")
+	}
+	for _, table := range []any{&model.Tunnel{}, &model.Node{}} {
+		if !r.DB().Migrator().HasColumn(table, "InFlow") || !r.DB().Migrator().HasColumn(table, "OutFlow") {
+			t.Fatalf("missing real traffic columns on %T", table)
+		}
+	}
+	var f model.Forward
+	if err := r.DB().First(&f, 20).Error; err != nil || f.InFlow != 99 || f.RawInFlow != 99 {
+		t.Fatalf("upgrade changed existing forward traffic: %+v err=%v", f, err)
+	}
+	var t1 model.Tunnel
+	if err := r.DB().First(&t1, 1).Error; err != nil || t1.InFlow != 0 || t1.OutFlow != 0 {
+		t.Fatalf("new tunnel traffic columns should start at zero: %+v err=%v", t1, err)
 	}
 }

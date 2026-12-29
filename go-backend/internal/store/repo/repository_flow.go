@@ -286,30 +286,32 @@ func applyFlowUploadDeltasTx(tx *gorm.DB, deltas []FlowUploadCounterDelta, now t
 		return nil
 	}
 
-	forwardTotals := make(map[int64]FlowUploadCounterDelta, len(deltas))
+	forwardTotals := make(map[int64][2]int64, len(deltas))
+	nodeTotals := make(map[int64][2]int64, len(deltas))
+	tunnelTotals := make(map[int64][2]int64, len(deltas))
 	userTotals := make(map[int64][2]int64, len(deltas))
+	userRealTotals := make(map[int64][2]int64, len(deltas))
 	userTunnelTotals := make(map[int64][2]int64, len(deltas))
+	add := func(totals map[int64][2]int64, id, in, out int64) {
+		if id <= 0 {
+			return
+		}
+		current := totals[id]
+		current[0] += in
+		current[1] += out
+		totals[id] = current
+	}
 	for _, delta := range deltas {
-		if delta.ForwardID > 0 {
-			current := forwardTotals[delta.ForwardID]
-			current.InFlow += delta.InFlow
-			current.OutFlow += delta.OutFlow
-			current.RawInFlow += delta.RawInFlow
-			current.RawOutFlow += delta.RawOutFlow
-			forwardTotals[delta.ForwardID] = current
-		}
-		if delta.UserID > 0 {
-			current := userTotals[delta.UserID]
-			current[0] += delta.InFlow
-			current[1] += delta.OutFlow
-			userTotals[delta.UserID] = current
-		}
-		if delta.UserTunnelID > 0 {
-			current := userTunnelTotals[delta.UserTunnelID]
-			current[0] += delta.InFlow
-			current[1] += delta.OutFlow
-			userTunnelTotals[delta.UserTunnelID] = current
-		}
+		// Real upload/download bytes feed every traffic scope and never use
+		// settlement amounts.
+		add(forwardTotals, delta.ForwardID, delta.InFlow, delta.OutFlow)
+		add(nodeTotals, delta.NodeID, delta.InFlow, delta.OutFlow)
+		add(tunnelTotals, delta.TunnelID, delta.InFlow, delta.OutFlow)
+		// Legacy user quota accounting keeps billed amounts until #39 removes it.
+		add(userTotals, delta.UserID, delta.BilledInFlow, delta.BilledOutFlow)
+		// User history charts record real bytes without settlement multipliers.
+		add(userRealTotals, delta.UserID, delta.InFlow, delta.OutFlow)
+		add(userTunnelTotals, delta.UserTunnelID, delta.BilledInFlow, delta.BilledOutFlow)
 	}
 
 	// Roll the cycle before adding a new upload, including when the scheduled
@@ -321,10 +323,28 @@ func applyFlowUploadDeltasTx(tx *gorm.DB, deltas []FlowUploadCounterDelta, now t
 	for _, forwardID := range sortedFlowUploadTargetIDs(forwardTotals) {
 		total := forwardTotals[forwardID]
 		if err := tx.Model(&model.Forward{}).Where("id = ?", forwardID).UpdateColumns(map[string]interface{}{
-			"in_flow":      gorm.Expr("in_flow + ?", total.InFlow),
-			"out_flow":     gorm.Expr("out_flow + ?", total.OutFlow),
-			"raw_in_flow":  gorm.Expr("raw_in_flow + ?", total.RawInFlow),
-			"raw_out_flow": gorm.Expr("raw_out_flow + ?", total.RawOutFlow),
+			"in_flow":      gorm.Expr("in_flow + ?", total[0]),
+			"out_flow":     gorm.Expr("out_flow + ?", total[1]),
+			"raw_in_flow":  gorm.Expr("raw_in_flow + ?", total[0]),
+			"raw_out_flow": gorm.Expr("raw_out_flow + ?", total[1]),
+		}).Error; err != nil {
+			return err
+		}
+	}
+	for _, tunnelID := range sortedFlowUploadTargetIDs(tunnelTotals) {
+		total := tunnelTotals[tunnelID]
+		if err := tx.Model(&model.Tunnel{}).Where("id = ?", tunnelID).UpdateColumns(map[string]interface{}{
+			"in_flow":  gorm.Expr("in_flow + ?", total[0]),
+			"out_flow": gorm.Expr("out_flow + ?", total[1]),
+		}).Error; err != nil {
+			return err
+		}
+	}
+	for _, nodeID := range sortedFlowUploadTargetIDs(nodeTotals) {
+		total := nodeTotals[nodeID]
+		if err := tx.Model(&model.Node{}).Where("id = ?", nodeID).UpdateColumns(map[string]interface{}{
+			"in_flow":  gorm.Expr("in_flow + ?", total[0]),
+			"out_flow": gorm.Expr("out_flow + ?", total[1]),
 		}).Error; err != nil {
 			return err
 		}
@@ -337,7 +357,8 @@ func applyFlowUploadDeltasTx(tx *gorm.DB, deltas []FlowUploadCounterDelta, now t
 		}).Error; err != nil {
 			return err
 		}
-		if err := recordStatisticsFlowDeltaTx(tx, userID, total[0]+total[1], now); err != nil {
+		real := userRealTotals[userID]
+		if err := recordStatisticsFlowDeltaTx(tx, userID, real[0]+real[1], now); err != nil {
 			return err
 		}
 	}
@@ -350,7 +371,35 @@ func applyFlowUploadDeltasTx(tx *gorm.DB, deltas []FlowUploadCounterDelta, now t
 			return err
 		}
 	}
+
+	traffic := map[string]map[int64][2]int64{
+		TrafficFlowScopeGlobal:  {0: {0, 0}},
+		TrafficFlowScopeNode:    nodeTotals,
+		TrafficFlowScopeTunnel:  tunnelTotals,
+		TrafficFlowScopeForward: forwardTotals,
+	}
+	for _, delta := range deltas {
+		if delta.ForwardID <= 0 && delta.NodeID <= 0 && delta.TunnelID <= 0 {
+			continue
+		}
+		traffic[TrafficFlowScopeGlobal][0] = addDelta(traffic[TrafficFlowScopeGlobal][0], delta.InFlow, delta.OutFlow)
+	}
+	for _, scope := range []string{TrafficFlowScopeGlobal, TrafficFlowScopeNode, TrafficFlowScopeTunnel, TrafficFlowScopeForward} {
+		for _, objectID := range sortedFlowUploadTargetIDs(traffic[scope]) {
+			total := traffic[scope][objectID]
+			if total[0] <= 0 && total[1] <= 0 {
+				continue
+			}
+			if err := recordTrafficFlowDeltaTx(tx, scope, objectID, total[0], total[1], now); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
+}
+
+func addDelta(current [2]int64, in, out int64) [2]int64 {
+	return [2]int64{current[0] + in, current[1] + out}
 }
 
 // ─── Statistics Queries ──────────────────────────────────────────────

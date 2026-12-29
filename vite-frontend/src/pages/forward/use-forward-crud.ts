@@ -336,17 +336,17 @@ export function useForwardCrud({
       const res = await resetForwardFlow(forwardToResetFlow.id);
 
       if (res.code !== 0) {
-        toast.error(res.msg || "流量清零失败");
+        toast.error(res.msg || "流量重置失败");
 
         return;
       }
 
-      toast.success("规则流量已清零");
+      toast.success("规则流量已重置");
       setResetFlowModalOpen(false);
       setForwardToResetFlow(null);
       await refreshForwardList(false);
     } catch {
-      toast.error("流量清零失败");
+      toast.error("流量重置失败");
     } finally {
       setResetFlowLoading(false);
     }
