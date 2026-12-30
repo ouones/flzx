@@ -31,6 +31,9 @@ const (
 	latencyProbeDialTimeoutMS = 3000
 	latencyProbeCommandBudget = 5 * time.Second
 
+	latencyProbeRetryInterval      = 2 * time.Second
+	latencyProbeDefaultMaxAttempts = 2
+
 	latencyAutoGlobalConcurrency  = 32
 	latencyAutoPerNodeConcurrency = 2
 	latencySchedulerTick          = time.Second
@@ -147,14 +150,16 @@ type latencyProbeOutcome struct {
 }
 
 type latencyProbeOptions struct {
-	BeforeSend func() bool
-	AllowStore func() bool
+	BeforeSend  func() bool
+	AllowStore  func() bool
+	MaxAttempts int
 }
 
 type latencyService struct {
-	h     *Handler
-	now   func() time.Time
-	probe func(ctx context.Context, key latencyProbeKey) latencyProbeOutcome
+	h              *Handler
+	now            func() time.Time
+	probe          func(ctx context.Context, key latencyProbeKey) latencyProbeOutcome
+	probeRetryWait time.Duration
 
 	mu                  sync.Mutex
 	results             map[latencyProbeKey]latencyStoredResult
@@ -162,6 +167,7 @@ type latencyService struct {
 	seq                 uint64
 	inFlight            map[latencyProbeKey]*latencyFlight
 	nextDue             map[latencyProbeKey]time.Time
+	grayRetried         map[latencyProbeKey]bool
 	catalog             latencyCatalog
 	catalogLoaded       bool
 	lastSync            time.Time
@@ -187,15 +193,17 @@ type latencyService struct {
 
 func newLatencyService(h *Handler) *latencyService {
 	s := &latencyService{
-		h:            h,
-		now:          time.Now,
-		results:      make(map[latencyProbeKey]latencyStoredResult),
-		segments:     make(map[string]*latencySegmentState),
-		inFlight:     make(map[latencyProbeKey]*latencyFlight),
-		nextDue:      make(map[latencyProbeKey]time.Time),
-		nodeInFlight: make(map[int64]int),
-		manualHits:   make(map[int64][]int64),
-		wakeCh:       make(chan struct{}, 1),
+		h:              h,
+		now:            time.Now,
+		probeRetryWait: latencyProbeRetryInterval,
+		results:        make(map[latencyProbeKey]latencyStoredResult),
+		segments:       make(map[string]*latencySegmentState),
+		inFlight:       make(map[latencyProbeKey]*latencyFlight),
+		nextDue:        make(map[latencyProbeKey]time.Time),
+		grayRetried:    make(map[latencyProbeKey]bool),
+		nodeInFlight:   make(map[int64]int),
+		manualHits:     make(map[int64][]int64),
+		wakeCh:         make(chan struct{}, 1),
 	}
 	s.probe = func(ctx context.Context, key latencyProbeKey) latencyProbeOutcome {
 		return h.probeLatencyTCP(ctx, key)
@@ -286,6 +294,7 @@ func (s *latencyService) tick(ctx context.Context, now time.Time) {
 		s.lastInterval = interval
 		s.settingsGeneration++
 		s.nextDue = make(map[latencyProbeKey]time.Time)
+		s.grayRetried = make(map[latencyProbeKey]bool)
 	}
 	// Even with automatic probes disabled, periodically synchronize the catalog
 	// so deleted rules/results and expired tombstones are reclaimed cheaply.
@@ -336,6 +345,11 @@ func (s *latencyService) syncCatalog(catalog latencyCatalog, now time.Time, inte
 	for key := range s.nextDue {
 		if _, ok := keys[key]; !ok {
 			delete(s.nextDue, key)
+		}
+	}
+	for key := range s.grayRetried {
+		if _, ok := keys[key]; !ok {
+			delete(s.grayRetried, key)
 		}
 	}
 	for id, st := range s.segments {
@@ -515,6 +529,7 @@ func (s *latencyService) dispatchDue(ctx context.Context, now time.Time, interva
 	})
 
 	// Dispatch while respecting global and per-node background budgets.
+	dispatched := make(map[latencyProbeKey]bool, len(candidates))
 	for _, cand := range candidates {
 		if s.autoInFlight >= latencyAutoGlobalConcurrency {
 			break
@@ -528,10 +543,60 @@ func (s *latencyService) dispatchDue(ctx context.Context, now time.Time, interva
 			nextDue = nextDue.Add(intervalDur)
 		}
 		s.nextDue[cand.key] = nextDue
+		delete(s.grayRetried, cand.key)
+		s.autoInFlight++
+		s.nodeInFlight[nodeID]++
+		dispatched[cand.key] = true
+		segs := append([]latencySegment(nil), cand.segments...)
+		go s.runAutoProbe(ctx, cand.key, segs, nodeID, latencyProbeDefaultMaxAttempts)
+	}
+
+	// Gray retry: a key that already has a stored result but still projects to
+	// untested/expired/busy gets one extra single-attempt probe per cycle
+	// without advancing its regular schedule.
+	type grayCandidate struct {
+		key      latencyProbeKey
+		segments []latencySegment
+	}
+	var gray []grayCandidate
+	for key, segs := range byKey {
+		if dispatched[key] || s.grayRetried[key] {
+			continue
+		}
+		if _, ok := s.results[key]; !ok {
+			continue
+		}
+		needed := false
+		for _, seg := range segs {
+			switch s.projectLocked(seg, now, interval).Status {
+			case latencyStatusUntested, latencyStatusExpired, latencyStatusBusy:
+				needed = true
+			}
+			if needed {
+				break
+			}
+		}
+		if !needed {
+			continue
+		}
+		gray = append(gray, grayCandidate{key: key, segments: segs})
+	}
+	sort.Slice(gray, func(i, j int) bool {
+		return gray[i].key.String() < gray[j].key.String()
+	})
+	for _, cand := range gray {
+		if s.autoInFlight >= latencyAutoGlobalConcurrency {
+			break
+		}
+		nodeID := cand.key.SourceNodeID
+		if s.nodeInFlight[nodeID] >= latencyAutoPerNodeConcurrency {
+			continue
+		}
+		s.grayRetried[cand.key] = true
 		s.autoInFlight++
 		s.nodeInFlight[nodeID]++
 		segs := append([]latencySegment(nil), cand.segments...)
-		go s.runAutoProbe(ctx, cand.key, segs, nodeID)
+		go s.runAutoProbe(ctx, cand.key, segs, nodeID, 1)
 	}
 	s.mu.Unlock()
 }
@@ -636,7 +701,7 @@ func (s *latencyService) allowManualRefresh(userID int64, now time.Time) (releas
 	}, false, false
 }
 
-func (s *latencyService) runAutoProbe(ctx context.Context, key latencyProbeKey, segs []latencySegment, nodeID int64) {
+func (s *latencyService) runAutoProbe(ctx context.Context, key latencyProbeKey, segs []latencySegment, nodeID int64, maxAttempts int) {
 	defer func() {
 		s.mu.Lock()
 		if s.autoInFlight > 0 {
@@ -689,6 +754,7 @@ func (s *latencyService) runAutoProbe(ctx context.Context, key latencyProbeKey, 
 		return s.validate == nil || s.validate(checkCtx, chosen)
 	}
 	_, _, _ = s.runProbe(ctx, key, latencyProbeOptions{
+		MaxAttempts: maxAttempts,
 		BeforeSend: func() bool {
 			if !validateAuto(ctx) {
 				return false
@@ -896,24 +962,51 @@ func (s *latencyService) runProbe(ctx context.Context, key latencyProbeKey, opts
 		return outcome, store, nil
 	}
 
-	if opts.BeforeSend != nil && !opts.BeforeSend() {
-		outcome := latencyProbeOutcome{Status: latencyStatusBusy, Message: "已取消自动检测"}
-		return finish(outcome, false)
+	attempts := opts.MaxAttempts
+	if attempts <= 0 {
+		attempts = latencyProbeDefaultMaxAttempts
 	}
+	var outcome latencyProbeOutcome
+	for attempt := 1; attempt <= attempts; attempt++ {
+		if attempt > 1 {
+			if wait := s.probeRetryWait; wait > 0 {
+				timer := time.NewTimer(wait)
+				select {
+				case <-timer.C:
+				case <-ctx.Done():
+					timer.Stop()
+					out, stored, _ := finish(latencyProbeOutcome{Status: latencyStatusBusy, Message: "检测已取消"}, false)
+					return out, stored, ctx.Err()
+				}
+			} else if ctx.Err() != nil {
+				out, stored, _ := finish(latencyProbeOutcome{Status: latencyStatusBusy, Message: "检测已取消"}, false)
+				return out, stored, ctx.Err()
+			}
+		}
+		if opts.BeforeSend != nil && !opts.BeforeSend() {
+			outcome = latencyProbeOutcome{Status: latencyStatusBusy, Message: "已取消自动检测"}
+			return finish(outcome, false)
+		}
 
-	probeCtx := ctx
-	var cancel context.CancelFunc
-	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
-		probeCtx, cancel = context.WithTimeout(ctx, latencyProbeCommandBudget)
-		defer cancel()
-	}
-	outcome := s.probe(probeCtx, key)
-	if outcome.Status == "" {
-		outcome.Status = latencyStatusFailed
-	}
-	if outcome.Status == latencyStatusOK && !outcome.HasLatency {
-		outcome.Status = latencyStatusFailed
-		outcome.Message = "未返回有效延迟"
+		probeCtx := ctx
+		var cancel context.CancelFunc
+		if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+			probeCtx, cancel = context.WithTimeout(ctx, latencyProbeCommandBudget)
+		}
+		outcome = s.probe(probeCtx, key)
+		if cancel != nil {
+			cancel()
+		}
+		if outcome.Status == "" {
+			outcome.Status = latencyStatusFailed
+		}
+		if outcome.Status == latencyStatusOK && !outcome.HasLatency {
+			outcome.Status = latencyStatusFailed
+			outcome.Message = "未返回有效延迟"
+		}
+		if outcome.Status != latencyStatusTimeout && outcome.Status != latencyStatusFailed {
+			break
+		}
 	}
 	store := outcome.Status != latencyStatusOffline
 	if store && opts.AllowStore != nil && !opts.AllowStore() {

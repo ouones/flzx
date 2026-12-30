@@ -210,12 +210,15 @@ function MapRoutesLayer({
                   sameGlobeSelection(selection, next) ? null : next,
                 );
               }}
-              onMouseLeave={() =>
+              onPointerLeave={(event) => {
+                if (event.pointerType !== "mouse") return;
                 setHoveredKey((current) =>
                   current === route.key ? null : current,
-                )
-              }
-              onMouseMove={() => setHoveredKey(route.key)}
+                );
+              }}
+              onPointerMove={(event) => {
+                if (event.pointerType === "mouse") setHoveredKey(route.key);
+              }}
             />
           </g>
         );

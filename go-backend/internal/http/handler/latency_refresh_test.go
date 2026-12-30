@@ -53,6 +53,7 @@ func newLatencyRefreshRouter(t *testing.T) (http.Handler, *Handler, string, late
 	svc := h.ensureLatency()
 	svc.validate = func(context.Context, latencySegment) bool { return true }
 	svc.now = func() time.Time { return time.UnixMilli(100_000_000) }
+	svc.probeRetryWait = 0
 	return router, h, token, seg
 }
 
@@ -267,4 +268,60 @@ func TestNetworkRefreshJoinsInFlightProbeAndReturnsSameResult(t *testing.T) {
 	if count.Load() != 1 {
 		t.Fatalf("expected one shared probe, got %d", count.Load())
 	}
+}
+
+func TestNetworkRefreshRetriesTimeoutOnce(t *testing.T) {
+	t.Run("timeout then ok", func(t *testing.T) {
+		router, h, token, seg := newLatencyRefreshRouter(t)
+		svc := h.ensureLatency()
+		svc.catalogProvider = func(context.Context) (latencyCatalog, error) {
+			return latencyCatalog{Revision: "rev-retry", Segments: []latencySegment{seg}}, nil
+		}
+		var probes atomic.Int32
+		svc.probe = func(context.Context, latencyProbeKey) latencyProbeOutcome {
+			if probes.Add(1) == 1 {
+				return latencyProbeOutcome{Status: latencyStatusTimeout, Message: "等待服务器响应超时"}
+			}
+			return latencyProbeOutcome{Status: latencyStatusOK, LatencyMs: 17, HasLatency: true}
+		}
+		out := postJSON(t, router, token, "/api/v1/network/refresh", map[string]interface{}{
+			"forwardId": seg.ForwardID, "segmentId": seg.ID, "revision": "rev-retry",
+		})
+		if out.Code != 0 {
+			t.Fatalf("refresh failed: code=%d msg=%q", out.Code, out.Msg)
+		}
+		result := out.Data.(map[string]interface{})["result"].(map[string]interface{})
+		if result["status"] != latencyStatusOK || result["latencyMs"] != float64(17) {
+			t.Fatalf("expected retried ok result, got %+v", result)
+		}
+		if probes.Load() != 2 {
+			t.Fatalf("expected two attempts, got %d", probes.Load())
+		}
+	})
+
+	t.Run("two timeouts", func(t *testing.T) {
+		router, h, token, seg := newLatencyRefreshRouter(t)
+		svc := h.ensureLatency()
+		svc.catalogProvider = func(context.Context) (latencyCatalog, error) {
+			return latencyCatalog{Revision: "rev-retry2", Segments: []latencySegment{seg}}, nil
+		}
+		var probes atomic.Int32
+		svc.probe = func(context.Context, latencyProbeKey) latencyProbeOutcome {
+			probes.Add(1)
+			return latencyProbeOutcome{Status: latencyStatusTimeout, Message: "等待服务器响应超时"}
+		}
+		out := postJSON(t, router, token, "/api/v1/network/refresh", map[string]interface{}{
+			"forwardId": seg.ForwardID, "segmentId": seg.ID, "revision": "rev-retry2",
+		})
+		if out.Code != 0 {
+			t.Fatalf("refresh failed: code=%d msg=%q", out.Code, out.Msg)
+		}
+		result := out.Data.(map[string]interface{})["result"].(map[string]interface{})
+		if result["status"] != latencyStatusTimeout {
+			t.Fatalf("expected timeout result, got %+v", result)
+		}
+		if probes.Load() != 2 {
+			t.Fatalf("expected two attempts, got %d", probes.Load())
+		}
+	})
 }

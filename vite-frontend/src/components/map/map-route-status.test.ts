@@ -182,6 +182,25 @@ test("route status styles cover success, failure, idle, paused and mixed", () =>
   assert.equal(MAP_ROUTE_STATUS_COLOR.failure, "var(--danger)");
   assert.equal(MAP_ROUTE_STATUS_COLOR.idle, "var(--map-route-idle)");
   assert.equal(MAP_ROUTE_STATUS_COLOR.paused, "var(--map-route-idle)");
+  assert.equal(MAP_ROUTE_STATUS_COLOR.offline, "var(--map-route-offline)");
+  assert.equal(
+    MAP_ROUTE_STATUS_COLOR.unsupported,
+    "var(--map-route-unsupported)",
+  );
+  assert.notEqual(
+    MAP_ROUTE_STATUS_COLOR.offline,
+    MAP_ROUTE_STATUS_COLOR.unsupported,
+  );
+  for (const status of ["success", "failure", "idle", "mixed"] as const) {
+    assert.notEqual(
+      MAP_ROUTE_STATUS_COLOR.offline,
+      MAP_ROUTE_STATUS_COLOR[status],
+    );
+    assert.notEqual(
+      MAP_ROUTE_STATUS_COLOR.unsupported,
+      MAP_ROUTE_STATUS_COLOR[status],
+    );
+  }
   assert.equal(MAP_ROUTE_STATUS_DASH.paused, "6 4");
   for (const status of ["success", "failure", "idle", "mixed"] as const) {
     assert.equal(MAP_ROUTE_STATUS_DASH[status], undefined, status);
@@ -314,7 +333,40 @@ test("route status reuses probe validity and never treats offline as failure", (
 
   assert.ok(offlineLine);
   assert.equal(offlineLine.members[0].offline, true);
-  assert.equal(mapRouteStatus(offlineLine.members), "idle");
+  assert.equal(mapRouteStatus(offlineLine.members), "offline");
+
+  const unsupportedModel = buildGlobeModel({
+    servers,
+    segments: [
+      segment("hk-us", 1, "不支持规则", 1, {
+        nodeId: 2,
+        ip: "203.0.113.9",
+        port: 443,
+      }),
+    ],
+    results: {
+      "hk-us": { status: "unsupported", checkedAt: now },
+    },
+  });
+  const unsupportedLine = unsupportedModel.lines.find(
+    (line) => line.key === "HK>US",
+  );
+
+  assert.ok(unsupportedLine);
+  assert.equal(mapRouteStatus(unsupportedLine.members), "unsupported");
+});
+
+test("mobile reuses desktop route badges without touch hover flicker", () => {
+  assert.doesNotMatch(routeBadges, /hidden md:block/);
+  assert.match(routeBadges, /touch-manipulation/);
+  assert.match(routeBadges, /formatMapRouteBadge\(summary\)/);
+
+  // Tooltips only follow a mouse pointer; touch taps never set hover state.
+  assert.match(routesLayer, /event\.pointerType === "mouse"/);
+  assert.doesNotMatch(routesLayer, /onMouseMove|onMouseLeave/);
+
+  // Legend lists the offline and unsupported states separately from idle.
+  assert.match(networkGlobe, /"offline",[\s\S]*"unsupported",[\s\S]*"idle"/);
 });
 
 test("map operation and selection paths never trigger extra probe requests", () => {

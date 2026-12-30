@@ -377,8 +377,10 @@ export function NetworkGlobe({
                 [
                   "success",
                   "failure",
-                  "idle",
                   "paused",
+                  "offline",
+                  "unsupported",
+                  "idle",
                   "mixed",
                 ] as MapRouteStatus[]
               ).map((status) => (

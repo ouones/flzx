@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ func newLatencyTestService(t *testing.T) (*latencyService, *repo.Repository) {
 	h := &Handler{repo: r}
 	svc := h.ensureLatency()
 	svc.validate = func(context.Context, latencySegment) bool { return true }
+	svc.probeRetryWait = 0
 	return svc, r
 }
 
@@ -515,5 +517,247 @@ func waitLatencyIdlePartial(t *testing.T, svc *latencyService, maxActive int) {
 			t.Fatalf("latency scheduler active=%d did not drop to %d", active, maxActive)
 		}
 		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func TestLatencyProbeRetriesOnTimeoutAndFailed(t *testing.T) {
+	timeout := latencyProbeOutcome{Status: latencyStatusTimeout, Message: "等待服务器响应超时"}
+	failed := latencyProbeOutcome{Status: latencyStatusFailed, Message: "所有TCP连接尝试都失败"}
+	ok := latencyProbeOutcome{Status: latencyStatusOK, LatencyMs: 9.5, HasLatency: true}
+	busy := latencyProbeOutcome{Status: latencyStatusBusy, Message: "TCP探测队列已满，请稍后重试"}
+
+	cases := []struct {
+		name       string
+		outcomes   []latencyProbeOutcome
+		wantStatus string
+		wantCalls  int
+	}{
+		{"timeout then ok", []latencyProbeOutcome{timeout, ok}, latencyStatusOK, 2},
+		{"two timeouts", []latencyProbeOutcome{timeout, timeout}, latencyStatusTimeout, 2},
+		{"failed then ok", []latencyProbeOutcome{failed, ok}, latencyStatusOK, 2},
+		{"busy does not retry", []latencyProbeOutcome{busy}, latencyStatusBusy, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _ := newLatencyTestService(t)
+			current := time.UnixMilli(21_000_000)
+			svc.now = func() time.Time { return current }
+			key := latencyProbeKey{SourceNodeID: 2, TargetIP: "192.0.2.21", TargetPort: 443, Protocol: "tcp"}
+			seg := latencySegment{ID: "seg-retry", ForwardID: 1, Key: key}
+
+			calls := 0
+			svc.probe = func(context.Context, latencyProbeKey) latencyProbeOutcome {
+				idx := calls
+				calls++
+				if idx == 1 {
+					svc.mu.Lock()
+					_, storedEarly := svc.results[key]
+					svc.mu.Unlock()
+					if storedEarly {
+						t.Errorf("first failed attempt was stored before retry finished")
+					}
+				}
+				if idx < len(tc.outcomes) {
+					return tc.outcomes[idx]
+				}
+				return tc.outcomes[len(tc.outcomes)-1]
+			}
+			allowStoreCalls := 0
+			out, stored, err := svc.runProbe(context.Background(), key, latencyProbeOptions{
+				AllowStore: func() bool {
+					allowStoreCalls++
+					return true
+				},
+			})
+			if err != nil {
+				t.Fatalf("runProbe: %v", err)
+			}
+			if calls != tc.wantCalls {
+				t.Fatalf("probe calls = %d, want %d", calls, tc.wantCalls)
+			}
+			if out.Status != tc.wantStatus || !stored {
+				t.Fatalf("outcome = %+v stored=%v, want %s stored", out, stored, tc.wantStatus)
+			}
+			if allowStoreCalls != 1 {
+				t.Fatalf("AllowStore calls = %d, want 1", allowStoreCalls)
+			}
+			if got := svc.segmentResult(seg, current, 180); got.Status != tc.wantStatus {
+				t.Fatalf("stored result status = %s, want %s", got.Status, tc.wantStatus)
+			}
+		})
+	}
+}
+
+func TestLatencySchedulerGrayRetryOncePerCycle(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		result latencyStoredResult
+	}{
+		{
+			"expired",
+			latencyStoredResult{Status: latencyStatusOK, LatencyMs: 5, HasLatency: true, CheckedAt: time.UnixMilli(22_000_000).Add(-10 * time.Minute).UnixMilli(), Seq: 1},
+		},
+		{
+			"busy",
+			latencyStoredResult{Status: latencyStatusBusy, CheckedAt: time.UnixMilli(22_000_000).UnixMilli(), Seq: 1},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, _ := newLatencyTestService(t)
+			current := time.UnixMilli(22_000_000)
+			svc.now = func() time.Time { return current }
+			key := latencyProbeKey{SourceNodeID: 4, TargetIP: "198.51.100.22", TargetPort: 443, Protocol: "tcp"}
+			seg := latencySegment{ID: "seg-gray", ForwardID: 3, Key: key}
+			svc.syncCatalog(latencyCatalog{Revision: "r-gray", Segments: []latencySegment{seg}}, current, 180)
+			due := current.Add(100 * time.Second)
+			svc.mu.Lock()
+			svc.seq = 1
+			svc.results[key] = tc.result
+			svc.nextDue[key] = due
+			svc.mu.Unlock()
+
+			var probes int
+			var mu sync.Mutex
+			svc.probe = func(context.Context, latencyProbeKey) latencyProbeOutcome {
+				mu.Lock()
+				probes++
+				mu.Unlock()
+				return latencyProbeOutcome{Status: latencyStatusBusy, Message: "TCP探测队列已满，请稍后重试"}
+			}
+
+			svc.dispatchDue(context.Background(), current, 180)
+			waitLatencyIdle(t, svc)
+			mu.Lock()
+			first := probes
+			mu.Unlock()
+			if first != 1 {
+				t.Fatalf("expected one gray retry, got %d probes", first)
+			}
+			svc.mu.Lock()
+			marked := svc.grayRetried[key]
+			gotDue := svc.nextDue[key]
+			svc.mu.Unlock()
+			if !marked {
+				t.Fatal("gray retry was not marked")
+			}
+			if !gotDue.Equal(due) {
+				t.Fatalf("gray retry advanced nextDue from %v to %v", due, gotDue)
+			}
+
+			svc.dispatchDue(context.Background(), current.Add(time.Second), 180)
+			waitLatencyIdle(t, svc)
+			mu.Lock()
+			second := probes
+			mu.Unlock()
+			if second != 1 {
+				t.Fatalf("gray retry ran again in same cycle: %d probes", second)
+			}
+		})
+	}
+}
+
+func TestLatencySchedulerGrayRetrySkipsBlockedAndColdStart(t *testing.T) {
+	t.Run("blocked segments", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			mutate func(*latencySegment)
+		}{
+			{"paused", func(s *latencySegment) { s.Paused = true }},
+			{"offline", func(s *latencySegment) { s.Offline = true }},
+			{"unsupported", func(s *latencySegment) { s.Unsupported = true }},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				svc, _ := newLatencyTestService(t)
+				current := time.UnixMilli(23_000_000)
+				svc.now = func() time.Time { return current }
+				key := latencyProbeKey{SourceNodeID: 5, TargetIP: "198.51.100.23", TargetPort: 443, Protocol: "tcp"}
+				seg := latencySegment{ID: "seg-blocked-gray", ForwardID: 4, Key: key}
+				tc.mutate(&seg)
+				svc.syncCatalog(latencyCatalog{Revision: "r-block", Segments: []latencySegment{seg}}, current, 180)
+				svc.mu.Lock()
+				svc.seq = 1
+				svc.results[key] = latencyStoredResult{Status: latencyStatusBusy, CheckedAt: current.UnixMilli(), Seq: 1}
+				svc.nextDue[key] = current.Add(100 * time.Second)
+				svc.mu.Unlock()
+				var probes atomic.Int32
+				svc.probe = func(context.Context, latencyProbeKey) latencyProbeOutcome {
+					probes.Add(1)
+					return latencyProbeOutcome{Status: latencyStatusOK, LatencyMs: 1, HasLatency: true}
+				}
+				svc.dispatchDue(context.Background(), current, 180)
+				waitLatencyIdle(t, svc)
+				if probes.Load() != 0 {
+					t.Fatalf("blocked segment triggered gray retry: %d probes", probes.Load())
+				}
+			})
+		}
+	})
+
+	t.Run("cold start", func(t *testing.T) {
+		svc, _ := newLatencyTestService(t)
+		current := time.UnixMilli(24_000_000)
+		svc.now = func() time.Time { return current }
+		key := latencyProbeKey{SourceNodeID: 6, TargetIP: "198.51.100.24", TargetPort: 443, Protocol: "tcp"}
+		seg := latencySegment{ID: "seg-cold", ForwardID: 5, Key: key}
+		svc.syncCatalog(latencyCatalog{Revision: "r-cold", Segments: []latencySegment{seg}}, current, 180)
+		svc.mu.Lock()
+		svc.nextDue[key] = current.Add(100 * time.Second)
+		svc.mu.Unlock()
+		var probes atomic.Int32
+		svc.probe = func(context.Context, latencyProbeKey) latencyProbeOutcome {
+			probes.Add(1)
+			return latencyProbeOutcome{Status: latencyStatusOK, LatencyMs: 1, HasLatency: true}
+		}
+		svc.dispatchDue(context.Background(), current, 180)
+		waitLatencyIdle(t, svc)
+		if probes.Load() != 0 {
+			t.Fatalf("cold start triggered immediate gray retry: %d probes", probes.Load())
+		}
+		svc.mu.Lock()
+		svc.nextDue[key] = current
+		svc.mu.Unlock()
+		svc.dispatchDue(context.Background(), current, 180)
+		waitLatencyIdle(t, svc)
+		if probes.Load() != 1 {
+			t.Fatalf("normal due probe expected once, got %d", probes.Load())
+		}
+	})
+}
+
+func TestLatencySchedulerGrayRetryRespectsConcurrency(t *testing.T) {
+	svc, _ := newLatencyTestService(t)
+	current := time.UnixMilli(25_000_000)
+	svc.now = func() time.Time { return current }
+	key := latencyProbeKey{SourceNodeID: 8, TargetIP: "198.51.100.25", TargetPort: 443, Protocol: "tcp"}
+	seg := latencySegment{ID: "seg-gray-cap", ForwardID: 6, Key: key}
+	svc.syncCatalog(latencyCatalog{Revision: "r-cap", Segments: []latencySegment{seg}}, current, 180)
+	svc.mu.Lock()
+	svc.seq = 1
+	svc.results[key] = latencyStoredResult{Status: latencyStatusBusy, CheckedAt: current.UnixMilli(), Seq: 1}
+	svc.nextDue[key] = current.Add(100 * time.Second)
+	svc.autoInFlight = latencyAutoGlobalConcurrency
+	svc.mu.Unlock()
+	var probes atomic.Int32
+	svc.probe = func(context.Context, latencyProbeKey) latencyProbeOutcome {
+		probes.Add(1)
+		return latencyProbeOutcome{Status: latencyStatusOK, LatencyMs: 2, HasLatency: true}
+	}
+
+	svc.dispatchDue(context.Background(), current, 180)
+	if probes.Load() != 0 {
+		t.Fatalf("gray retry ignored global concurrency cap: %d probes", probes.Load())
+	}
+	svc.mu.Lock()
+	marked := svc.grayRetried[key]
+	svc.autoInFlight = 0
+	svc.mu.Unlock()
+	if marked {
+		t.Fatal("gray retry marked despite not being dispatched")
+	}
+
+	svc.dispatchDue(context.Background(), current.Add(time.Second), 180)
+	waitLatencyIdle(t, svc)
+	if probes.Load() != 1 {
+		t.Fatalf("expected gray retry after slot freed, got %d probes", probes.Load())
 	}
 }

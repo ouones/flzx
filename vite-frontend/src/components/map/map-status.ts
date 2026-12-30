@@ -54,6 +54,8 @@ export type MapRouteStatus =
   | "failure"
   | "idle"
   | "paused"
+  | "offline"
+  | "unsupported"
   | "mixed";
 
 export const MAP_ROUTE_STATUS_LABEL: Record<MapRouteStatus, string> = {
@@ -61,6 +63,8 @@ export const MAP_ROUTE_STATUS_LABEL: Record<MapRouteStatus, string> = {
   failure: "失败",
   idle: "无有效结果",
   paused: "暂停",
+  offline: "离线",
+  unsupported: "不支持检测",
   mixed: "混合",
 };
 
@@ -69,6 +73,8 @@ export const MAP_ROUTE_STATUS_COLOR: Record<MapRouteStatus, string> = {
   failure: "var(--danger)",
   idle: "var(--map-route-idle)",
   paused: "var(--map-route-idle)",
+  offline: "var(--map-route-offline)",
+  unsupported: "var(--map-route-unsupported)",
   mixed: "var(--warning)",
 };
 
@@ -91,7 +97,11 @@ export function mapRouteStatus(
           ? "failure"
           : status === "paused"
             ? "paused"
-            : "idle";
+            : status === "offline"
+              ? "offline"
+              : status === "unsupported"
+                ? "unsupported"
+                : "idle";
 
     if (tone === null) {
       tone = memberTone;
