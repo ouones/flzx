@@ -134,7 +134,7 @@ function ForwardSortableListRow({
             <div className="flex flex-col-reverse items-center gap-1.5 sm:flex-row sm:gap-5">
               <button
                 aria-label={`查看${forward.name}详情，流量 ${traffic}`}
-                className="whitespace-nowrap text-right text-xs tabular-nums text-default-700 hover:underline sm:w-24 sm:text-sm"
+                className="whitespace-nowrap text-right text-xs tabular-nums text-default-700 hover:underline sm:min-w-24 sm:text-sm"
                 tabIndex={-1}
                 type="button"
                 onClick={() => onOpenSheet(forward.id)}

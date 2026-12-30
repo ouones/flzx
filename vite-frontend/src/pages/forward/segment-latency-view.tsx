@@ -52,13 +52,28 @@ function latencyBadgeClass(display: SegmentDisplay): string {
   }
 }
 
+function latencyToneText(display: SegmentDisplay): string {
+  switch (display.tone) {
+    case "ok":
+      return "text-success";
+    case "danger":
+      return "text-danger";
+    case "warning":
+      return "text-warning";
+    default:
+      return "text-muted-data";
+  }
+}
+
 export function SegmentLatencyControl({
   item,
   compact = false,
+  plain = false,
   className = "",
 }: {
   item: SegmentLatencyItem;
   compact?: boolean;
+  plain?: boolean;
   className?: string;
 }) {
   const { t: tr } = useI18n();
@@ -92,9 +107,13 @@ export function SegmentLatencyControl({
         <button
           aria-busy={refreshing}
           aria-label={buttonLabel}
-          className={`inline-flex min-h-8 min-w-8 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 py-1 text-[0.7rem] tabular-nums transition-colors hover:brightness-95 active:brightness-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 disabled:cursor-wait disabled:opacity-60 ${latencyBadgeClass(display)} ${
-            compact ? "px-1" : ""
-          }`}
+          className={
+            plain
+              ? `inline-flex min-h-6 min-w-6 shrink-0 cursor-pointer items-center justify-center gap-1 px-1.5 py-0.5 text-[0.7rem] tabular-nums transition-colors hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 disabled:cursor-wait disabled:opacity-60 ${latencyToneText(display)}`
+              : `inline-flex min-h-8 min-w-8 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 py-1 text-[0.7rem] tabular-nums transition-colors hover:brightness-95 active:brightness-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 disabled:cursor-wait disabled:opacity-60 ${latencyBadgeClass(display)} ${
+                  compact ? "px-1" : ""
+                }`
+          }
           data-forward-id={segment.forwardId}
           data-segment-id={segment.id}
           data-testid="segment-latency-refresh"
@@ -120,7 +139,11 @@ export function SegmentLatencyControl({
       )}
       {!latency && (
         <span
-          className={`shrink-0 rounded-md px-1.5 py-0.5 text-[0.7rem] tabular-nums ${latencyBadgeClass(display)}`}
+          className={
+            plain
+              ? `shrink-0 px-1.5 py-0.5 text-[0.7rem] tabular-nums ${latencyToneText(display)}`
+              : `shrink-0 rounded-md px-1.5 py-0.5 text-[0.7rem] tabular-nums ${latencyBadgeClass(display)}`
+          }
           data-status={display.status}
           data-testid="segment-latency-status"
         >
@@ -306,6 +329,38 @@ function CopyableForwardLatencyAddress({
   );
 }
 
+function ForwardLatencyArrow({ item }: { item?: SegmentLatencyItem }) {
+  const dashed = item?.display.dashed ?? false;
+  const lineClass = `h-0 min-w-3 flex-1 border-t border-current ${
+    dashed ? "border-dashed" : ""
+  }`;
+
+  return (
+    <span
+      className="inline-flex min-w-[5rem] flex-1 items-center text-default-400"
+      data-testid="forward-latency-arrow"
+    >
+      <span aria-hidden="true" className={lineClass} />
+      {item && <SegmentLatencyControl plain item={item} />}
+      <span aria-hidden="true" className={lineClass} />
+      <svg
+        aria-hidden="true"
+        className="h-2 w-2 shrink-0"
+        fill="none"
+        viewBox="0 0 8 8"
+      >
+        <path
+          d="M1 1 7 4 1 7"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth="1.2"
+        />
+      </svg>
+    </span>
+  );
+}
+
 function ForwardLatencyEndpointContent({
   forward,
   row,
@@ -316,30 +371,40 @@ function ForwardLatencyEndpointContent({
   inlineLatency?: boolean;
 }) {
   const { t: tr } = useI18n();
+  const detailTag = row.kind === "detail" && (
+    <span className="shrink-0 rounded bg-warning/10 px-1 font-sans text-[0.7rem] text-warning">
+      {tr("分段明细")}
+    </span>
+  );
+  const entry = (
+    <CopyableForwardLatencyAddress
+      locations={forward.addressGeo}
+      mode="in"
+      port={null}
+      value={row.entryAddress}
+    />
+  );
+  const target = (
+    <CopyableForwardLatencyAddress
+      locations={forward.addressGeo}
+      mode="remote"
+      port={null}
+      value={row.targetAddress}
+    />
+  );
 
   return (
     <>
-      {row.kind === "detail" && (
-        <span className="shrink-0 rounded bg-warning/10 px-1 font-sans text-[0.7rem] text-warning">
-          {tr("分段明细")}
-        </span>
+      {detailTag}
+      {entry}
+      {inlineLatency ? (
+        <ForwardLatencyArrow
+          item={row.items.length === 1 ? row.items[0] : undefined}
+        />
+      ) : (
+        <span aria-hidden="true">→</span>
       )}
-      <CopyableForwardLatencyAddress
-        locations={forward.addressGeo}
-        mode="in"
-        port={null}
-        value={row.entryAddress}
-      />
-      {inlineLatency && row.items.length === 1 && (
-        <SegmentLatencyControl compact item={row.items[0]} />
-      )}
-      <span aria-hidden="true">→</span>
-      <CopyableForwardLatencyAddress
-        locations={forward.addressGeo}
-        mode="remote"
-        port={null}
-        value={row.targetAddress}
-      />
+      {target}
     </>
   );
 }
@@ -397,7 +462,7 @@ function ForwardLatencyResults({
 
   return (
     <div
-      className="min-w-[13rem] space-y-1 text-xs"
+      className="space-y-1 text-xs"
       data-forward-id={forwardId}
       data-testid="forward-latency-summary"
     >
@@ -406,7 +471,7 @@ function ForwardLatencyResults({
           key={row.key}
           className={
             row.items.length > 0
-              ? "flex min-h-6 min-w-0 flex-wrap items-center gap-1 rounded-md bg-default-50 px-1.5 py-1"
+              ? "flex min-h-6 min-w-0 flex-wrap items-center gap-1"
               : "min-h-6"
           }
           data-forward-id={forwardId}

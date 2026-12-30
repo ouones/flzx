@@ -325,14 +325,12 @@ for (const r of ADMIN_PAGES) {
           const copies = [...segment.querySelectorAll('button[aria-label^="复制地址 "]')];
           const latency = segment.querySelector('[data-testid="segment-latency"]');
           const refresh = latency?.querySelector('[data-testid="segment-latency-refresh"]');
-          const arrow = [...segment.querySelectorAll('[aria-hidden="true"]')]
-            .find(element => element.textContent.trim() === "→");
-          if (copies.length !== 2 || !latency || !refresh || !arrow) return false;
+          const arrow = segment.querySelector('[data-testid="forward-latency-arrow"]');
+          if (copies.length !== 2 || !latency || !refresh || !arrow || !arrow.contains(latency)) return false;
           const [source, target] = copies;
-          if (!(source.compareDocumentPosition(refresh) & Node.DOCUMENT_POSITION_FOLLOWING) ||
-              !(refresh.compareDocumentPosition(arrow) & Node.DOCUMENT_POSITION_FOLLOWING) ||
+          if (!(source.compareDocumentPosition(arrow) & Node.DOCUMENT_POSITION_FOLLOWING) ||
               !(arrow.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
-          const boxes = [source, latency, arrow, target].map(element => element.getBoundingClientRect());
+          const boxes = [source, latency, target].map(element => element.getBoundingClientRect());
           if (boxes.some(box => box.width <= 0 || box.height <= 0)) return false;
           for (let index = 0; index < boxes.length; index++) {
             for (const next of boxes.slice(index + 1)) {
@@ -341,11 +339,27 @@ for (const r of ADMIN_PAGES) {
                   box.top < next.bottom - 0.5 && next.top < box.bottom - 0.5) return false;
             }
           }
+          const arrowBox = arrow.getBoundingClientRect();
+          if (arrowBox.width <= 0 || arrowBox.height <= 0 ||
+              arrowBox.left < boxes[0].right - 0.5 || arrowBox.right > boxes[2].left + 0.5) return false;
         }
       }
       return true;
     })()`);
     if (!centered) problems.push(`${current}: endpoints should stay together at the center of the row`);
+    const controlsSeparated = await evaluate(`(() => {
+      for (const row of document.querySelectorAll("main .list-row")) {
+        const traffic = row.querySelector('button[aria-label^="查看"]');
+        const toggle = row.querySelector('[role="switch"]');
+        if (!traffic || !toggle) continue;
+        const a = traffic.getBoundingClientRect();
+        const b = toggle.getBoundingClientRect();
+        if (a.left < b.right - 0.5 && b.left < a.right - 0.5 &&
+            a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) return false;
+      }
+      return true;
+    })()`);
+    if (!controlsSeparated) problems.push(`${current}: traffic overlaps the rule switch`);
   }
   await page("Emulation.clearDeviceMetricsOverride");
 }
