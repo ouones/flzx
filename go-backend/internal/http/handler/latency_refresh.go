@@ -183,7 +183,7 @@ func (h *Handler) networkRefresh(w http.ResponseWriter, r *http.Request) {
 		current, err := h.latencySegmentTargetCurrentContext(checkCtx, currentSeg)
 		return err == nil && current
 	}
-	outcome, stored, err := svc.runProbe(ctx, seg.Key, latencyProbeOptions{AllowStore: allowStore})
+	outcome, stored, err := svc.runProbe(ctx, seg.Key, latencyProbeOptions{AllowStore: allowStore, MaxAttempts: latencyProbeDefaultMaxAttempts})
 	if err != nil {
 		if ctx.Err() == nil {
 			writeLatencyRefreshError(w, "network.refresh", err)
