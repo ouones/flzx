@@ -56,6 +56,7 @@ import {
 import { mapForwardApiItems } from "@/pages/forward/grouping";
 import { withNetworkLatency } from "@/pages/forward/network-latency-context";
 import { NetworkPathView } from "@/pages/forward/network-path-view";
+import { buildForwardPathImpact } from "@/pages/forward/path-view";
 import {
   buildPortLinkMarkers,
   type PortLinkMarkerInfo,
@@ -464,6 +465,13 @@ export default function ForwardPage() {
     () => forwards.find((f) => f.id === sheetForwardId) ?? null,
     [forwards, sheetForwardId],
   );
+  const sheetPathImpact = useMemo(
+    () =>
+      networkSnapshot && sheetForward
+        ? buildForwardPathImpact(networkSnapshot, sheetForward.id)
+        : undefined,
+    [networkSnapshot, sheetForward],
+  );
   const sheetPortLinks = useMemo(
     () => buildPortLinkMarkers(networkSnapshot, sheetForwardId),
     [networkSnapshot, sheetForwardId],
@@ -747,6 +755,7 @@ export default function ForwardPage() {
 
       <ForwardActionSheet
         forward={sheetForward}
+        pathImpact={sheetPathImpact}
         portLinks={sheetPortLinks}
         targetIxStates={sheetTargetIxStates}
         onClose={() => setSheetForwardId(null)}

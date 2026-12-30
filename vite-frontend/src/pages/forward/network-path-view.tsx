@@ -2,16 +2,25 @@ import type {
   NetworkSegmentApiItem,
   NetworkSnapshotApiData,
 } from "@/api/types";
-import type { PathNodeGroup, PathRuleEntry } from "@/pages/forward/path-view";
+import type {
+  LinearPathLayout,
+  PathBranch,
+  PathFlowItem,
+  PathFlowNode,
+  PathNodeGroup,
+  PathRuleEntry,
+} from "@/pages/forward/path-view";
 import type { PortLinkMarkerInfo } from "@/pages/forward/port-link";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link2 } from "lucide-react";
 
 import { CountryFlag } from "@/components/country";
 import { useI18n } from "@/i18n";
 import {
+  buildLinearPath,
   buildPathModel,
+  canRenderLinearPathWide,
   formatHostPort,
   limitPathModel,
   traceDownstream,
@@ -21,6 +30,7 @@ import { buildSegmentLatencyItem } from "@/pages/forward/segment-latency";
 import { MAX_RENDERED_SEGMENTS } from "@/lib/render-limit";
 import { SegmentLatencyControl } from "@/pages/forward/segment-latency-view";
 import { Chip } from "@/shadcn-bridge/heroui/chip";
+import { copyWithToast } from "@/utils/clipboard";
 
 interface NetworkPathViewProps {
   snapshot: NetworkSnapshotApiData;
@@ -38,10 +48,12 @@ interface EntryLabelInfo {
 }
 
 interface ManualLinkIndicatorProps {
-  marker: PortLinkMarkerInfo;
+  marker?: PortLinkMarkerInfo;
   upstreamAddress: string;
   downstreamAddress: string;
   onUnmark?: (marker: PortLinkMarkerInfo) => void;
+  compact?: boolean;
+  orientation?: "horizontal" | "vertical";
 }
 
 function ManualLinkIndicator({
@@ -49,50 +61,70 @@ function ManualLinkIndicator({
   upstreamAddress,
   downstreamAddress,
   onUnmark,
+  compact = false,
+  orientation = "horizontal",
 }: ManualLinkIndicatorProps) {
-  const [hovered, setHovered] = useState(false);
-  const [pinned, setPinned] = useState(false);
-  const open = hovered || pinned;
-  const direction = `${upstreamAddress || marker.upstreamTarget || "-"} → ${downstreamAddress || marker.downstreamAddress || "-"}`;
+  const [open, setOpen] = useState(false);
+  const vertical = orientation === "vertical";
+  const direction = `${upstreamAddress || marker?.upstreamTarget || "-"} → ${downstreamAddress || marker?.downstreamAddress || "-"}`;
 
   return (
     <div
-      className="mt-2"
+      className={compact ? "w-full min-w-0" : "mt-2 w-full min-w-0"}
       data-testid="network-manual-connector"
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
     >
-      <div className="flex items-center gap-1.5 text-[0.7rem] text-primary">
+      <div
+        className={`relative flex ${vertical ? "h-12" : "h-8"} w-full min-w-0 items-center justify-center text-[0.7rem] text-primary/60 ${vertical ? "flex-col" : ""}`}
+      >
         <span
           aria-hidden="true"
-          className="h-px min-w-4 flex-1 border-t border-dashed border-primary/60"
+          className={
+            vertical
+              ? "absolute bottom-0 left-1/2 top-0 -translate-x-1/2 border-l border-dashed border-primary/60"
+              : "absolute inset-x-0 top-1/2 -translate-y-1/2 border-t border-dashed border-primary/60"
+          }
         />
-        <button
-          aria-expanded={open}
-          aria-label={`端口已互联 ${direction}`}
-          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-dashed border-primary/60 bg-primary/5 px-1.5 py-0.5 text-[0.7rem] font-medium text-primary transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          data-testid="network-manual-link"
-          type="button"
-          onBlur={() => setHovered(false)}
-          onClick={(event) => {
-            event.stopPropagation();
-            setPinned(true);
-          }}
-          onFocus={() => setHovered(true)}
+        <span className="relative z-10 rounded-md bg-content1 p-0.5">
+          <button
+            aria-expanded={open}
+            aria-label={`端口已互联 ${direction}`}
+            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-dashed border-primary/60 bg-primary/5 px-1.5 py-0.5 text-[0.7rem] font-medium text-primary transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            data-testid="network-manual-link"
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              setOpen((current) => !current);
+            }}
+          >
+            <Link2 aria-hidden="true" className="h-3.5 w-3.5" />
+            <span>端口已互联</span>
+          </button>
+        </span>
+        <svg
+          aria-hidden="true"
+          className={
+            vertical
+              ? "absolute bottom-0 left-1/2 h-2 w-2 -translate-x-1/2 text-primary/60"
+              : "absolute right-0 top-1/2 h-2 w-2 -translate-y-1/2 text-primary/60"
+          }
+          fill="none"
+          viewBox="0 0 8 8"
         >
-          <Link2 aria-hidden="true" className="h-3.5 w-3.5" />
-          <span>端口已互联</span>
-        </button>
-        <span
-          aria-hidden="true"
-          className="h-px min-w-4 flex-1 border-t border-dashed border-primary/60"
-        />
+          <path
+            d={vertical ? "M1 1 4 7 7 1" : "M1 1 7 4 1 7"}
+            stroke="currentColor"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeWidth="1.2"
+          />
+        </svg>
       </div>
       {open && (
         <div
-          className="mt-1.5 rounded-lg border border-dashed border-primary/40 bg-primary/5 px-2.5 py-2 text-[0.7rem] text-default-700"
+          aria-label="端口互联详情"
+          className="mt-1.5 w-full min-w-0 rounded-lg border border-dashed border-primary/40 bg-primary/5 px-2.5 py-2 text-[0.7rem] text-default-700"
           data-testid="network-manual-link-detail"
-          role="tooltip"
+          role="region"
         >
           <div className="font-medium text-foreground">端口已互联</div>
           <div className="mt-0.5 break-all font-mono text-[0.6875rem]">
@@ -101,7 +133,7 @@ function ManualLinkIndicator({
           <div className="mt-0.5 text-muted-data">
             此段转发由外部服务提供，已手动标记。
           </div>
-          {onUnmark && (
+          {onUnmark && marker && (
             <button
               className="mt-1.5 rounded-md border border-danger/40 px-2 py-0.5 text-[0.6875rem] text-danger hover:bg-danger/5"
               type="button"
@@ -159,6 +191,46 @@ export function NetworkPathView({
 }: NetworkPathViewProps) {
   const { t: tr } = useI18n();
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
+  const [containerWidth, setContainerWidth] = useState(0);
+  const pathViewRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const element = pathViewRef.current;
+
+    if (!element) return;
+
+    const measure = () => {
+      const component = element.querySelector<HTMLElement>(
+        '[data-testid="network-path-component"]',
+      );
+
+      if (!component) {
+        setContainerWidth(0);
+
+        return;
+      }
+
+      const style = window.getComputedStyle(component);
+      const horizontalPadding =
+        Number.parseFloat(style.paddingLeft) +
+        Number.parseFloat(style.paddingRight);
+
+      setContainerWidth(component.clientWidth - horizontalPadding);
+    };
+
+    measure();
+    if (typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", measure);
+
+      return () => window.removeEventListener("resize", measure);
+    }
+
+    const observer = new ResizeObserver(measure);
+
+    observer.observe(element);
+
+    return () => observer.disconnect();
+  }, [snapshot]);
   const stageLabels: Record<PathNodeGroup["stage"], string> = {
     entry: tr("入口"),
     relay: tr("中转"),
@@ -299,6 +371,9 @@ export function NetworkPathView({
   const toggleEntry = (entryId: string) => {
     setSelectedEntryId((current) => (current === entryId ? null : entryId));
   };
+  const copyAddress = (address: string) => {
+    if (address) void copyWithToast(address, tr("已复制地址"));
+  };
 
   const targetTypeLabel = (managed: boolean) => (
     <Chip
@@ -324,6 +399,30 @@ export function NetworkPathView({
         {tr("IX 入口")}
       </Chip>
     ) : null;
+
+  const manualMarker = (
+    upstream: PathRuleEntry,
+    downstream: PathRuleEntry,
+    branch: PathBranch,
+  ): PortLinkMarkerInfo | undefined => {
+    if (branch.markerId == null) return undefined;
+    const downstreamInfo = entryInfoById.get(downstream.entryId);
+
+    return {
+      id: branch.markerId,
+      upstreamForwardId: branch.upstreamForwardId ?? upstream.forwardId,
+      downstreamForwardId: downstreamInfo?.forwardId ?? downstream.forwardId,
+      upstreamForwardName: upstream.forwardName,
+      downstreamForwardName:
+        downstreamInfo?.forwardName ?? downstream.forwardName,
+      upstreamTarget:
+        branch.upstreamTarget || branch.targetAddress || branch.targetLabel,
+      downstreamEntryId: downstream.entryId,
+      downstreamAddress:
+        downstreamInfo?.address ||
+        formatHostPort(downstream.entry.ip, downstream.entry.port),
+    };
+  };
 
   const renderRule = (member: PathRuleEntry, options: { inCycle: boolean }) => {
     const selected = selectedEntryId === member.entryId;
@@ -359,17 +458,17 @@ export function NetworkPathView({
         data-testid="network-rule-card"
       >
         <div className="flex items-start justify-between gap-2">
-          <button
-            aria-expanded={selected}
-            aria-label={`追踪入口 ${member.entry.nodeName} ${formatHostPort(member.entry.ip, member.entry.port)}`}
-            className="min-w-0 text-left"
-            type="button"
-            onClick={(event) => {
-              event.stopPropagation();
-              toggleEntry(member.entryId);
-            }}
-          >
-            <div className="flex flex-wrap items-center gap-1.5">
+          <div className="min-w-0">
+            <button
+              aria-expanded={selected}
+              aria-label={`追踪入口 ${member.entry.nodeName} ${formatHostPort(member.entry.ip, member.entry.port)}`}
+              className="flex min-w-0 flex-wrap items-center gap-1.5 text-left"
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                toggleEntry(member.entryId);
+              }}
+            >
               <span className="truncate text-[0.8125rem] font-medium">
                 {member.entry.nodeName}
               </span>
@@ -387,11 +486,19 @@ export function NetworkPathView({
                   {tr("暂停")}
                 </Chip>
               )}
-            </div>
-            <div className="mt-0.5 break-all font-mono text-xs tabular-nums text-muted-data">
+            </button>
+            <button
+              aria-label={`复制地址 ${formatHostPort(member.entry.ip, member.entry.port)}`}
+              className="mt-0.5 block max-w-full break-all text-left font-mono text-xs tabular-nums text-muted-data hover:text-foreground"
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                copyAddress(formatHostPort(member.entry.ip, member.entry.port));
+              }}
+            >
               {formatHostPort(member.entry.ip, member.entry.port)}
-            </div>
-          </button>
+            </button>
+          </div>
           <button
             aria-label={`查看${member.forwardName}详情`}
             className="shrink-0 rounded-md px-2 py-1 text-xs text-default-600 hover:bg-default-100 hover:text-foreground"
@@ -473,25 +580,26 @@ export function NetworkPathView({
                 data-testid="network-branch"
               >
                 <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1">
-                  <button
-                    className="min-w-0 flex-auto text-left"
-                    type="button"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      onOpenSheet(member.forwardId);
-                    }}
-                  >
+                  <div className="min-w-0 flex-auto">
                     <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 font-mono text-[0.75rem] text-foreground">
                       <GeoFlag
                         code={branch.segment.target.countryCode}
                         source={branch.segment.target.countrySource}
                       />
-                      <span
-                        className="min-w-0 max-w-full break-all"
+                      <button
+                        aria-label={`复制地址 ${branch.targetAddress || branch.targetLabel}`}
+                        className="min-w-0 max-w-full break-all text-left hover:text-primary"
                         data-testid="network-branch-target"
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          copyAddress(
+                            branch.targetAddress || branch.targetLabel,
+                          );
+                        }}
                       >
                         {branch.targetLabel || branch.targetAddress || "-"}
-                      </span>
+                      </button>
                       {targetTypeLabel(branch.targetManaged)}
                       {targetIxEntryLabel(branch.ixEntry)}
                     </div>
@@ -502,7 +610,7 @@ export function NetworkPathView({
                         })}
                       </div>
                     )}
-                  </button>
+                  </div>
                   <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-1">
                     {branch.pending && (
                       <Chip color="warning" size="sm" variant="flat">
@@ -525,7 +633,6 @@ export function NetworkPathView({
                   </div>
                 </div>
                 {branch.manual &&
-                  branch.markerId != null &&
                   branch.downstreamEntryId &&
                   (() => {
                     const downstreamInfo = entryInfoById.get(
@@ -537,17 +644,20 @@ export function NetworkPathView({
                       branch.targetLabel;
                     const downstreamAddress =
                       downstreamInfo?.address || branch.downstreamEntryId;
-                    const marker: PortLinkMarkerInfo = {
-                      id: branch.markerId,
-                      upstreamForwardId:
-                        branch.upstreamForwardId ?? member.forwardId,
-                      downstreamForwardId: downstreamInfo?.forwardId ?? 0,
-                      upstreamForwardName: member.forwardName,
-                      downstreamForwardName: downstreamInfo?.forwardName,
-                      upstreamTarget: upstreamAddress,
-                      downstreamEntryId: branch.downstreamEntryId,
-                      downstreamAddress,
-                    };
+                    const marker: PortLinkMarkerInfo | undefined =
+                      branch.markerId == null
+                        ? undefined
+                        : {
+                            id: branch.markerId,
+                            upstreamForwardId:
+                              branch.upstreamForwardId ?? member.forwardId,
+                            downstreamForwardId: downstreamInfo?.forwardId ?? 0,
+                            upstreamForwardName: member.forwardName,
+                            downstreamForwardName: downstreamInfo?.forwardName,
+                            upstreamTarget: upstreamAddress,
+                            downstreamEntryId: branch.downstreamEntryId!,
+                            downstreamAddress,
+                          };
 
                     return (
                       <ManualLinkIndicator
@@ -642,6 +752,312 @@ export function NetworkPathView({
     </div>
   );
 
+  const renderFlowNode = (
+    node: PathFlowNode,
+    index: number,
+    orientation: "horizontal" | "vertical",
+  ) => {
+    const member = node.member;
+    const branch = node.branch;
+    const selected = Boolean(
+      node.traceEntryId && selectedEntryId === node.traceEntryId,
+    );
+    const isUpstreamRelated = Boolean(
+      node.entryId && upstreamEntryIds.has(node.entryId),
+    );
+    const isDownstreamRelated = Boolean(
+      node.entryId && downstreamEntryIds.has(node.entryId),
+    );
+    const nodeClass = [
+      "min-w-0 rounded-xl border bg-content1 px-2.5 py-2 transition-shadow",
+      member?.offline || branch?.offline
+        ? "border-danger/40"
+        : "border-divider",
+      member?.paused || branch?.dashed ? "border-dashed" : "",
+      selected ? "ring-2 ring-primary" : "",
+      !selected && isDownstreamRelated ? "ring-1 ring-primary/50" : "",
+      !selected && isUpstreamRelated ? "ring-1 ring-warning/60" : "",
+      orientation === "horizontal" ? "w-40 shrink-0" : "w-full max-w-full",
+    ]
+      .filter(Boolean)
+      .join(" ");
+
+    return (
+      <div
+        key={`${node.entryId ?? node.address}-${index}`}
+        className={nodeClass}
+        data-entry-id={node.entryId}
+        data-flow-index={index}
+        data-testid="network-path-node"
+      >
+        <button
+          aria-expanded={selected}
+          aria-label={`追踪路径 ${node.nodeName} ${node.address}`}
+          className="flex min-w-0 max-w-full flex-wrap items-center gap-1 text-left"
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            if (node.traceEntryId) toggleEntry(node.traceEntryId);
+          }}
+        >
+          <span className="min-w-0 break-words text-xs font-medium">
+            {node.nodeName}
+          </span>
+          <GeoFlag code={node.countryCode} source={node.countrySource} />
+          {member?.offline || branch?.offline ? (
+            <Chip color="danger" size="sm" variant="flat">
+              {tr("离线")}
+            </Chip>
+          ) : null}
+          {member?.paused || branch?.status === "paused" ? (
+            <Chip color="warning" size="sm" variant="flat">
+              {tr("暂停")}
+            </Chip>
+          ) : null}
+          {branch && targetTypeLabel(branch.targetManaged)}
+          {branch && targetIxEntryLabel(branch.ixEntry)}
+        </button>
+        <button
+          aria-label={`${tr("复制地址")} ${node.address}`}
+          className="mt-1 block w-full break-all text-left font-mono text-[0.7rem] tabular-nums text-muted-data hover:text-foreground"
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            copyAddress(node.address);
+          }}
+        >
+          {node.address || "—"}
+        </button>
+        {node.terminalLabel && (
+          <div className="mt-1">
+            <Chip
+              color={node.terminalLabel === "已知终点" ? "default" : "warning"}
+              size="sm"
+              variant="flat"
+            >
+              {tr(node.terminalLabel)}
+            </Chip>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderFlowItem = (
+    item: PathFlowItem,
+    index: number,
+    orientation: "horizontal" | "vertical",
+  ) => {
+    const vertical = orientation === "vertical";
+
+    if (item.kind === "node") {
+      return renderFlowNode(item.node, index, orientation);
+    }
+
+    if (item.kind === "segment") {
+      const udpOnly =
+        !item.branch.segment.tcpSupported &&
+        item.branch.segment.protocols.length === 1 &&
+        item.branch.segment.protocols[0] === "udp";
+      const lineColorClass = item.branch.dashed
+        ? "text-warning"
+        : item.branch.tone === "ok"
+          ? "text-success"
+          : item.branch.tone === "danger"
+            ? "text-danger"
+            : item.branch.tone === "warning"
+              ? "text-warning"
+              : "text-muted-data";
+      const linePatternClass = item.branch.dashed ? "border-dashed" : "";
+
+      return (
+        <div
+          key={`${item.branch.segment.id}-${index}`}
+          className={
+            vertical
+              ? "flex w-full min-w-0 flex-col items-stretch justify-center gap-1.5"
+              : "flex min-w-[7rem] flex-1 flex-col justify-center gap-1.5"
+          }
+          data-forward-id={item.member.forwardId}
+          data-segment-id={item.branch.segment.id}
+          data-testid="network-path-segment"
+        >
+          <div className="flex min-w-0 items-center justify-center gap-1">
+            <button
+              aria-label={`打开规则 ${item.member.forwardName}`}
+              className="min-w-0 truncate text-center text-xs font-medium hover:underline"
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onOpenSheet(item.member.forwardId);
+              }}
+            >
+              {item.member.forwardName}
+            </button>
+            {udpOnly && (
+              <Chip color="warning" size="sm" variant="flat">
+                {tr("仅 UDP")}
+              </Chip>
+            )}
+          </div>
+          {vertical ? (
+            <div
+              className={`relative flex h-14 min-w-0 flex-col items-center justify-center ${lineColorClass}`}
+            >
+              <span
+                aria-hidden="true"
+                className={`absolute bottom-0 left-1/2 top-0 -translate-x-1/2 border-l border-current ${linePatternClass}`}
+              />
+              <span className="relative z-10 max-w-full bg-content1 px-1">
+                <SegmentLatencyControl
+                  compact
+                  item={buildSegmentLatencyItem(snapshot, item.branch.segment)}
+                />
+              </span>
+              <svg
+                aria-hidden="true"
+                className="absolute bottom-0 left-1/2 h-2 w-2 -translate-x-1/2"
+                fill="none"
+                viewBox="0 0 8 8"
+              >
+                <path
+                  d="M1 1 4 7 7 1"
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="1.2"
+                />
+              </svg>
+            </div>
+          ) : (
+            <div
+              className={`relative flex h-6 min-w-0 items-center justify-center ${lineColorClass}`}
+            >
+              <span
+                aria-hidden="true"
+                className={`absolute inset-x-0 top-1/2 -translate-y-1/2 border-t border-current ${linePatternClass}`}
+              />
+              <span className="relative z-10 max-w-full bg-content1 px-1">
+                <SegmentLatencyControl
+                  compact
+                  item={buildSegmentLatencyItem(snapshot, item.branch.segment)}
+                />
+              </span>
+              <svg
+                aria-hidden="true"
+                className="absolute right-0 top-1/2 h-2 w-2 -translate-y-1/2"
+                fill="none"
+                viewBox="0 0 8 8"
+              >
+                <path
+                  d="M1 1 7 4 1 7"
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="1.2"
+                />
+              </svg>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const marker = manualMarker(item.upstream, item.downstream, item.branch);
+    const downstreamInfo = entryInfoById.get(item.downstream.entryId);
+    const upstreamAddress =
+      item.branch.upstreamTarget ||
+      item.branch.targetAddress ||
+      item.branch.targetLabel;
+    const downstreamAddress =
+      downstreamInfo?.address ||
+      formatHostPort(item.downstream.entry.ip, item.downstream.entry.port);
+
+    return (
+      <div
+        key={`manual-${item.branch.segment.id}-${index}`}
+        className={
+          vertical
+            ? "flex w-full min-w-0 justify-center"
+            : "flex w-36 min-w-0 shrink-0 items-center"
+        }
+      >
+        <ManualLinkIndicator
+          compact
+          downstreamAddress={downstreamAddress}
+          marker={marker}
+          orientation={orientation}
+          upstreamAddress={upstreamAddress}
+          onUnmark={onUnmarkPortLink}
+        />
+      </div>
+    );
+  };
+
+  const renderFlowImpactPanel = (layout: LinearPathLayout) => {
+    if (
+      !selection ||
+      !layout.items.some(
+        (item) =>
+          item.kind === "node" && item.node.traceEntryId === selection.entryId,
+      )
+    ) {
+      return null;
+    }
+
+    return (
+      <div
+        className="mt-2 space-y-1.5 rounded-lg bg-default-50 p-2 text-xs text-default-700"
+        data-testid="network-impact-panel"
+      >
+        <div>
+          <span className="font-medium">{tr("影响范围")}：</span>
+          {selection.upstreamEntries.length === 0 ? (
+            <span className="text-muted-data">{tr("无可见上游")}</span>
+          ) : (
+            <span className="text-muted-data">
+              {tr("{count} 条上游入口", {
+                count: selection.upstreamEntries.length,
+              })}
+            </span>
+          )}
+        </div>
+        {selection.upstreamEntries.length > 0 && (
+          <ul className="space-y-0.5 pl-2">
+            {selection.upstreamEntries.map((item) => (
+              <li key={item.entryId} className="truncate">
+                {item.nodeName} · {item.address} · {item.forwardName}
+              </li>
+            ))}
+          </ul>
+        )}
+        <div>
+          <span className="font-medium">{tr("后续去向")}：</span>
+          {selection.downstreamEntries.length === 0 ? (
+            <span className="text-muted-data">
+              {tr("当前入口之后没有更多规则")}
+            </span>
+          ) : (
+            <span className="text-muted-data">
+              {tr("{count} 条下游入口", {
+                count: selection.downstreamEntries.length,
+              })}
+            </span>
+          )}
+        </div>
+        {selection.downstreamEntries.length > 0 && (
+          <ul className="space-y-0.5 pl-2">
+            {selection.downstreamEntries.map((item) => (
+              <li key={item.entryId} className="truncate">
+                {item.nodeName} · {item.address} · {item.forwardName}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    );
+  };
+
   const renderGroupMember = (group: PathNodeGroup, member: PathRuleEntry) => {
     if (filterForwardIds && !filterForwardIds.has(member.forwardId)) {
       return renderContextRule(member);
@@ -689,7 +1105,11 @@ export function NetworkPathView({
   }
 
   return (
-    <div className="space-y-3" data-testid="network-path-view">
+    <div
+      ref={pathViewRef}
+      className="space-y-3"
+      data-testid="network-path-view"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-content1 px-4 py-3 text-[0.8125rem] shadow-panel">
         <div className="flex flex-wrap items-center gap-2">
           <Chip
@@ -738,65 +1158,109 @@ export function NetworkPathView({
         </div>
       )}
 
-      {renderedModel.components.map((component) => (
-        <section
-          key={component.id}
-          className="rounded-xl bg-content1 p-3 shadow-panel"
-          data-has-cycle={component.hasCycle ? "true" : "false"}
-          data-testid="network-path-component"
-        >
-          <div className="flex flex-col gap-3 md:flex-row md:items-start md:overflow-x-auto md:pb-1">
-            {component.levels.map((level, levelIndex) => {
-              const stage = level.groups[0].stage;
-              const mixed = level.groups.some((group) => group.stage !== stage);
+      {renderedModel.components.map((component) => {
+        const linearPath = buildLinearPath(component, snapshot.scope);
+        const hasFilteredContext = Boolean(
+          filterForwardIds &&
+            linearPath?.items.some(
+              (item) =>
+                item.kind === "segment" &&
+                !filterForwardIds.has(item.member.forwardId),
+            ),
+        );
+        const showLinearPath = Boolean(linearPath && !hasFilteredContext);
+        const wideLinearPath = Boolean(
+          linearPath && canRenderLinearPathWide(linearPath, containerWidth),
+        );
 
-              return (
+        return (
+          <section
+            key={component.id}
+            className="rounded-xl bg-content1 p-3 shadow-panel"
+            data-has-cycle={component.hasCycle ? "true" : "false"}
+            data-testid="network-path-component"
+          >
+            {showLinearPath && linearPath ? (
+              <div className="space-y-2" data-testid="network-linear-path">
                 <div
-                  key={`${component.id}-level-${level.index}`}
-                  className="flex min-w-0 flex-1 flex-col gap-2 md:min-w-[15rem]"
+                  className={
+                    wideLinearPath
+                      ? "flex flex-row items-center gap-2"
+                      : "flex min-w-0 flex-col items-stretch gap-2"
+                  }
+                  data-layout={wideLinearPath ? "horizontal" : "vertical"}
+                  data-testid="network-linear-path-items"
                 >
-                  {(!mixed || levelIndex > 0) && (
-                    <div className="flex items-center gap-1.5 text-[0.7rem] text-muted-data">
-                      {levelIndex > 0 && (
-                        <>
-                          <span aria-hidden="true" className="hidden md:inline">
-                            →
-                          </span>
-                          <span aria-hidden="true" className="md:hidden">
-                            ↓
-                          </span>
-                        </>
-                      )}
-                      {!mixed && (
-                        <span data-testid="network-path-stage">
-                          {stageLabels[stage]}
-                        </span>
-                      )}
-                    </div>
+                  {linearPath.items.map((item, index) =>
+                    renderFlowItem(
+                      item,
+                      index,
+                      wideLinearPath ? "horizontal" : "vertical",
+                    ),
                   )}
-                  <div className="space-y-2">
-                    {level.groups.map((group) =>
-                      mixed ? (
-                        <div key={group.key} className="space-y-1">
-                          <div
-                            className="text-[0.7rem] text-muted-data"
-                            data-testid="network-path-stage"
-                          >
-                            {stageLabels[group.stage]}
-                          </div>
-                          {renderGroup(group)}
-                        </div>
-                      ) : (
-                        renderGroup(group)
-                      ),
-                    )}
-                  </div>
                 </div>
-              );
-            })}
-          </div>
-        </section>
-      ))}
+                {renderFlowImpactPanel(linearPath)}
+              </div>
+            ) : (
+              <div className="flex flex-col gap-3 md:flex-row md:items-start md:overflow-x-auto md:pb-1">
+                {component.levels.map((level, levelIndex) => {
+                  const stage = level.groups[0].stage;
+                  const mixed = level.groups.some(
+                    (group) => group.stage !== stage,
+                  );
+
+                  return (
+                    <div
+                      key={`${component.id}-level-${level.index}`}
+                      className="flex min-w-0 flex-1 flex-col gap-2 md:min-w-[15rem]"
+                    >
+                      {(!mixed || levelIndex > 0) && (
+                        <div className="flex items-center gap-1.5 text-[0.7rem] text-muted-data">
+                          {levelIndex > 0 && (
+                            <>
+                              <span
+                                aria-hidden="true"
+                                className="hidden md:inline"
+                              >
+                                →
+                              </span>
+                              <span aria-hidden="true" className="md:hidden">
+                                ↓
+                              </span>
+                            </>
+                          )}
+                          {!mixed && (
+                            <span data-testid="network-path-stage">
+                              {stageLabels[stage]}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                      <div className="space-y-2">
+                        {level.groups.map((group) =>
+                          mixed ? (
+                            <div key={group.key} className="space-y-1">
+                              <div
+                                className="text-[0.7rem] text-muted-data"
+                                data-testid="network-path-stage"
+                              >
+                                {stageLabels[group.stage]}
+                              </div>
+                              {renderGroup(group)}
+                            </div>
+                          ) : (
+                            renderGroup(group)
+                          ),
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        );
+      })}
     </div>
   );
 }

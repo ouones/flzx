@@ -692,6 +692,200 @@ export function buildPathModel(
   return { totalRules, components };
 }
 
+export interface PathFlowNode {
+  entryId?: string;
+  member?: PathRuleEntry;
+  branch?: PathBranch;
+  nodeName: string;
+  address: string;
+  countryCode?: string;
+  countrySource?: string;
+  traceEntryId?: string;
+  terminalLabel?: string;
+}
+
+export type PathFlowItem =
+  | { kind: "node"; node: PathFlowNode }
+  | { kind: "segment"; member: PathRuleEntry; branch: PathBranch }
+  | {
+      kind: "manual";
+      upstream: PathRuleEntry;
+      downstream: PathRuleEntry;
+      branch: PathBranch;
+    };
+
+export interface LinearPathLayout {
+  items: PathFlowItem[];
+  wideEligible: boolean;
+  requiredWidth: number;
+}
+
+function normalizedAddress(value: string): string {
+  return value
+    .trim()
+    .replace(/^\[|\]$/g, "")
+    .toLowerCase();
+}
+
+function branchMatchesEntry(branch: PathBranch, entry: PathRuleEntry): boolean {
+  const target = branch.segment.target;
+  const targetIP = normalizedAddress(target.ip || target.host);
+
+  return (
+    targetIP !== "" &&
+    target.port === entry.entry.port &&
+    [entry.entry.ip, ...entry.entry.addresses].some(
+      (address) => normalizedAddress(address) === targetIP,
+    )
+  );
+}
+
+function entryFlowNode(
+  entry: PathRuleEntry,
+  address = formatHostPort(entry.entry.ip, entry.entry.port),
+): PathFlowNode {
+  return {
+    entryId: entry.entryId,
+    member: entry,
+    nodeName: entry.entry.nodeName,
+    address,
+    countryCode: entry.entry.countryCode,
+    countrySource: entry.entry.countrySource,
+    traceEntryId: entry.entryId,
+  };
+}
+
+function targetFlowNode(
+  branch: PathBranch,
+  terminalLabel?: string,
+): PathFlowNode {
+  return {
+    branch,
+    nodeName: branch.ixEntry
+      ? "IX 入口"
+      : branch.targetManaged
+        ? "服务器目标"
+        : "外部目标",
+    address: branch.targetAddress || branch.targetLabel,
+    countryCode: branch.segment.target.countryCode,
+    countrySource: branch.segment.target.countrySource,
+    traceEntryId: branch.segment.entry.id,
+    terminalLabel,
+  };
+}
+
+function terminalPathLabel(
+  branch: PathBranch,
+  scope: NetworkSnapshotApiData["scope"],
+): string {
+  if (branch.pending) {
+    if (branch.segment.linkState === "unresolved") return "地址无效";
+    if (branch.segment.linkState === "ambiguous") return "匹配多个入口";
+
+    return "待确认";
+  }
+
+  return scope === "visible" ? "可见终点" : "已知终点";
+}
+
+/** Project an unambiguous one-entry-per-level path into ordered nodes and real links. */
+export function buildLinearPath(
+  component: PathComponent,
+  scope: NetworkSnapshotApiData["scope"] = "full",
+): LinearPathLayout | null {
+  if (component.hasCycle || component.levels.length === 0) return null;
+
+  const members: PathRuleEntry[] = [];
+
+  for (const level of component.levels) {
+    if (level.groups.length !== 1) return null;
+    const group = level.groups[0];
+
+    if (group.kind === "cycle" || group.members.length !== 1) return null;
+    const member = group.members[0];
+
+    if (member.isBranching || member.branches.length !== 1) return null;
+    members.push(member);
+  }
+
+  for (let index = 0; index < members.length; index += 1) {
+    const branch = members[index].branches[0];
+    const next = members[index + 1];
+
+    if (next) {
+      if (branch.downstreamEntryId !== next.entryId) return null;
+      if (!branch.manual && !branchMatchesEntry(branch, next)) return null;
+    } else if (branch.downstreamEntryId) {
+      return null;
+    }
+  }
+
+  const items: PathFlowItem[] = [
+    { kind: "node", node: entryFlowNode(members[0]) },
+  ];
+
+  members.forEach((member, index) => {
+    const branch = member.branches[0];
+    const next = members[index + 1];
+
+    items.push({ kind: "segment", member, branch });
+    if (!next) {
+      items.push({
+        kind: "node",
+        node: targetFlowNode(branch, terminalPathLabel(branch, scope)),
+      });
+
+      return;
+    }
+    if (branch.manual) {
+      items.push({ kind: "node", node: targetFlowNode(branch) });
+      items.push({
+        kind: "manual",
+        upstream: member,
+        downstream: next,
+        branch,
+      });
+      items.push({ kind: "node", node: entryFlowNode(next) });
+
+      return;
+    }
+
+    // The target and next entry are the same configured endpoint, so show it once.
+    items.push({
+      kind: "node",
+      node: entryFlowNode(next, branch.targetAddress || branch.targetLabel),
+    });
+  });
+
+  const nodes = items.flatMap((item) =>
+    item.kind === "node" ? [item.node] : [],
+  );
+  const estimatedWideWidth = items.reduce(
+    (width, item) => {
+      if (item.kind === "node") return width + 160;
+      if (item.kind === "segment") return width + 112;
+
+      return width + 144;
+    },
+    Math.max(0, items.length - 1) * 8,
+  );
+
+  return {
+    items,
+    wideEligible: nodes.every(
+      (node) => node.address.length <= 34 && node.nodeName.length <= 24,
+    ),
+    requiredWidth: estimatedWideWidth,
+  };
+}
+
+export function canRenderLinearPathWide(
+  layout: LinearPathLayout,
+  containerWidth: number,
+): boolean {
+  return layout.wideEligible && containerWidth >= layout.requiredWidth;
+}
+
 export interface LimitedPathModel {
   model: PathModel;
   hiddenRuleCount: number;
@@ -861,4 +1055,54 @@ export function traceDownstream(
   }
 
   return { entryIds, segmentIds };
+}
+
+export interface PathImpactEntry {
+  entryId: string;
+  nodeName: string;
+  address: string;
+  forwardName: string;
+}
+
+export interface ForwardPathImpactEntry {
+  entry: PathImpactEntry;
+  upstreamEntries: PathImpactEntry[];
+}
+
+export interface ForwardPathImpact {
+  scope: NetworkSnapshotApiData["scope"];
+  entries: ForwardPathImpactEntry[];
+}
+
+/** Describe only upstream entries present in the supplied snapshot. */
+export function buildForwardPathImpact(
+  snapshot: NetworkSnapshotApiData,
+  forwardId: number,
+): ForwardPathImpact {
+  const entriesById = new Map<string, PathImpactEntry>();
+  const forwardEntryIds = new Set<string>();
+
+  for (const segment of snapshot.segments ?? []) {
+    if (!entriesById.has(segment.entry.id)) {
+      entriesById.set(segment.entry.id, {
+        entryId: segment.entry.id,
+        nodeName: segment.entry.nodeName,
+        address: formatHostPort(segment.entry.ip, segment.entry.port),
+        forwardName: segment.forwardName,
+      });
+    }
+    if (segment.forwardId === forwardId) {
+      forwardEntryIds.add(segment.entry.id);
+    }
+  }
+
+  return {
+    scope: snapshot.scope,
+    entries: [...forwardEntryIds].map((entryId) => ({
+      entry: entriesById.get(entryId)!,
+      upstreamEntries: traceUpstream(snapshot, entryId)
+        .entryIds.map((upstreamEntryId) => entriesById.get(upstreamEntryId))
+        .filter((item): item is PathImpactEntry => Boolean(item)),
+    })),
+  };
 }

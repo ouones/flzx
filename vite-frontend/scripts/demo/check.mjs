@@ -248,6 +248,38 @@ for (const r of ADMIN_PAGES) {
     if (!pathLabels.includes("服务器") || !pathLabels.includes("外部节点")) {
       problems.push(`${current}: complete path target type labels missing`);
     }
+    const firstPhasePath = await evaluate(`(async () => {
+      const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const path = [...document.querySelectorAll('[data-testid="network-linear-path"]')]
+        .find(el => el.innerText.includes("杭州到 IX") && el.innerText.includes("香港到日本"));
+      if (!path) return 'two-rule example missing';
+      const addresses = [
+        "192.0.2.10:10450",
+        "198.51.100.20:10450",
+        "198.51.100.30:32443",
+        "203.0.113.40:32443",
+      ];
+      if (!addresses.every(address => path.innerText.includes(address))) return 'path address missing';
+      const manual = [...path.querySelectorAll('[data-testid="network-manual-link"]')]
+        .find(el => el.getAttribute("aria-label") === "端口已互联 198.51.100.20:10450 → 198.51.100.30:32443");
+      if (!manual) return 'manual connector endpoints mismatch';
+      const first = path.querySelector('[data-testid="network-path-segment"][data-forward-id="7"]');
+      const second = path.querySelector('[data-testid="network-path-segment"][data-forward-id="8"]');
+      if (first?.querySelector('[data-testid="segment-latency-status"]')?.innerText.trim() !== "35 ms") return 'first segment latency mismatch';
+      if (second?.querySelector('[data-testid="segment-latency-status"]')?.innerText.trim() !== "48 ms") return 'second segment latency mismatch';
+      if (path.innerText.includes("83 ms")) return 'combined latency shown for separate segments';
+      for (const name of ["杭州到 IX", "香港到日本"]) {
+        const open = path.querySelector('button[aria-label="打开规则 ' + name + '"]');
+        if (!open) return 'rule action missing: ' + name;
+        open.click();
+        await sleep(250);
+        if (!document.querySelector('[role="dialog"]')?.innerText.includes(name)) return 'rule did not open: ' + name;
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await sleep(250);
+      }
+      return 'ok';
+    })()`);
+    if (firstPhasePath !== "ok") problems.push(`${current}: first-phase path example failed: ${firstPhasePath}`);
     const grouped = await evaluate(`(() => {
       const button = [...document.querySelectorAll("button")].find(el => el.getAttribute("aria-label") === "分组");
       button?.click();
@@ -255,16 +287,63 @@ for (const r of ADMIN_PAGES) {
     })()`);
     if (!grouped) problems.push(`${current}: grouped view switch missing`);
     await sleep(350);
+    const firstPhaseGrouped = await evaluate(`(async () => {
+      const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const findSummary = () => document.querySelector('main .list-row [data-testid="forward-latency-summary"][data-forward-id="9"]');
+      const summary = findSummary();
+      const row = summary?.closest(".list-row");
+      if (!summary || !row?.innerText.includes("日本到西雅图")) return 'grouped rule example missing';
+      const count = (text, value) => text.split(value).length - 1;
+      const text = summary.innerText;
+      const source = "192.0.2.50:22443";
+      const target = "[2001:db8::17e]:22443";
+      const segments = summary.querySelectorAll('[data-testid="forward-latency-segment"]');
+      const statuses = summary.querySelectorAll('[data-testid="segment-latency-status"]');
+      const refresh = summary.querySelectorAll('[data-testid="segment-latency-refresh"]');
+      if (segments.length !== 1 || count(text, source) !== 1 || count(text, target) !== 1) return 'endpoint pair is duplicated or missing';
+      if (statuses.length !== 1 || statuses[0].innerText.trim() !== "83 ms" || refresh.length !== 1) return 'independent latency or refresh missing';
+      if (refresh[0].tagName !== "BUTTON" || !refresh[0].contains(statuses[0]) || !refresh[0].getAttribute("aria-label")?.includes("刷新延迟") || refresh[0].hasAttribute("title")) return 'latency status is not the accessible refresh button';
+      refresh[0].click();
+      for (let i = 0; i < 25 && findSummary()?.querySelector('[data-testid="segment-latency-refresh"]')?.getAttribute("aria-busy") === "true"; i++) await sleep(100);
+      const after = findSummary();
+      if (!after?.isConnected || document.querySelector('[role="dialog"]')) return 'refresh opened rule details or removed the row';
+      if (after.querySelectorAll('[data-testid="forward-latency-segment"]').length !== 1 ||
+          after.querySelectorAll('[data-testid="segment-latency-status"]')[0]?.innerText.trim() !== "83 ms") return 'latency changed after refresh';
+      return 'ok';
+    })()`);
+    if (firstPhaseGrouped !== "ok") problems.push(`${current}: first-phase grouped example failed: ${firstPhaseGrouped}`);
     const centered = await evaluate(`(() => {
       const rows = [...document.querySelectorAll("main .list-row")];
-      return rows.length > 0 && rows.every(row => {
-        const [source, target] = row.querySelectorAll(".forward-address > span");
-        if (!source || !target) return false;
-        const a = source.getBoundingClientRect(), b = target.getBoundingClientRect();
+      if (!rows.length) return false;
+      for (const row of rows) {
+        const content = row.querySelector('[data-testid="forward-latency-summary"], [data-testid="forward-latency-endpoint"]');
+        if (!content) return false;
         const bounds = row.getBoundingClientRect();
-        return Math.abs(a.top - b.top) < 1 && b.left - a.right >= 0 && b.left - a.right <= 16 &&
-          Math.abs((a.left + b.right - bounds.left - bounds.right) / 2) <= 2;
-      });
+        const box = content.getBoundingClientRect();
+        if (Math.abs(box.left + box.right - bounds.left - bounds.right) > 2) return false;
+        for (const segment of content.querySelectorAll('[data-testid="forward-latency-segment"][data-segment-id]')) {
+          const copies = [...segment.querySelectorAll('button[aria-label^="复制地址 "]')];
+          const latency = segment.querySelector('[data-testid="segment-latency"]');
+          const refresh = latency?.querySelector('[data-testid="segment-latency-refresh"]');
+          const arrow = [...segment.querySelectorAll('[aria-hidden="true"]')]
+            .find(element => element.textContent.trim() === "→");
+          if (copies.length !== 2 || !latency || !refresh || !arrow) return false;
+          const [source, target] = copies;
+          if (!(source.compareDocumentPosition(refresh) & Node.DOCUMENT_POSITION_FOLLOWING) ||
+              !(refresh.compareDocumentPosition(arrow) & Node.DOCUMENT_POSITION_FOLLOWING) ||
+              !(arrow.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING)) return false;
+          const boxes = [source, latency, arrow, target].map(element => element.getBoundingClientRect());
+          if (boxes.some(box => box.width <= 0 || box.height <= 0)) return false;
+          for (let index = 0; index < boxes.length; index++) {
+            for (const next of boxes.slice(index + 1)) {
+              const box = boxes[index];
+              if (box.left < next.right - 0.5 && next.left < box.right - 0.5 &&
+                  box.top < next.bottom - 0.5 && next.top < box.bottom - 0.5) return false;
+            }
+          }
+        }
+      }
+      return true;
     })()`);
     if (!centered) problems.push(`${current}: endpoints should stay together at the center of the row`);
   }
@@ -279,6 +358,9 @@ const portLinkFlow = await evaluate(`(async () => {
   const buttons = () => [...document.querySelectorAll('button')];
   buttons().find(b => b.getAttribute('aria-label') === '完整路径')?.click();
   await sleep(400);
+  const existingLabels = [...document.querySelectorAll('[data-testid="network-manual-link"]')]
+    .map(el => el.getAttribute('aria-label'));
+  if (existingLabels.length !== 3) return 'expected 3 existing manual links, found ' + existingLabels.length;
   const open = document.querySelector('button[aria-label="打开规则 小明 · 家里 NAS"]');
   if (!open) return 'missing rule action';
   open.click();
@@ -294,18 +376,26 @@ const portLinkFlow = await evaluate(`(async () => {
   const candidate = [...modal.querySelectorAll('[data-testid="port-link-candidate"]')]
     .find(el => el.innerText.includes('上海移动 → 香港'));
   if (!candidate) return 'candidate missing';
+  const candidateAddress = candidate.innerText.split('\\n').at(-1).trim();
+  if (candidateAddress !== '192.0.2.21:31001') return 'unexpected candidate address ' + candidateAddress;
   candidate.click();
   await sleep(100);
   const confirm = buttons().find(b => b.innerText.trim() === '确认标记');
   if (!confirm || confirm.disabled) return 'confirm unavailable';
   confirm.click();
-  for (let i = 0; i < 25 && !document.querySelector('[data-testid="network-manual-link"]'); i++) await sleep(100);
-  const links = document.querySelectorAll('[data-testid="network-manual-link"]');
-  if (links.length !== 1) return 'manual link count ' + links.length;
-  links[0].click();
+  const addedLabel = '端口已互联 203.0.113.50:8080 → ' + candidateAddress;
+  const findAdded = () => [...document.querySelectorAll('[data-testid="network-manual-link"]')]
+    .find(el => el.getAttribute('aria-label') === addedLabel);
+  for (let i = 0; i < 25 && !findAdded(); i++) await sleep(100);
+  const links = [...document.querySelectorAll('[data-testid="network-manual-link"]')];
+  if (links.length !== existingLabels.length + 1) return 'manual link count after add ' + links.length;
+  if (!existingLabels.every(label => links.some(el => el.getAttribute('aria-label') === label))) return 'existing manual links changed after add';
+  const added = findAdded();
+  if (!added || links.filter(el => el.getAttribute('aria-label') === addedLabel).length !== 1) return 'new manual link target missing or duplicated';
+  added.click();
   await sleep(250);
   const detail = document.querySelector('[data-testid="network-manual-link-detail"]');
-  if (!detail || !detail.innerText.includes('端口已互联')) return 'connector detail missing';
+  if (!detail || !detail.innerText.includes('端口已互联') || !detail.innerText.includes('203.0.113.50:8080') || !detail.innerText.includes(candidateAddress)) return 'connector detail target mismatch';
   const unmark = buttons().find(b => b.innerText.trim() === '解除标记');
   if (!unmark) return 'unmark action missing';
   unmark.click();
@@ -313,9 +403,14 @@ const portLinkFlow = await evaluate(`(async () => {
   const confirmUnmark = [...document.querySelectorAll('[role="dialog"] button')]
     .find(b => b.innerText.trim() === '解除标记');
   if (!confirmUnmark) return 'unmark confirmation missing';
+  if (!document.querySelector('[role="dialog"]')?.innerText.includes('203.0.113.50:8080') ||
+      !document.querySelector('[role="dialog"]')?.innerText.includes(candidateAddress)) return 'unmark confirmation target mismatch';
   confirmUnmark.click();
-  for (let i = 0; i < 25 && document.querySelector('[data-testid="network-manual-link"]'); i++) await sleep(100);
-  return document.querySelectorAll('[data-testid="network-manual-link"]').length === 0 ? 'ok' : 'link remained';
+  for (let i = 0; i < 25 && findAdded(); i++) await sleep(100);
+  const remaining = [...document.querySelectorAll('[data-testid="network-manual-link"]')];
+  if (findAdded()) return 'new manual link remained after unmark';
+  if (remaining.length !== existingLabels.length) return 'manual link count after unmark ' + remaining.length;
+  return existingLabels.every(label => remaining.some(el => el.getAttribute('aria-label') === label)) ? 'ok' : 'existing manual links changed after unmark';
 })()`);
 if (portLinkFlow !== "ok") problems.push(`admin #/forward: demo port-link flow failed: ${portLinkFlow}`);
 
@@ -324,7 +419,22 @@ if (portLinkFlow !== "ok") problems.push(`admin #/forward: demo port-link flow f
 const targetLabelFlow = await evaluate(`(async () => {
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const buttons = () => [...document.querySelectorAll('button')];
+  const ixTargets = () => [...document.querySelectorAll('[data-testid="network-branch-target-ix"]')]
+    .map(el => {
+      const holder = el.closest('[data-testid="network-branch"], [data-testid="network-path-node"]');
+      const target = holder?.querySelector('[data-testid="network-branch-target"]') ||
+        holder?.querySelector('button[aria-label^="复制地址 "]');
+      return target?.innerText.trim() || '';
+    })
+    .sort();
+  const existingIxTargets = ixTargets();
   const openButton = () => document.querySelector('button[aria-label="打开规则 小明 · 家里 NAS"]');
+  const findTargetView = () => [...document.querySelectorAll('[data-testid="network-branch"], [data-testid="network-path-node"]')]
+    .find(el => {
+      const target = el.querySelector('[data-testid="network-branch-target"]') ||
+        el.querySelector('button[aria-label^="复制地址 "]');
+      return target?.innerText.includes('203.0.113.50:8080');
+    });
   const escape = async () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await sleep(350);
@@ -343,24 +453,28 @@ const targetLabelFlow = await evaluate(`(async () => {
   const toggle = row.querySelector('[data-testid="forward-target-ix-toggle"]');
   if (!toggle || toggle.innerText.trim() !== '标记 IX 入口') return 'unexpected initial toggle';
   toggle.click();
-  for (let i = 0; i < 25 && !document.querySelector('[data-testid="network-branch-target-ix"]'); i++) await sleep(100);
-  const marks = [...document.querySelectorAll('[data-testid="network-branch-target-ix"]')];
-  if (marks.length !== 1 || marks[0].innerText.trim() !== 'IX 入口') return 'label count ' + marks.length;
+  for (let i = 0; i < 25 && !findTargetView()?.querySelector('[data-testid="network-branch-target-ix"]'); i++) await sleep(100);
+  const targetView = findTargetView();
+  const mark = targetView?.querySelector('[data-testid="network-branch-target-ix"]');
+  if (!mark || mark.innerText.trim() !== 'IX 入口') return 'target IX label missing';
+  if (ixTargets().length !== existingIxTargets.length + 1) return 'unexpected total IX label count ' + ixTargets().length;
   await escape();
-  const branch = [...document.querySelectorAll('[data-testid="network-branch"]')]
-    .find(el => el.innerText.includes('203.0.113.50:8080'));
-  if (!branch) return 'missing target branch';
-  const type = branch.querySelector('[data-testid="network-branch-target-type"]')?.innerText.trim();
+  const savedTargetView = findTargetView();
+  if (!savedTargetView) return 'missing target path node';
+  const type = savedTargetView.querySelector('[data-testid="network-branch-target-type"]')?.innerText.trim();
   if (type !== '外部节点') return 'unexpected target type ' + type;
-  if (!branch.querySelector('[data-testid="network-branch-target-ix"]')) return 'ix label not beside target';
+  if (!savedTargetView.querySelector('[data-testid="network-branch-target-ix"]')) return 'ix label not beside target';
   openButton().click();
   await sleep(400);
   const toggleAgain = findRow()?.querySelector('[data-testid="forward-target-ix-toggle"]');
   if (!toggleAgain || toggleAgain.innerText.trim() !== '取消 IX 入口') return 'toggle did not reflect saved label';
   toggleAgain.click();
-  for (let i = 0; i < 25 && document.querySelector('[data-testid="network-branch-target-ix"]'); i++) await sleep(100);
+  for (let i = 0; i < 25 && findTargetView()?.querySelector('[data-testid="network-branch-target-ix"]'); i++) await sleep(100);
   await escape();
-  return document.querySelectorAll('[data-testid="network-branch-target-ix"]').length === 0 ? 'ok' : 'label remained';
+  const remainingTargetView = findTargetView();
+  const remainingIxTargets = ixTargets();
+  if (remainingTargetView?.querySelector('[data-testid="network-branch-target-ix"]')) return 'target IX label remained';
+  return JSON.stringify(remainingIxTargets) === JSON.stringify(existingIxTargets) ? 'ok' : 'existing IX labels changed';
 })()`);
 if (targetLabelFlow !== "ok") problems.push(`admin #/forward: demo target label flow failed: ${targetLabelFlow}`);
 await page("Emulation.clearDeviceMetricsOverride");

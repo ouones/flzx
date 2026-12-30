@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   addressHost,
+  entryIdentityKey,
   formatInAddress,
   formatRemoteAddress,
   normalizeForwardTargets,
@@ -18,6 +19,21 @@ test("addressHost extracts hosts without changing copy text", () => {
   assert.equal(addressHost("198.51.100.8:443"), "198.51.100.8");
   assert.equal(addressHost("[2001:DB8::1]:443"), "2001:db8::1");
   assert.equal(addressHost("2001:db8::1"), "2001:db8::1");
+});
+
+test("entry identity includes the actual port and normalizes bracketed IPv6", () => {
+  assert.equal(
+    entryIdentityKey("203.0.113.5", 31001),
+    entryIdentityKey("203.0.113.5:31001", 0),
+  );
+  assert.notEqual(
+    entryIdentityKey("203.0.113.5:31001", 0),
+    entryIdentityKey("203.0.113.5:31002", 0),
+  );
+  assert.equal(
+    entryIdentityKey("[2001:DB8::1]:31001", 0),
+    entryIdentityKey("2001:db8::1", 31001),
+  );
 });
 
 test("copy actions keep only original address and port", () => {
