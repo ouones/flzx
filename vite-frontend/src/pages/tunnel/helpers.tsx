@@ -9,8 +9,6 @@ export const mapTunnelApiItems = (items: any[]): Tunnel[] => {
     inx: tunnel.inx ?? 0,
     inNodeId: Array.isArray(tunnel.inNodeId) ? tunnel.inNodeId : [],
     inIp: tunnel.inIp || "",
-    flow: tunnel.flow ?? 1,
-    trafficRatio: tunnel.trafficRatio ?? 1,
     status: typeof tunnel.status === "number" ? tunnel.status : 0,
     createdTime: tunnel.createdTime || "",
   }));

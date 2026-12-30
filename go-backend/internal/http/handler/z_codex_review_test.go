@@ -8,34 +8,26 @@ import (
 )
 
 // Regression tests replacing the original vulnerability-observation probes.
-func seedSecurityUser(t *testing.T, r *repo.Repository) {
-	t.Helper()
-	if err := r.DB().Create(&model.User{ID: 2, User: "review-user", Pwd: "unused", RoleID: 1, Status: 1}).Error; err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestReviewForwardCreateAndUpdateValidation(t *testing.T) {
 	router, h, r, secret := setupUsersTestRouter(t)
-	seedSecurityUser(t, r)
 	for _, value := range []interface{}{
 		&model.Node{ID: 11, Name: "review-node", Secret: "review-node-secret", ServerIP: "192.0.2.10", Port: "30000-30010", Status: 0},
-		&model.Tunnel{ID: 11, Name: "review-tunnel", Type: 1, Flow: 1, Status: 1},
+		&model.Tunnel{ID: 11, Name: "review-tunnel", Type: 1, Status: 1},
 		&model.ChainTunnel{TunnelID: 11, ChainType: "1", NodeID: 11},
-		&model.UserTunnel{UserID: 2, TunnelID: 11, Status: 1},
 	} {
 		if err := r.DB().Create(value).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	token, err := authtest.Session(r, 2, secret)
+	token, err := authtest.Session(r, 1, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, change := range []map[string]interface{}{
-		{"inIp": "0.0.0.0:31000"}, {"inIp": "[::]:31000"}, {"inIp": "192.0.2.99"},
-		{"inPort": 31000}, {"inPort": 65536}, {"remoteAddr": "127.0.0.1:8080"},
-		{"remoteAddr": "169.254.169.254:80"}, {"remoteAddr": "192.0.2.20:443,10.0.0.1:80"},
+		{"inIp": "0.0.0.0:31000"}, {"inIp": "[::]:31000"},
+		{"inPort": 31000}, {"inPort": 65536},
+		{"remoteAddr": "127.0.0.1:8080:bad"}, {"remoteAddr": "192.0.2.20"},
+		{"remoteAddr": "169.254.169.254:80,bad"},
 	} {
 		body := map[string]interface{}{"name": "rejected", "tunnelId": 11, "inPort": 30000, "remoteAddr": "192.0.2.20:443"}
 		for k, v := range change {
@@ -60,7 +52,7 @@ func TestReviewForwardCreateAndUpdateValidation(t *testing.T) {
 	if err := r.DB().Where("name = ?", "valid").First(&f).Error; err != nil {
 		t.Fatal(err)
 	}
-	for _, change := range []map[string]interface{}{{"inIp": "0.0.0.0:31000"}, {"inIp": "192.0.2.99"}, {"remoteAddr": "[::1]:8080"}} {
+	for _, change := range []map[string]interface{}{{"inIp": "0.0.0.0:31000"}, {"remoteAddr": "not-a-target"}} {
 		change["id"] = f.ID
 		if out := postJSON(t, router, token, "/api/v1/forward/update", change); out.Code == 0 {
 			t.Fatalf("accepted update %v", change)
@@ -79,42 +71,29 @@ func TestReviewForwardCreateAndUpdateValidation(t *testing.T) {
 	}
 }
 
-func TestReviewForwardOrderChecksEveryOwnerAtomically(t *testing.T) {
+func TestReviewForwardOrderChecksEveryRuleAtomically(t *testing.T) {
 	router, _, r, secret := setupUsersTestRouter(t)
-	seedSecurityUser(t, r)
-	for _, f := range []model.Forward{{ID: 41, UserID: 1, Inx: 5}, {ID: 42, UserID: 2, Inx: 6}} {
+	for _, f := range []model.Forward{{ID: 41, Inx: 5}, {ID: 42, Inx: 6}} {
 		if err := r.DB().Create(&f).Error; err != nil {
 			t.Fatal(err)
 		}
-	}
-	token, err := authtest.Session(r, 2, secret)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := map[string]interface{}{"forwards": []repo.ForwardOrderUpdate{{ID: 42, Inx: 998}, {ID: 41, Inx: 999}}}
-	if out := postJSON(t, router, token, "/api/v1/forward/update-order", body); out.Code != 403 {
-		t.Fatalf("expected forbidden: %+v", out)
-	}
-	for id, want := range map[int64]int{41: 5, 42: 6} {
-		var f model.Forward
-		if err := r.DB().First(&f, id).Error; err != nil {
-			t.Fatal(err)
-		}
-		if f.Inx != want {
-			t.Fatalf("batch partially wrote forward %d: %d", id, f.Inx)
-		}
-	}
-	body["forwards"] = []repo.ForwardOrderUpdate{{ID: 42, Inx: 7}}
-	if out := postJSON(t, router, token, "/api/v1/forward/update-order", body); out.Code != 0 {
-		t.Fatalf("own order failed: %+v", out)
 	}
 	admin, err := authtest.Session(r, 1, secret)
 	if err != nil {
 		t.Fatal(err)
 	}
-	body["forwards"] = []repo.ForwardOrderUpdate{{ID: 41, Inx: 8}, {ID: 42, Inx: 9}}
+	body := map[string]interface{}{"forwards": []repo.ForwardOrderUpdate{{ID: 42, Inx: 998}, {ID: 41, Inx: 999}}}
 	if out := postJSON(t, router, admin, "/api/v1/forward/update-order", body); out.Code != 0 {
-		t.Fatalf("admin order failed: %+v", out)
+		t.Fatalf("expected admin reorder: %+v", out)
+	}
+	for id, want := range map[int64]int{41: 999, 42: 998} {
+		var f model.Forward
+		if err := r.DB().First(&f, id).Error; err != nil {
+			t.Fatal(err)
+		}
+		if f.Inx != want {
+			t.Fatalf("order write for %d: %d, want %d", id, f.Inx, want)
+		}
 	}
 }
 

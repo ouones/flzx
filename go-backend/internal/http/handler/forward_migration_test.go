@@ -8,60 +8,38 @@ import (
 	"go-backend/internal/ws"
 )
 
-func seedMigrationTarget(t *testing.T, a *cleanupAgent, grant bool) {
+func seedMigrationTarget(t *testing.T, a *cleanupAgent) {
 	t.Helper()
 	db := a.h.repo.DB()
-	rows := []any{
-		&model.Tunnel{ID: 11, Name: "target", Type: 1, TrafficRatio: 1, Flow: 1, Status: 1},
+	for _, row := range []any{
+		&model.Tunnel{ID: 11, Name: "target", Type: 1, Status: 1},
 		&model.ChainTunnel{TunnelID: 11, ChainType: "1", NodeID: 1},
-	}
-	if grant {
-		rows = append(rows, &model.UserTunnel{ID: 52, UserID: 2, TunnelID: 11, Status: 1, Num: 1})
-	}
-	for _, row := range rows {
+	} {
 		if err := db.Create(row).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
 }
 
-func TestForwardMigrationRequiresOwnerGrant(t *testing.T) {
-	for op, body := range map[string]map[string]any{
-		"forward/update":              {"id": 31, "tunnelId": 11},
-		"forward/batch-change-tunnel": {"forwardIds": []int64{31}, "targetTunnelId": 11},
-		"tunnel/delete-with-forwards": {"id": 10, "action": "replace", "targetTunnelId": 11},
-	} {
-		t.Run(op, func(t *testing.T) {
-			a, router, token := setupForwardReconciliation(t, nil)
-			seedMigrationTarget(t, a, false)
-			res := postJSON(t, router, token, "/api/v1/"+op, body)
-			if op == "forward/batch-change-tunnel" {
-				if res.Code != 0 || res.Data.(map[string]any)["failCount"] != float64(1) {
-					t.Fatal(res)
-				}
-			} else if res.Code == 0 {
-				t.Fatal(res)
-			}
-			f, err := a.h.getForwardRecord(31)
-			if err != nil || f.TunnelID != 10 || f.Status != 1 {
-				t.Fatalf("rule changed: %+v %v", f, err)
-			}
-			if _, err := a.h.getTunnelRecord(10); err != nil {
-				t.Fatal(err)
-			}
-			if len(a.commandsOfType("KernelApply")) != 0 {
-				t.Fatal("touched runtime before checking grant")
-			}
-		})
+func TestForwardMigrationWorksWithoutGrants(t *testing.T) {
+	a, router, token := setupForwardReconciliation(t, nil)
+	seedMigrationTarget(t, a)
+	res := postJSON(t, router, token, "/api/v1/forward/update", map[string]any{"id": 31, "tunnelId": 11})
+	if res.Code != 0 {
+		t.Fatalf("admin migration failed: %+v", res)
+	}
+	f, err := a.h.getForwardRecord(31)
+	if err != nil || f.TunnelID != 11 {
+		t.Fatalf("rule not migrated: %+v %v", f, err)
 	}
 }
 
-func TestForwardReplacePlansQuotaBeforeMoving(t *testing.T) {
+func TestForwardReplaceMigratesAllRulesWithoutQuotaLimits(t *testing.T) {
 	a, router, token := setupForwardReconciliation(t, nil)
-	seedMigrationTarget(t, a, true)
+	seedMigrationTarget(t, a)
 	db := a.h.repo.DB()
 	for _, row := range []any{
-		&model.Forward{ID: 32, UserID: 2, UserName: "review", Name: "second", TunnelID: 10, RemoteAddr: "192.0.2.2:81", Strategy: "round", Status: 1},
+		&model.Forward{ID: 32, Name: "second", TunnelID: 10, RemoteAddr: "192.0.2.2:81", Strategy: "round", Status: 1},
 		&model.ForwardPort{ForwardID: 32, NodeID: 1, Port: 30002},
 	} {
 		if err := db.Create(row).Error; err != nil {
@@ -73,14 +51,22 @@ func TestForwardReplacePlansQuotaBeforeMoving(t *testing.T) {
 		t.Fatal(previewErr)
 	}
 	res := postJSON(t, router, token, "/api/v1/tunnel/delete-with-forwards", map[string]any{"id": 10, "action": "replace", "targetTunnelId": 11, "previewVersion": preview.PreviewVersion})
-	if res.Code == 0 || len(a.commandsOfType("KernelApply")) != 0 {
-		t.Fatalf("started moving two rules with only one slot: %+v", res)
+	if res.Code != 0 {
+		t.Fatalf("replace should migrate both rules: %+v", res)
+	}
+	f1, err := a.h.getForwardRecord(31)
+	if err != nil || f1 == nil || f1.TunnelID != 11 {
+		t.Fatalf("first rule not migrated: %+v %v", f1, err)
+	}
+	f2, err := a.h.getForwardRecord(32)
+	if err != nil || f2 == nil || f2.TunnelID != 11 {
+		t.Fatalf("second rule not migrated: %+v %v", f2, err)
 	}
 }
 
 func TestForwardReplaceQueuesOfflineSource(t *testing.T) {
 	a, router, token := setupForwardReconciliation(t, nil)
-	seedMigrationTarget(t, a, true)
+	seedMigrationTarget(t, a)
 	r := a.h.repo
 	if err := r.DB().Create(&model.Node{ID: 2, Name: "offline", Secret: "other-test-node", ServerIP: "192.0.2.2", Port: "30000-30010"}).Error; err != nil {
 		t.Fatal(err)
@@ -117,7 +103,7 @@ func TestForwardMigrationRetryProtectsCurrentService(t *testing.T) {
 			}
 			return ws.CommandResult{Success: true}
 		})
-		seedMigrationTarget(t, a, true)
+		seedMigrationTarget(t, a)
 		res := postJSON(t, router, token, "/api/v1/forward/update", map[string]any{"id": 31, "tunnelId": 11, "inPort": 30002})
 		if res.Code == 0 {
 			t.Fatalf("expected rollback error, got %+v", res)
@@ -143,9 +129,8 @@ func TestForwardMigrationRetryProtectsCurrentService(t *testing.T) {
 		db := a.h.repo.DB()
 		for _, row := range []any{
 			&model.Node{ID: 2, Name: "offline-target", Secret: "target-node-secret", ServerIP: "192.0.2.2", Port: "30000-30010"},
-			&model.Tunnel{ID: 11, Name: "target", Type: 1, TrafficRatio: 1, Flow: 1, Status: 1},
+			&model.Tunnel{ID: 11, Name: "target", Type: 1, Status: 1},
 			&model.ChainTunnel{TunnelID: 11, ChainType: "1", NodeID: 2},
-			&model.UserTunnel{ID: 52, UserID: 2, TunnelID: 11, Status: 1, Num: 1},
 		} {
 			if err := db.Create(row).Error; err != nil {
 				t.Fatal(err)
@@ -171,7 +156,7 @@ func TestForwardMigrationRetryProtectsCurrentService(t *testing.T) {
 
 func TestForwardExplicitPortRejectsInvalidAndReserved(t *testing.T) {
 	a, router, token := setupForwardReconciliation(t, nil)
-	seedMigrationTarget(t, a, true)
+	seedMigrationTarget(t, a)
 	if err := a.h.repo.DB().Create(&model.ForwardPort{ForwardID: 99, NodeID: 1, Port: 30005}).Error; err != nil {
 		t.Fatal(err)
 	}

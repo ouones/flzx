@@ -79,14 +79,10 @@ func (c *browserClient) login(name string) map[string]any {
 
 func TestBrowserSessionsAndCSRF(t *testing.T) {
 	h, r := setupContractRouter(t, "contract-browser")
-	seedBcryptUserWithStatus(t, r, 701, "session-admin", browserPassword, 1)
-	seedBcryptUserWithStatus(t, r, 702, "session-user", browserPassword, 1)
-	if err := r.DB().Exec("UPDATE user SET role_id=1 WHERE id=702").Error; err != nil {
-		t.Fatal(err)
-	}
+	seedBcryptUserWithStatus(t, r, 1, "session-admin", browserPassword, 1)
 	a := browserClient{t: t, router: h}
 	info := a.login("session-admin")
-	if info["token"] != nil || a.cookie == nil || a.cookie.MaxAge != 86400 || info["role_id"] != float64(0) {
+	if info["token"] != nil || a.cookie == nil || a.cookie.MaxAge != 86400 {
 		t.Fatal("bad login data")
 	}
 	a.post("session/current", nil, 0)
@@ -104,9 +100,6 @@ func TestBrowserSessionsAndCSRF(t *testing.T) {
 	a.post("session/current", nil, 0)
 	b := browserClient{t: t, router: h}
 	b.login("session-admin")
-	u := browserClient{t: t, router: h}
-	u.login("session-user")
-	u.post("node/list", nil, 403)
 	devices := a.post("session/list", nil, 0).([]any)
 	if len(devices) != 2 {
 		t.Fatalf("device count %d", len(devices))
@@ -127,8 +120,6 @@ func TestBrowserSessionsAndCSRF(t *testing.T) {
 	if peer == "" {
 		t.Fatal("missing other device")
 	}
-	u.post("session/revoke", map[string]string{"deviceId": peer}, 0)
-	b.post("session/current", nil, 0)
 	a.post("session/revoke", map[string]string{"deviceId": peer}, 0)
 	b.post("session/current", nil, 401)
 	a.post("session/current", nil, 0)
@@ -137,22 +128,21 @@ func TestBrowserSessionsAndCSRF(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.post("node/list", nil, 0)
-	if mustQueryInt64(t, r, "SELECT active_at_ms FROM browser_session WHERE user_id=701") != now.Add(-29*time.Minute).UnixMilli() {
+	if mustQueryInt64(t, r, "SELECT active_at_ms FROM browser_session WHERE user_id=1") != now.Add(-29*time.Minute).UnixMilli() {
 		t.Fatal("background load renewed session")
 	}
 	a.post("session/activity", nil, 0)
-	if mustQueryInt64(t, r, "SELECT active_at_ms FROM browser_session WHERE user_id=701") < now.UnixMilli() {
+	if mustQueryInt64(t, r, "SELECT active_at_ms FROM browser_session WHERE user_id=1") < now.UnixMilli() {
 		t.Fatal("interactive activity not recorded")
 	}
 	if err := r.DB().Exec("UPDATE browser_session SET active_at_ms = ?", now.Add(-31*time.Minute).UnixMilli()).Error; err != nil {
 		t.Fatal(err)
 	}
 	a.post("session/activity", nil, 401)
-	u.post("session/current", nil, 0)
 	if err := r.DB().Exec("UPDATE browser_session SET expires_at_ms = ?", now.UnixMilli()).Error; err != nil {
 		t.Fatal(err)
 	}
-	u.post("session/activity", nil, 401)
+	b.post("session/activity", nil, 401)
 	a.login("session-admin")
 	b.login("session-admin")
 	copyA := a
@@ -163,14 +153,10 @@ func TestBrowserSessionsAndCSRF(t *testing.T) {
 
 func TestVoluntaryFactorRequiresBrowser(t *testing.T) {
 	h, r := setupContractRouter(t, "contract-factors")
-	seedBcryptUserWithStatus(t, r, 710, "alice-totp", browserPassword, 1)
-	seedBcryptUserWithStatus(t, r, 711, "bob-totp", browserPassword, 1)
-	if err := r.DB().Exec("UPDATE user SET role_id=1 WHERE id=710").Error; err != nil {
-		t.Fatal(err)
-	}
+	seedBcryptUserWithStatus(t, r, 1, "alice-totp", browserPassword, 1)
 	a, b, peer, api := browserClient{t: t, router: h}, browserClient{t: t, router: h}, browserClient{t: t, router: h}, browserClient{t: t, router: h, api: true}
 	a.login("alice-totp")
-	b.login("bob-totp")
+	b.login("alice-totp")
 	peer.login("alice-totp")
 	api.post("user/login", map[string]string{"username": "alice-totp", "password": browserPassword}, 403)
 	start := func() map[string]any {
@@ -201,14 +187,14 @@ func TestVoluntaryFactorRequiresBrowser(t *testing.T) {
 	expiryBefore := mustQueryInt64(t, r, "SELECT expires_at_ms FROM browser_session WHERE hash=?", auth.SessionDigest(a.cookie.Value, "contract-factors"))
 	saved := a.post("totp/confirm", req, 0).(map[string]any)
 	beforeBind.post("session/current", nil, 401)
-	if expiryBefore != mustQueryInt64(t, r, "SELECT expires_at_ms FROM browser_session WHERE user_id=710") {
+	if expiryBefore != mustQueryInt64(t, r, "SELECT expires_at_ms FROM browser_session WHERE user_id=1") {
 		t.Fatal("changed absolute expiry")
 	}
 	codes := saved["recoveryCodes"].([]any)
 	if len(codes) != 10 {
 		t.Fatal("no recovery codes")
 	}
-	stored, err := r.GetTOTP(710)
+	stored, err := r.GetTOTP(1)
 	if err != nil || stored == nil || bytes.Contains(stored.EncryptedSecret, []byte(secret)) {
 		t.Fatal("invalid factor storage")
 	}
@@ -268,7 +254,7 @@ func TestVoluntaryFactorRequiresBrowser(t *testing.T) {
 
 func TestBrowserSocketAndPasswordRevocation(t *testing.T) {
 	h, r := setupContractRouter(t, "contract-websocket")
-	seedBcryptUserWithStatus(t, r, 721, "ws-admin", browserPassword, 1)
+	seedBcryptUserWithStatus(t, r, 1, "ws-admin", browserPassword, 1)
 	s := httptest.NewServer(h)
 	defer s.Close()
 	a, b := browserClient{t: t, router: h}, browserClient{t: t, router: h}
@@ -306,7 +292,7 @@ func TestBrowserSocketAndPasswordRevocation(t *testing.T) {
 
 func TestNativeFetchAndBrowserLoginSeparation(t *testing.T) {
 	h, r := setupContractRouter(t, "contract-fetch")
-	seedBcryptUserWithStatus(t, r, 723, "fetch-user", browserPassword, 1)
+	seedBcryptUserWithStatus(t, r, 1, "fetch-user", browserPassword, 1)
 	data, _ := json.Marshal(map[string]string{"username": "fetch-user", "password": browserPassword})
 	for _, browser := range []bool{false, true} {
 		req := httptest.NewRequest(http.MethodPost, "https://panel.example/api/v1/user/login", bytes.NewReader(data))
@@ -334,12 +320,12 @@ func TestNativeFetchAndBrowserLoginSeparation(t *testing.T) {
 func TestLegacyJWTRejectedEverywhere(t *testing.T) {
 	const secret = "contract-legacy-jwt"
 	h, r := setupContractRouter(t, secret)
-	seedBcryptUserWithStatus(t, r, 725, "retired-admin", browserPassword, 1)
-	user, err := r.GetUserByID(725)
+	seedBcryptUserWithStatus(t, r, 1, "retired-admin", browserPassword, 1)
+	user, err := r.GetUserByID(1)
 	if err != nil || user == nil {
 		t.Fatal("missing account")
 	}
-	token, err := authtest.GenerateSessionToken(user.ID, user.User, user.RoleID, secret, user.PasswordChangedAt)
+	token, err := authtest.GenerateSessionToken(user.ID, user.User, 0, secret, user.PasswordChangedAt)
 	if err != nil {
 		t.Fatal(err)
 	}

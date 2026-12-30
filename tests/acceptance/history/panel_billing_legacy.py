@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Isolated Realm + real panel/agent reporting and billing acceptance.
+"""Historical pre-personal-version Realm + panel billing acceptance.
 
-Run through tests/acceptance/run_panel_billing.sh (it creates an outer rootless
+This script only covers the retired multi-user/billing API. It is archived and
+does not validate the current FLZX personal version. Run through
+tests/acceptance/history/run_panel_billing_legacy.sh (it creates an outer rootless
 user+network namespace, builds the panel and the overlay agent helper, and
 passes the paths). The script creates two nested network namespaces so each
 simulated node has its own nftables table, connects them to the panel through a
@@ -116,7 +118,7 @@ def main():
     parser.add_argument("--output", default="")
     args = parser.parse_args()
     if os.environ.get("FLZX_ACCEPTANCE_NS") != "1":
-        raise SystemExit("run through tests/acceptance/run_panel_billing.sh (rootless network namespace)")
+        raise SystemExit("run through tests/acceptance/history/run_panel_billing_legacy.sh (rootless network namespace)")
 
     work = Path(tempfile.mkdtemp(prefix="flzx-accept-"))
     parent_log = open(work / "panel.log", "w")
@@ -465,39 +467,93 @@ def main():
             mult = 2 if flow == 2 else 1
             expect_in = int(raw["in"] * ratio) * mult if ratio > 0 else 0
             expect_out = int(raw["out"] * ratio) * mult if ratio > 0 else 0
+            # Real traffic ignores settlement ratio and direction multiplier.
             ok = (
                 f["rawInFlow"] == raw["in"]
                 and f["rawOutFlow"] == raw["out"]
-                and f["inFlow"] == expect_in
-                and f["outFlow"] == expect_out
+                and f["inFlow"] == raw["in"]
+                and f["outFlow"] == raw["out"]
             )
             if owner == "alice":
-                alice_billed_total += f["inFlow"] + f["outFlow"]
+                alice_billed_total += expect_in + expect_out
             forward_result[tag] = {
                 "id": fid, "status": f["status"],
                 "inFlow": f["inFlow"], "outFlow": f["outFlow"],
                 "rawInFlow": f["rawInFlow"], "rawOutFlow": f["rawOutFlow"],
                 "nftIn": raw["in"], "nftOut": raw["out"],
-                "expectIn": expect_in, "expectOut": expect_out,
+                "expectIn": raw["in"], "expectOut": raw["out"],
+                "billedIn": expect_in, "billedOut": expect_out,
                 "ok": ok,
             }
             if not ok:
-                failures.append(f"billing mismatch {tag}: {forward_result[tag]}")
+                failures.append(f"real flow mismatch {tag}: {forward_result[tag]}")
 
         if forward_result["quota"]["status"] != 0:
             failures.append("quota rule was not paused")
-        if forward_result["zero"]["inFlow"] != 0 or forward_result["zero"]["outFlow"] != 0 or forward_result["zero"]["rawInFlow"] <= 0:
-            failures.append("zero ratio did not preserve raw while billing zero")
+        if forward_result["zero"]["inFlow"] <= 0 or forward_result["zero"]["billedIn"] != 0:
+            failures.append("zero ratio changed real traffic or billing identity")
         if forward_result["shared-up-1"]["rawInFlow"] <= 0 or forward_result["shared-up-2"]["rawInFlow"] <= 0:
             failures.append("shared upstream traffic missing")
         if forward_result["shared-down"]["rawInFlow"] <= forward_result["shared-up-1"]["rawInFlow"] or forward_result["shared-down"]["rawInFlow"] <= forward_result["shared-up-2"]["rawInFlow"]:
             failures.append("shared downstream did not carry both upstream flows")
 
+        # Verify per-server and per-tunnel cumulative real bytes plus the
+        # scoped 24h history series, then a scoped manual reset.
+        node_rows = admin.ok("node/list")["data"]
+        tunnel_rows = admin.ok("tunnel/list")["data"]
+        node_by_id = {row["id"]: row for row in node_rows}
+        tunnel_by_id = {row["id"]: row for row in tunnel_rows}
+        for fid, (tag, flow, ratio, owner) in specs.items():
+            f = by_id[fid]
+            if f["tunnelId"] not in tunnel_by_id:
+                failures.append(f"missing tunnel for forward {fid}")
+        for tunnel_id, row in tunnel_by_id.items():
+            matching = [by_id[fid] for fid in specs if by_id[fid]["tunnelId"] == tunnel_id]
+            want_in = sum(item["rawInFlow"] for item in matching)
+            want_out = sum(item["rawOutFlow"] for item in matching)
+            if row.get("inFlow") != want_in or row.get("outFlow") != want_out:
+                failures.append(f"tunnel {tunnel_id} real traffic {row.get('inFlow')}/{row.get('outFlow')} != {want_in}/{want_out}")
+        if sum(row.get("inFlow", 0) for row in node_rows) != sum(item["rawInFlow"] for item in by_id.values()):
+            failures.append("node cumulative real upload differs from forward total")
+        if sum(row.get("outFlow", 0) for row in node_rows) != sum(item["rawOutFlow"] for item in by_id.values()):
+            failures.append("node cumulative real download differs from forward total")
+
+        def series_total(scope, object_id=None):
+            body = {} if scope == "global" else {"scope": scope, "id": object_id}
+            series = admin.ok("flow/statistics", body)["data"]
+            if len(series) != 24:
+                failures.append(f"history {scope}/{object_id} length {len(series)}")
+            return sum(int(point.get("inFlow", 0)) for point in series), sum(int(point.get("outFlow", 0)) for point in series)
+
+        ord_f = forward_result["ordinary"]
+        if series_total("forward", ord_f["id"]) != (ord_f["rawInFlow"], ord_f["rawOutFlow"]):
+            failures.append(f"forward history mismatch: {series_total('forward', ord_f['id'])}")
+        if series_total("tunnel", by_id[ord_f["id"]]["tunnelId"])[0] <= 0:
+            failures.append("tunnel history missing")
+        if series_total("global")[0] <= 0:
+            failures.append("global history missing")
+        status_before_reset = by_id[ord_f["id"]]["status"]
+        before_reset_history = series_total("forward", ord_f["id"])
+        admin.ok("forward/reset-flow", {"id": ord_f["id"]})
+        after_reset = {row["id"]: row for row in admin.ok("forward/list")["data"]}
+        reset_row = after_reset[ord_f["id"]]
+        sibling_before = forward_result["shared-up-1"]
+        sibling_after = after_reset[sibling_before["id"]]
+        if reset_row["inFlow"] != 0 or reset_row["outFlow"] != 0 or reset_row["status"] != status_before_reset:
+            failures.append(f"manual reset did not only clear counters: {reset_row}")
+        if sibling_after["inFlow"] != sibling_before["rawInFlow"] or sibling_after["outFlow"] != sibling_before["rawOutFlow"]:
+            failures.append("manual reset changed unrelated forward")
+        if series_total("forward", ord_f["id"]) != before_reset_history:
+            failures.append("manual reset erased history trend")
+        tunnel_after = {row["id"]: row for row in admin.ok("tunnel/list")["data"]}
+        if tunnel_after[by_id[ord_f["id"]]["tunnelId"]]["inFlow"] != tunnel_by_id[by_id[ord_f["id"]]["tunnelId"]]["inFlow"]:
+            failures.append("manual forward reset changed tunnel total")
+
         alice_pkg = alice.ok("user/package")["data"]["userInfo"]
         bob_pkg = bob.ok("user/package")["data"]["userInfo"]
         if alice_pkg["inFlow"] + alice_pkg["outFlow"] != alice_billed_total:
             failures.append("alice package total differs from summed billed flows")
-        if bob_pkg["inFlow"] + bob_pkg["outFlow"] != forward_result["quota"]["inFlow"] + forward_result["quota"]["outFlow"]:
+        if bob_pkg["inFlow"] + bob_pkg["outFlow"] != forward_result["quota"]["billedIn"] + forward_result["quota"]["billedOut"]:
             failures.append("bob package total differs from quota rule billed flow")
         if not bob_pkg.get("overQuota"):
             failures.append("bob package did not report overQuota")

@@ -2,21 +2,23 @@
 
 本目录保存验收脚本与结果文件；正式结论、环境、指标和限制见 [`doc/guide/acceptance.md`](../../doc/guide/acceptance.md)。依赖只写入临时目录，不改项目模块。除特别说明外，在仓库根目录执行。
 
-> 最新 `86a0f23` 本轮远程补验结论为**有条件通过**：CI 同范围前端单测 130/130、另测 `agent-update.test.ts` 5/5、`tsc`、`eslint`、生产构建与演示构建为本地执行结果，**并非 GitHub CI 通过**；远程浏览器已逐项核验 9 项回归（其中减少动态效果跳过），并补齐普通用户与撤权恢复、无新增探测、原生键盘、明暗主题、降级列表、演示包、手机视口及长卡/旧请求结果，但正式 HTTPS、在线 Agent、原生触摸、完整 Playwright 套件、后端全量与性能负载仍未测，逐项结果与边界见验收报告。旧版八场景未全部通过，旧版 105/13 仅为历史；合成双指与鼠标拖动通过不等于原生触摸。下面命令是复跑入口，不代表本次已执行或全部通过；本轮未运行本地浏览器、E2E 或演示浏览器脚本，不能写成全部通过或达到合并标准。
+> 复核修复候选（代码合并 `06463ae`，后续 `e35cc32` 只改 lint 空行）见 [`doc/guide/acceptance.md`](../../doc/guide/acceptance.md)：后端、Agent、前端 196 项 Node 单测、类型检查、lint、生产/演示构建和文档构建已通过；本地浏览器、演示 `check.mjs`、Playwright E2E、隔离 Realm 真实转发和手机真机**未执行/未验证**。旧 `fe73d6b` 及 `86a0f23` 的结果仅作为各自历史证据。当前没有可验证个人版真实转发与计量的 Realm 脚本。
 
-## 1. 隔离 Realm 与面板实际上报结算
+> **历史脚本提示**：旧 `panel_billing.py`、1.1.0 升级脚本及运行器已移入 `tests/acceptance/history/`。它们验证的是个人版之前的多用户/计费或旧库升级行为，不兼容当前接口，也不能作为个人版通过证据。当前环境没有已校验 Realm 2.9.6 二进制；`tests/acceptance/results/*.json` 均为历史基线。
+
+## 历史：隔离 Realm 与面板计费验收（不代表个人版）
 
 需要 Linux user+network namespace、`unshare`、`ip`、`nftables`、Go、Python 3，以及经 SHA-256 校验的 Realm 2.9.6：
 
 - 压缩包 `realm-x86_64-unknown-linux-musl.tar.gz`：`b1cc335547bea8bb2a88178bef12ec7f2363e36200e7ea1d4e1e67627929bf65`
 - 解压后 `realm`：`6a1733bfc51e3d19743757ca08f4c81f36afe7972eab0607bef264fc99064208`
 
-### 1.1 当前 Agent
+### 1.1 旧版当前 Agent
 
 ```bash
 REALM=/path/to/realm \
 GEO_DB=/path/to/country.mmdb \
-tests/acceptance/run_panel_billing.sh tests/acceptance/results/panel-billing.json
+tests/acceptance/history/run_panel_billing_legacy.sh tests/acceptance/results/panel-billing-legacy.json
 ```
 
 脚本构建当前 `paneld` 和 Go overlay 节点助手（复用 Agent 的真实上报与 `kernel.Manager`），为两个节点各建独立 netns 和 nftables 表，经 Linux bridge 连接面板。覆盖普通倍率、零倍率、单向、双向、两个上游汇入同一共享下游、PROXY v1、落地下游关闭（上游成功 + 下游失败）、配额耗尽暂停和手动刷新限流，并在真实流量与 nftables 计数上比较创建/解除端口互联标记前后的规则、探测结果、流量、计费与落地连接数。结果文件应满足 `ok: true`、`failures: []`、`port_link.ok: true`，且 `rate_limit_codes` 前 30 项为 0、第 31 项为 429。
@@ -35,7 +37,7 @@ printf '{"Replace":{"%s/go-agent/internal/agent/acceptance_node_test.go":"%s/tes
 (cd "$OLD_AGENT_DIR/go-agent" && go test -c -overlay="$OLD_AGENT_ROOT/overlay.json" ./internal/agent -o "$OLD_AGENT_ROOT/node.test")
 (cd go-backend && go build -o "$OLD_AGENT_ROOT/paneld" ./cmd/paneld)
 unshare --user --net --map-root-user --fork env FLZX_ACCEPTANCE_NS=1 \
-  python3 tests/acceptance/panel_billing.py \
+  python3 tests/acceptance/history/panel_billing_legacy.py \
   --paneld "$OLD_AGENT_ROOT/paneld" --node-bin "$OLD_AGENT_ROOT/node.test" \
   --realm "$REALM" --geo-db "${GEO_DB:-}" \
   --output tests/acceptance/results/panel-billing-old-agent-1.1.0.json
@@ -55,7 +57,7 @@ printf '{"Replace":{"%s/go-agent/internal/agent/acceptance_node_test.go":"%s/tes
 (cd "$OLD_AGENT_DIR/go-agent" && go test -c -overlay="$OLD_AGENT_ROOT/overlay.json" ./internal/agent -o "$OLD_AGENT_ROOT/node.test")
 (cd go-backend && go build -o "$OLD_AGENT_ROOT/paneld" ./cmd/paneld)
 unshare --user --net --map-root-user --fork env FLZX_ACCEPTANCE_NS=1 \
-  python3 tests/acceptance/panel_billing.py \
+  python3 tests/acceptance/history/panel_billing_legacy.py \
   --paneld "$OLD_AGENT_ROOT/paneld" --node-bin "$OLD_AGENT_ROOT/node.test" \
   --realm "$REALM" --geo-db "${GEO_DB:-}" \
   --output tests/acceptance/results/panel-billing-old-agent-1.0.6.json
@@ -78,12 +80,12 @@ rm -rf "$OLD_AGENT_ROOT"
 
 跨月流量重置只在单元测试中使用可控时钟验证，没有等待真实自然月切换。
 
-### 2.1 从真实 1.1.0 标签持久升级与主控重启
+### 2.1 历史：从真实 1.1.0 标签持久升级与主控重启
 
-脚本用 `git archive 1.1.0` 构建真实 1.1.0 面板，通过其接口创建节点（自动/手动归属地）、隧道、用户、两条完整 IX 规则、浏览器会话、流量计费数据和延迟设置，停止后用当前面板在同一 SQLite 文件上启动并重复重启。验证原有表行和会话保留、升级后无需重存规则即显示四个地区/两台服务器/两个外部节点、普通用户不可见隐藏配置、对角色的候选/写权限限制、端口互联在重启和改名后保留、解除后路径分开且规则/探测结果/流量/计费不变。默认使用仓库自带四地区样例 MMDB，不需要真实节点或网络命名空间，也不接触生产数据：
+此测试记录的是旧版持久升级行为，已移入历史目录；当前个人版拒绝不兼容旧库，因此不应运行或引用它证明当前升级行为：
 
 ```bash
-tests/acceptance/run_upgrade_1.1.0.sh \
+tests/acceptance/history/run_upgrade_1.1.0_legacy.sh \
   tests/acceptance/results/upgrade-from-1.1.0.json
 ```
 
@@ -115,19 +117,19 @@ python tests/acceptance/frontend_load.py \
 ```bash
 (cd vite-frontend && pnpm install --frozen-lockfile)
 
-# Node 单元测试（CI 同范围 130 项，含地图投影、标记避让、引线、浮卡、键盘与线路徽标占位）
+# Node 单元测试（CI 同范围 195 项，含地图固定锚点/单点样式/就近点选/线路投影与状态/浮卡/键盘、概览搜索、纯 IP 校验、渲染上限与 nginx-csp）
 (cd vite-frontend && bash -c 'shopt -s globstar nullglob; files=(src/pages/forward/**/*.test.ts src/pages/forward/**/*.test.js src/pages/forward/**/*.test.mjs src/utils/**/*.test.ts src/components/map/**/*.test.ts); node --experimental-strip-types --test "${files[@]}" scripts/nginx-csp.test.mjs')
 
-# CI 范围之外另测（5 项，不属于上面的 130 项）
+# CI 范围之外另测（5 项，不属于上面的 195 项）
 (cd vite-frontend && node --experimental-strip-types --test src/pages/node/agent-update.test.ts)
 
-# 生产构建与离线演示包构建（7 admin + 3 user 页面；含 2D 地图双标记避让、跨太平洋线路、外部节点、目标类型标签与端口互联流程）
-# 注意：check.mjs 会启动本地浏览器，仅用于本地复跑；本轮远程验收未运行该脚本，演示包已在远程浏览器核验。
+# 生产构建与离线演示包构建（6 admin 页面：dashboard/node/forward/tunnel/config/profile；含概览单点静态标记、整地区筛选、混合外部节点、完整路径目标类型标签与端口互联流程）
+# 注意：check.mjs 会启动本地浏览器，仅用于 CI 或明确允许本地浏览器的环境；本轮个人版验收未运行该脚本，也未做远程浏览器核验。
 (cd vite-frontend && pnpm run build)
 (cd vite-frontend && VITE_DEMO=true VITE_BASE=/flzx/demo/ pnpm exec vite build --outDir dist-demo && node scripts/demo/check.mjs dist-demo)
 ```
 
-Playwright 端到端测试的依赖安装与手动运行方式见 [`tests/e2e/README.md`](../e2e/README.md)。以下命令均为本地复跑入口，本轮远程验收未整套运行，也未在开发服务器启动本地浏览器。两组用例分别使用独立的临时内存库，不要共用已经改密或已有业务数据的面板：
+Playwright 端到端测试的依赖安装与手动运行方式见 [`tests/e2e/README.md`](../e2e/README.md)。以下命令为历史复跑入口：多数用例（普通用户/角色、四页地图、菱形/避让/引线）基于 PR #32 旧口径，个人版未运行也未按新行为全套改写，不作为本版通过记录。两组用例分别使用独立的临时内存库，不要共用已经改密或已有业务数据的面板：
 
 ```bash
 cd tests/e2e

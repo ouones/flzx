@@ -1,12 +1,12 @@
 import type { Node, TunnelForm } from "./types";
 
+import { normalizeListenIPLiteral } from "../forward/target-format.ts";
+
 export const createTunnelFormDefaults = (): TunnelForm => {
   return {
     name: "",
     type: 1,
     inNodeId: [],
-    flow: 1,
-    trafficRatio: 1.0,
     inIp: "",
     ipPreference: "",
     status: 1,
@@ -42,16 +42,18 @@ export const validateTunnelForm = (
     }
   }
 
-  if (form.flow !== undefined && form.flow !== 1 && form.flow !== 2) {
-    errors.flow = "请选择有效的流量计算方式";
-  }
+  const inIpLines = (form.inIp || "")
+    .split(/[\r\n,]+/)
+    .map((line) => line.trim())
+    .filter((line) => line);
 
-  if (
-    !Number.isFinite(form.trafficRatio) ||
-    form.trafficRatio < 0 ||
-    form.trafficRatio > 100
-  ) {
-    errors.trafficRatio = "流量倍率应在 0-100 之间";
+  for (const line of inIpLines) {
+    const parsed = normalizeListenIPLiteral(line);
+
+    if (!parsed.ok) {
+      errors.inIp = "入口IP只接受IPv4或IPv6地址，不支持域名或非法地址";
+      break;
+    }
   }
 
   return errors;

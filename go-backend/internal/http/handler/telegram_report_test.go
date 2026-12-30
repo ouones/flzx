@@ -19,7 +19,7 @@ func reportForm() telegramForm {
 	form := mockConfig()
 	form.DailyReport = &model.TelegramDailyReport{
 		Enabled: true, Time: "08:00", TimeZone: "Asia/Shanghai",
-		Users: true, Tunnels: true, Forwards: true, Limit: 5,
+		Tunnels: true, Forwards: true, Limit: 5,
 	}
 	return form
 }
@@ -27,13 +27,11 @@ func reportForm() telegramForm {
 func TestTelegramReportConfiguration(t *testing.T) {
 	h := loginFixture(t)
 	initial := tgAPI(t, h, "get", nil, 0).Data.DailyReport
-	if initial.Enabled || initial.Time != "08:00" || initial.TimeZone != "" || initial.Limit != 5 || !initial.Users || !initial.Tunnels || !initial.Forwards {
+	if initial.Enabled || initial.Time != "08:00" || initial.TimeZone != "" || initial.Limit != 5 || !initial.Tunnels || !initial.Forwards {
 		t.Fatalf("bad initial preferences: %+v", initial)
 	}
-	for _, role := range []int{-1, 1} {
-		if tgAPI(t, h, "test-report", map[string]int{"revision": 0}, role).Code != 403 {
-			t.Fatal("report test open to non-admin")
-		}
+	if tgAPI(t, h, "test-report", map[string]int{"revision": 0}, -1).Code != 403 {
+		t.Fatal("report test open without admin session")
 	}
 	for _, mutate := range []func(*model.TelegramDailyReport){
 		func(d *model.TelegramDailyReport) { d.Time = "8:00" },
@@ -90,37 +88,32 @@ func TestTelegramReportSnapshotAndScope(t *testing.T) {
 		return msg[0]
 	}
 	seed(&model.Tunnel{ID: 1, Name: "香港"})
-	seed(&model.Forward{ID: 1, Name: "主线", TunnelID: 1, UserID: 1, RawInFlow: 3 * mb, RawOutFlow: 2 * mb, InFlow: 10 * mb})
-	seed(&model.Forward{ID: 2, Name: "零流量", TunnelID: 1, UserID: 1})
-	seed(&model.StatisticsFlow{UserID: 1, CreatedTime: start.UnixMilli(), Flow: 2 * mb, TotalFlow: 100 * mb})
-	first := message()
-	if strings.Contains(first, "audit-admin") || strings.Contains(first, "用户用量") || !strings.Contains(first, "主线　5.00 MB") {
-		t.Fatalf("single admin: %s", first)
-	}
-	seed(&model.User{ID: 2, RoleID: 1, User: "Alice"})
-	seed(&model.Forward{ID: 3, Name: "备用", TunnelID: 1, UserID: 2, RawOutFlow: mb, Status: 0})
+	seed(&model.Forward{ID: 1, Name: "主线", TunnelID: 1, InFlow: 5 * mb})
+	seed(&model.Forward{ID: 2, Name: "零流量", TunnelID: 1})
+	seed(&model.Forward{ID: 3, Name: "备用", TunnelID: 1, InFlow: mb, Status: 0})
 	for hour, usage := range map[int]int64{-1: 900, 0: 6, 22: 7, 24: 20, 32: 1, 33: 200} {
-		seed(&model.StatisticsFlow{UserID: 2, CreatedTime: start.Add(time.Duration(hour) * time.Hour).UnixMilli(), Flow: usage * mb})
+		seed(&model.TrafficFlow{Scope: "global", ObjectID: 0, InFlow: usage * mb, OutFlow: 0,
+			Time: "00:00", CreatedTime: start.Add(time.Duration(hour) * time.Hour).UnixMilli()})
 	}
 	got := message()
-	for _, want := range []string{"📅 2026-12-25", "昨日用量　15.00 MB", "今日已用　21.00 MB", "昨日峰值　8.00 MB",
-		"00:00 - 01:00", "🥇 Alice　13.00 MB", "🥈 audit-admin　2.00 MB", "香港　6.00 MB", "① 主线 · audit-admin　5.00 MB", "② 备用 · Alice　1.00 MB"} {
+	for _, want := range []string{"📅 2026-12-25", "昨日用量　13.00 MB", "今日已用　21.00 MB", "昨日峰值　7.00 MB",
+		"22:00 - 23:00", "① 主线　5.00 MB", "② 备用　1.00 MB"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("missing %q: %s", want, got)
 		}
 	}
-	for _, unwanted := range []string{"零流量", "全站统计", "管理员个人", "用户总数", "累计原始流量", "UTC+", "🕗"} {
+	for _, unwanted := range []string{"零流量", "用户用量", "全站统计", "管理员个人", "用户总数", "累计原始流量", "UTC+", "🕗"} {
 		if strings.Contains(got, unwanted) {
 			t.Fatal("unwanted text", unwanted)
 		}
 	}
-	report.Users, report.Tunnels, report.Forwards = false, false, false
-	if msg := message(); strings.Contains(msg, "累计") || strings.Contains(msg, "排行") || !strings.Contains(msg, "15.00 MB") {
+	report.Tunnels, report.Forwards = false, false
+	if msg := message(); strings.Contains(msg, "累计") || strings.Contains(msg, "排行") || !strings.Contains(msg, "13.00 MB") {
 		t.Fatal(msg)
 	}
 	report.Forwards = true
 	for i := 0; i < 5; i++ {
-		seed(&model.Forward{Name: "其他", TunnelID: 1, UserID: 1, RawOutFlow: 3 * mb})
+		seed(&model.Forward{Name: "其他", TunnelID: 1, InFlow: 3 * mb})
 	}
 	if msg := message(); strings.Contains(msg, "备用") || strings.Count(msg, "其他") != 4 {
 		t.Fatal(msg)
@@ -187,10 +180,10 @@ func TestTelegramReportScheduledOnceAndTestIndependent(t *testing.T) {
 }
 
 func TestTelegramReportSplitting(t *testing.T) {
-	snapshot := repo.TelegramTraffic{HasRegularUsers: true}
+	snapshot := repo.TelegramTraffic{}
 	for i := 0; i < 100; i++ {
 		snapshot.Forwards = append(snapshot.Forwards, repo.TelegramRanking{
-			Name: fmt.Sprintf("id%03d\n%s", i, strings.Repeat("🌏", 105)), Owner: "user", Bytes: 1111,
+			Name: fmt.Sprintf("id%03d\n%s", i, strings.Repeat("🌏", 105)), Bytes: 1111,
 		})
 	}
 	pages := formatTelegramReport("FLZX", time.Now(), snapshot)
@@ -230,7 +223,7 @@ func TestTelegramReportLongDayAndLateActivation(t *testing.T) {
 	// Two distinct 01:00s and the first hour of the long day must all count.
 	start := time.Date(2026, 11, 1, 0, 0, 0, 0, loc)
 	for i := 0; i <= 25; i++ {
-		row := model.StatisticsFlow{UserID: 1, CreatedTime: start.Add(time.Duration(i) * time.Hour).UnixMilli(), Flow: 1}
+		row := model.TrafficFlow{Scope: "global", ObjectID: 0, InFlow: 1, OutFlow: 0, Time: "00:00", CreatedTime: start.Add(time.Duration(i) * time.Hour).UnixMilli()}
 		if err := h.repo.DB().Create(&row).Error; err != nil {
 			t.Fatal(err)
 		}

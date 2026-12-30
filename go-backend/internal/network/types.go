@@ -52,41 +52,37 @@ type Entry struct {
 }
 
 type Target struct {
-	Index            int    `json:"index"`
-	Count            int    `json:"count"`
-	Host             string `json:"host"`
-	Raw              string `json:"raw"`
-	IP               string `json:"ip"`
-	Port             int    `json:"port"`
-	Kind             string `json:"kind"`
-	NodeID           *int64 `json:"nodeId,omitempty"`
-	Managed          bool   `json:"managed,omitempty"`
-	ExternalNodeID   string `json:"externalNodeId,omitempty"`
-	CountryCode      string `json:"countryCode,omitempty"`
-	CountrySource    string `json:"countrySource,omitempty"`
-	CountryName      string `json:"countryName,omitempty"`
-	ResolutionSource string `json:"resolutionSource,omitempty"`
-	IXEntry          bool   `json:"ixEntry,omitempty"`
+	Index          int    `json:"index"`
+	Count          int    `json:"count"`
+	Host           string `json:"host"`
+	Raw            string `json:"raw"`
+	IP             string `json:"ip"`
+	Port           int    `json:"port"`
+	Kind           string `json:"kind"`
+	NodeID         *int64 `json:"nodeId,omitempty"`
+	Managed        bool   `json:"managed,omitempty"`
+	ExternalNodeID string `json:"externalNodeId,omitempty"`
+	CountryCode    string `json:"countryCode,omitempty"`
+	CountrySource  string `json:"countrySource,omitempty"`
+	CountryName    string `json:"countryName,omitempty"`
+	IXEntry        bool   `json:"ixEntry,omitempty"`
 }
 
 type Segment struct {
-	ID            string   `json:"id"`
-	ForwardID     int64    `json:"forwardId"`
-	ForwardName   string   `json:"forwardName"`
-	TunnelID      int64    `json:"tunnelId"`
-	TunnelName    string   `json:"tunnelName"`
-	UserID        int64    `json:"userId,omitempty"`
-	UserName      string   `json:"userName,omitempty"`
-	Strategy      string   `json:"strategy"`
-	Status        int      `json:"status"`
-	Paused        bool     `json:"paused"`
-	SavePending   bool     `json:"savePending,omitempty"`
-	Entry         Entry    `json:"entry"`
-	Target        Target   `json:"target"`
-	LinkState     string   `json:"linkState"`
-	ResolvedCount int      `json:"resolvedCount"`
-	Protocols     []string `json:"protocols"`
-	TCPSupported  bool     `json:"tcpSupported"`
+	ID           string   `json:"id"`
+	ForwardID    int64    `json:"forwardId"`
+	ForwardName  string   `json:"forwardName"`
+	TunnelID     int64    `json:"tunnelId"`
+	TunnelName   string   `json:"tunnelName"`
+	Strategy     string   `json:"strategy"`
+	Status       int      `json:"status"`
+	Paused       bool     `json:"paused"`
+	SavePending  bool     `json:"savePending,omitempty"`
+	Entry        Entry    `json:"entry"`
+	Target       Target   `json:"target"`
+	LinkState    string   `json:"linkState"`
+	Protocols    []string `json:"protocols"`
+	TCPSupported bool     `json:"tcpSupported"`
 }
 
 type Link struct {
@@ -109,13 +105,11 @@ type SegmentResult struct {
 }
 
 // Input is the data loaded inside one authorized read. The builder performs no
-// database access; DNS goes through Resolve so tests can supply fixed answers.
+// database access and never resolves forwarding targets.
 type Input struct {
-	Context   context.Context
-	ActorID   int64
-	ActorRole int
-	ScopeKey  string
-	Now       int64
+	Context  context.Context
+	ScopeKey string
+	Now      int64
 
 	Forwards     []Forward
 	Ports        map[int64][]EntryPort
@@ -124,18 +118,11 @@ type Input struct {
 	PortLinks    []PortLink
 	TargetLabels []TargetLabel
 
-	Resolve Resolver
-	// ResolveFor resolves a target name for one rule. When set it takes
-	// precedence over Resolve and lets the caller apply the rule owner's
-	// address validation and runtime resolution snapshot.
-	ResolveFor func(ctx context.Context, forwardID, ownerUserID int64, host string, port int) ([]string, error)
 	// ResolveLocation resolves an address flag. ownerNodeID is non-zero for a
 	// rule entry explicitly owned by that server; targets pass zero and only
 	// inherit a manual override when the address has one unambiguous owner.
 	ResolveLocation func(host string, ownerNodeID int64) GeoLocation
 }
-
-type Resolver func(ctx context.Context, host string, port int) ([]string, error)
 
 type GeoLocation struct {
 	CountryCode   string
@@ -144,20 +131,17 @@ type GeoLocation struct {
 }
 
 type Forward struct {
-	ID            int64
-	UserID        int64
-	UserName      string
-	Name          string
-	TunnelID      int64
-	TunnelName    string
-	RemoteAddr    string
-	Strategy      string
-	Status        int
-	PauseReason   string
-	PausePending  int
-	ResumePending int
-	Inx           int
-	SavePending   bool
+	ID           int64
+	Name         string
+	TunnelID     int64
+	TunnelName   string
+	RemoteAddr   string
+	Strategy     string
+	Status       int
+	PauseReason  string
+	PausePending int
+	Inx          int
+	SavePending  bool
 }
 
 type PortLink struct {

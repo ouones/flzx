@@ -16,8 +16,6 @@ func TestGetForwardRecordIncludesProxyProtocol(t *testing.T) {
 
 	now := time.Now().UnixMilli()
 	if err := r.DB().Create(&model.Forward{
-		UserID:        1,
-		UserName:      "admin",
 		Name:          "proxy-forward",
 		TunnelID:      1,
 		RemoteAddr:    "1.1.1.1:443",
@@ -52,8 +50,6 @@ func TestListForwardsByTunnelIncludesProxyProtocol(t *testing.T) {
 
 	now := time.Now().UnixMilli()
 	if err := r.DB().Create(&model.Forward{
-		UserID:        1,
-		UserName:      "admin",
 		Name:          "proxy-forward",
 		TunnelID:      7,
 		RemoteAddr:    "1.1.1.1:443",
@@ -86,7 +82,7 @@ func TestForwardRepositoryPersistsProxyProtocolReceiveAndSend(t *testing.T) {
 	defer r.Close()
 
 	now := time.Now().UnixMilli()
-	forwardID, err := r.CreateForwardTx(1, "admin", "proxy-protocol-forward", 2, "1.1.1.1:443", "fifo", now, 1, []int64{3}, 24000, "", 0, 1, 2)
+	forwardID, err := r.CreateForwardTx("proxy-protocol-forward", 2, "1.1.1.1:443", "fifo", now, 1, []int64{3}, 24000, "", 0, 1, 2)
 	if err != nil {
 		t.Fatalf("CreateForwardTx: %v", err)
 	}
@@ -131,8 +127,6 @@ func TestForwardRepositoryMapsLegacyProxyProtocolToSend(t *testing.T) {
 
 	now := time.Now().UnixMilli()
 	if err := r.DB().Create(&model.Forward{
-		UserID:        2,
-		UserName:      "user",
 		Name:          "legacy-proxy-protocol-forward",
 		TunnelID:      9,
 		RemoteAddr:    "1.1.1.1:443",

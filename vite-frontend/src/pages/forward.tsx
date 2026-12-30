@@ -1,4 +1,3 @@
-import type { UserPackageApiData } from "@/api";
 import type { Forward, Node, Tunnel } from "@/pages/forward/types";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -11,18 +10,10 @@ import {
   getForwardList,
   getNodeList,
   getTunnelList,
-  getUserPackage,
   setForwardTargetLabel,
-  userTunnel,
 } from "@/api";
 import { BatchActionResultModal } from "@/components/batch-action-result-modal";
 import { GeoAttribution } from "@/components/country";
-import { NetworkGlobe } from "@/components/globe/network-globe";
-import {
-  buildGlobeModel,
-  selectionMatchesForward,
-} from "@/components/globe/model";
-import { useGlobeSelection } from "@/components/globe/use-globe-selection";
 import {
   EmptyHint,
   PageHeader,
@@ -55,7 +46,6 @@ import { ForwardFormModal } from "@/pages/forward/forward-form-modal";
 import {
   ForwardCompactListView,
   ForwardGroupedListView,
-  ForwardQuotaBanner,
   ForwardTableView,
   getAddressCount,
 } from "@/pages/forward/forward-views";
@@ -84,7 +74,6 @@ import { Alert } from "@/shadcn-bridge/heroui/alert";
 import { Button } from "@/shadcn-bridge/heroui/button";
 import { Progress } from "@/shadcn-bridge/heroui/progress";
 import { saveOrder } from "@/utils/order-storage";
-import { getRoleId, getUserId } from "@/utils/session";
 import { MAX_RENDERED_SEGMENTS } from "@/lib/render-limit";
 
 // A revisit shows the last data at once and reloads in the background.
@@ -94,23 +83,6 @@ export default function ForwardPage() {
   const { t: tr } = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
-  const tokenUserId = getUserId();
-  const tokenRoleId = getRoleId();
-  const isAdmin = tokenRoleId === 0;
-  const [userQuota, setUserQuota] = useState<
-    UserPackageApiData["userInfo"] | null
-  >(null);
-
-  useEffect(() => {
-    if (isAdmin) return;
-    getUserPackage()
-      .then((res) => {
-        if (res.code === 0 && res.data?.userInfo) {
-          setUserQuota(res.data.userInfo);
-        }
-      })
-      .catch(() => {});
-  }, [isAdmin]);
 
   const [viewMode, setViewMode] = useLocalStorageState<
     "path" | "list" | "table"
@@ -122,31 +94,6 @@ export default function ForwardPage() {
     reload: reloadNetworkSnapshot,
     refreshSegment,
   } = useNetworkSnapshot();
-  const globeModel = useMemo(
-    () =>
-      buildGlobeModel({
-        servers: (networkSnapshot?.nodes ?? []).map((node) => ({
-          id: node.id,
-          name: node.name,
-          status: node.status,
-          countryCode: node.countryCode,
-          countrySource: node.countrySource,
-        })),
-        externalNodes: networkSnapshot?.externalNodes ?? [],
-        segments: networkSnapshot?.segments ?? [],
-        results: networkSnapshot?.results ?? {},
-      }),
-    [networkSnapshot],
-  );
-  const { globeSelection: activeGlobeSelection, setGlobeSelection } =
-    useGlobeSelection(globeModel, Boolean(networkSnapshot));
-  const globeForwardIds = useMemo(
-    () =>
-      activeGlobeSelection
-        ? selectionMatchesForward(globeModel, activeGlobeSelection)
-        : null,
-    [activeGlobeSelection, globeModel],
-  );
   const [loading, setLoading] = useState(true);
   const [forwards, setForwards] = useCachedState<Forward[]>(
     PAGE,
@@ -194,8 +141,7 @@ export default function ForwardPage() {
     (items: Forward[]) => {
       setForwards(items);
 
-      const currentUserId = getUserId();
-      const { order, fromDatabase } = buildForwardOrder(items, currentUserId);
+      const { order, fromDatabase } = buildForwardOrder(items);
 
       setForwardOrder(order);
 
@@ -256,22 +202,20 @@ export default function ForwardPage() {
       setLoading(lod);
       try {
         // One round trip: the lists don't depend on each other.
-        const [tunnelsRes, [allTunnelsRes, nodesRes]] = await Promise.all([
-          userTunnel(),
+        const [[allTunnelsRes, nodesRes]] = await Promise.all([
           Promise.allSettled([getTunnelList(), getNodeList()]),
           refreshForwardList(false, false),
         ]);
 
         if (requestId !== forwardLoadRequestSeq.current) return;
-        if (tunnelsRes.code === 0) {
-          setTunnels(tunnelsRes.data || []);
-        }
-
         if (
           allTunnelsRes.status === "fulfilled" &&
           allTunnelsRes.value.code === 0
         ) {
-          setAllTunnels((allTunnelsRes.value.data || []) as Tunnel[]);
+          const list = (allTunnelsRes.value.data || []) as Tunnel[];
+
+          setAllTunnels(list);
+          setTunnels(list);
         }
 
         if (nodesRes.status === "fulfilled" && nodesRes.value.code === 0) {
@@ -319,11 +263,8 @@ export default function ForwardPage() {
     toggleTunnelGroupCollapsed,
   } = useForwardGrouping({
     pageKey: PAGE,
-    isAdmin,
-    tokenUserId,
     forwards,
     forwardOrder,
-    allowedForwardIds: globeForwardIds,
     refreshForwardList,
   });
 
@@ -463,27 +404,19 @@ export default function ForwardPage() {
   );
   const limitedGroupedForwards = useMemo(() => {
     let remaining = MAX_RENDERED_SEGMENTS;
-    const groups = [];
+    const tunnels: typeof groupedForwards = [];
 
-    for (const group of groupedForwards) {
+    for (const tunnel of groupedForwards) {
       if (remaining <= 0) break;
-      const tunnels = [];
+      const items = tunnel.items.slice(0, remaining);
 
-      for (const tunnel of group.tunnels) {
-        if (remaining <= 0) break;
-        const items = tunnel.items.slice(0, remaining);
-
-        remaining -= items.length;
-        if (items.length > 0) {
-          tunnels.push({ ...tunnel, items });
-        }
-      }
-      if (tunnels.length > 0) {
-        groups.push({ ...group, tunnels });
+      remaining -= items.length;
+      if (items.length > 0) {
+        tunnels.push({ ...tunnel, items });
       }
     }
 
-    return groups;
+    return tunnels;
   }, [groupedForwards]);
   const hiddenForwardCount = Math.max(
     0,
@@ -506,11 +439,9 @@ export default function ForwardPage() {
     <ForwardGroupedListView
       collapsedTunnelGroups={sanitizedCollapsedTunnelGroups}
       groupedForwards={limitedGroupedForwards}
-      isAdmin={isAdmin}
       selectMode={selectMode}
       selectedIds={selectedIds}
       sensors={sensors}
-      tokenUserId={tokenUserId}
       onDragEnd={handleDragEnd}
       onOpenSheet={setSheetForwardId}
       onToggleGroupCollapsed={toggleTunnelGroupCollapsed}
@@ -613,13 +544,6 @@ export default function ForwardPage() {
     { snapshot: networkSnapshot, refreshSegment },
     <PageShell>
       <PageHeader primary={addAction} title={tr("转发规则")} />
-
-      {!isAdmin && userQuota && (
-        <ForwardQuotaBanner
-          forwardCount={forwards.length}
-          userQuota={userQuota}
-        />
-      )}
 
       {selectMode ? (
         <SelectionBar
@@ -735,15 +659,6 @@ export default function ForwardPage() {
         </div>
       )}
 
-      <NetworkGlobe
-        className="mb-3"
-        model={globeModel}
-        pageKey="forward"
-        scope={networkSnapshot?.scope}
-        selection={activeGlobeSelection}
-        onSelectionChange={setGlobeSelection}
-      />
-
       {forwards.length === 0 ? (
         <EmptyHint
           action={addAction}
@@ -751,19 +666,11 @@ export default function ForwardPage() {
         />
       ) : sortedForwards.length === 0 ? (
         <EmptyHint
-          action={
-            activeGlobeSelection
-              ? {
-                  key: "clear-globe",
-                  label: tr("清除地图条件"),
-                  onPress: () => setGlobeSelection(null),
-                }
-              : {
-                  key: "reset",
-                  label: tr("清空条件"),
-                  onPress: resetSearchParams,
-                }
-          }
+          action={{
+            key: "reset",
+            label: tr("清空条件"),
+            onPress: resetSearchParams,
+          }}
           text={tr("没有匹配的规则")}
         />
       ) : viewMode === "path" ? (
@@ -895,7 +802,7 @@ export default function ForwardPage() {
         setDeleteModalOpen={setDeleteModalOpen}
       />
 
-      {/* 规则流量清零确认模态框 */}
+      {/* 规则流量重置确认模态框 */}
       <ResetFlowModal
         confirmResetFlow={confirmResetFlow}
         forwardToResetFlow={forwardToResetFlow}

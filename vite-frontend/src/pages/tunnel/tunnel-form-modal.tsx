@@ -11,7 +11,6 @@ import {
   ModalFooter,
 } from "@/shadcn-bridge/heroui/modal";
 import { Chip } from "@/shadcn-bridge/heroui/chip";
-import { Divider } from "@/shadcn-bridge/heroui/divider";
 import { Accordion, AccordionItem } from "@/shadcn-bridge/heroui/accordion";
 import { ChainTunnel, Node, TunnelForm } from "@/pages/tunnel/types";
 
@@ -85,58 +84,6 @@ export function TunnelFormModal({
                   }
                 />
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <Select
-                    errorMessage={errors.flow}
-                    isInvalid={!!errors.flow}
-                    label="流量计算"
-                    placeholder="请选择流量计算方式"
-                    selectedKeys={[String(form.flow === 2 ? 2 : 1)]}
-                    variant="bordered"
-                    onSelectionChange={(keys) => {
-                      const selectedKey = Array.from(keys)[0] as string;
-
-                      if (selectedKey) {
-                        setForm((prev) => ({
-                          ...prev,
-                          flow: parseInt(selectedKey, 10) === 2 ? 2 : 1,
-                        }));
-                      }
-                    }}
-                  >
-                    <SelectItem key="1">单向计算（1x）</SelectItem>
-                    <SelectItem key="2">双向计算（2x）</SelectItem>
-                  </Select>
-
-                  <Input
-                    endContent={
-                      <span className="pointer-events-none text-xs text-default-400">
-                        x
-                      </span>
-                    }
-                    errorMessage={errors.trafficRatio}
-                    isInvalid={!!errors.trafficRatio}
-                    label="流量倍率"
-                    max={100}
-                    min={0}
-                    placeholder="1.0"
-                    step="0.1"
-                    type="number"
-                    value={String(form.trafficRatio ?? 1)}
-                    variant="bordered"
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      const parsed = raw === "" ? 0 : Number.parseFloat(raw);
-
-                      setForm((prev) => ({
-                        ...prev,
-                        trafficRatio: Number.isFinite(parsed) ? parsed : 0,
-                      }));
-                    }}
-                  />
-                </div>
-
-                <Divider />
                 <h3 className="text-lg font-semibold">入口配置</h3>
 
                 <div className="space-y-2">
@@ -203,13 +150,13 @@ export function TunnelFormModal({
                   >
                     <div className="space-y-4 pb-2">
                       <Textarea
-                        description="入口IP由系统自动从入口服务器采集，无需手动填写。支持多个IP，每行一个地址，留空则使用入口服务器IP"
+                        description="入口IP由系统自动从所选入口服务器的 IPv4/IPv6 地址采集，无需手动填写。每行一个地址，仅接受 IPv4 或 IPv6，不支持域名；留空则使用入口服务器地址"
                         errorMessage={errors.inIp}
                         isInvalid={!!errors.inIp}
                         label="入口IP"
                         maxRows={5}
                         minRows={3}
-                        placeholder="一行一个IP地址或域名，例如:&#10;192.168.1.100&#10;example.com"
+                        placeholder="一行一个IPv4或IPv6地址，例如:&#10;192.0.2.10&#10;2001:db8::10"
                         value={form.inIp}
                         variant="bordered"
                         onChange={(e) =>

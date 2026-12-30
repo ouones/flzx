@@ -256,10 +256,12 @@ export function ImportModal({
           {importFormat === "flzx" ? (
             <>
               <p className="text-small text-default-500">
-                格式：目标地址|规则名称|入口端口，每行一个，入口端口留空将自动分配可用端口
+                格式：目标地址|规则名称|入口端口，每行一个（目标如 192.0.2.1:443
+                或 [2001:db8::1]:443），入口端口留空将自动分配可用端口
               </p>
               <p className="text-small text-default-400">
-                目标地址支持单个地址(如：example.com:8080)或多个地址用逗号分隔(如：3.3.3.3:3,4.4.4.4:4)
+                目标地址仅支持带端口的 IPv4 或 IPv6，如 192.0.2.1:443 或
+                [2001:db8::1]:443，多个地址用逗号分隔
               </p>
             </>
           ) : (
@@ -268,7 +270,8 @@ export function ImportModal({
                 ny格式：JSON对象，支持多个目标地址（负载均衡），按所选隧道导入
               </p>
               <p className="text-small text-default-400">
-                格式：&#123;&quot;dest&quot;:[&quot;地址:端口&quot;],&quot;listen_port&quot;:端口,&quot;name&quot;:&quot;名称&quot;&#125;（listen_port可省略，自动分配端口）
+                格式：&#123;&quot;dest&quot;:[&quot;IPv4:端口&quot; 或
+                &quot;[IPv6]:端口&quot;],&quot;listen_port&quot;:端口,&quot;name&quot;:&quot;名称&quot;&#125;（listen_port可省略，自动分配端口）
               </p>
             </>
           )}
@@ -337,8 +340,8 @@ export function ImportModal({
               minRows={8}
               placeholder={
                 importFormat === "flzx"
-                  ? "请输入要导入的规则数据，格式：目标地址|规则名称|入口端口"
-                  : '请输入ny格式数据，每行一个JSON对象，如：{"dest":["1.2.3.4:80"],"listen_port":8080,"name":"规则1"}；listen_port可省略自动分配'
+                  ? "请输入要导入的规则数据，格式：目标地址|规则名称|入口端口，如 192.0.2.1:443|规则1|8080"
+                  : '请输入ny格式数据，每行一个JSON对象，如：{"dest":["192.0.2.1:443","[2001:db8::1]:443"],"listen_port":8080,"name":"规则1"}；listen_port可省略自动分配'
               }
               value={importData}
               variant="flat"

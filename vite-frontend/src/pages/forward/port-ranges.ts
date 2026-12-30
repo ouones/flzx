@@ -1,13 +1,12 @@
-import type { PortRange, UserTunnelApiItem } from "@/api/types";
+import type { PortRange } from "@/api/types";
 
-type PortSummary = Pick<
-  UserTunnelApiItem,
-  | "portRanges"
-  | "portRangeMin"
-  | "portRangeMax"
-  | "inNodePortSta"
-  | "inNodePortEnd"
->;
+type PortSummary = {
+  portRanges?: PortRange[];
+  portRangeMin?: number;
+  portRangeMax?: number;
+  inNodePortSta?: number;
+  inNodePortEnd?: number;
+};
 
 export function tunnelPortRanges(tunnel?: PortSummary): PortRange[] | null {
   if (Array.isArray(tunnel?.portRanges)) return tunnel.portRanges;

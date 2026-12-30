@@ -108,18 +108,18 @@ export function ResetFlowModal({
         {(onClose) => (
           <>
             <ModalHeader className="flex flex-col gap-1">
-              <h2 className="text-lg font-bold text-secondary">确认流量清零</h2>
+              <h2 className="text-lg font-bold text-secondary">确认重置流量</h2>
             </ModalHeader>
             <ModalBody>
               <p className="text-default-600">
-                确定要清零规则{" "}
+                确定要重置规则{" "}
                 <span className="font-semibold text-foreground">
                   &quot;{forwardToResetFlow?.name}&quot;
                 </span>{" "}
-                当前显示的上传和下载流量吗？
+                的累计真实上传和下载流量吗？
               </p>
               <p className="text-small text-default-500 mt-2">
-                此操作不可撤销，只清零这条规则显示的流量。
+                只从重置点重新累计该规则，历史趋势保留，不改变规则启停，也不影响服务器、隧道和其他规则。
               </p>
             </ModalBody>
             <ModalFooter>
@@ -135,7 +135,7 @@ export function ResetFlowModal({
                 isLoading={resetFlowLoading}
                 onPress={confirmResetFlow}
               >
-                清零
+                重置
               </Button>
             </ModalFooter>
           </>

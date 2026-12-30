@@ -2,22 +2,14 @@ import { loadStoredOrder } from "../../utils/order-storage.ts";
 
 export interface ForwardOrderItem {
   id: number;
-  userId?: number;
   inx?: number;
 }
 
 export const FORWARD_ORDER_KEY = "forward-order";
 
-export const getUserScopedForwards = <T extends ForwardOrderItem>(
+export const scopedForwards = <T extends ForwardOrderItem>(
   forwards: T[],
-  currentUserId: number | null,
-): T[] => {
-  if (currentUserId === null) {
-    return forwards;
-  }
-
-  return forwards.filter((item) => item.userId === currentUserId);
-};
+): T[] => forwards;
 
 export const sortForwardsWithFallbackOrder = <T extends ForwardOrderItem>(
   forwards: readonly T[],
@@ -69,9 +61,8 @@ export const sortForwardsWithFallbackOrder = <T extends ForwardOrderItem>(
 
 export const buildForwardOrder = <T extends ForwardOrderItem>(
   forwards: T[],
-  currentUserId: number | null,
 ): { order: number[]; fromDatabase: boolean } => {
-  const userForwards = getUserScopedForwards(forwards, currentUserId);
+  const userForwards = scopedForwards(forwards);
 
   const hasDbOrdering = userForwards.some(
     (item) => item.inx !== undefined && item.inx !== 0,
@@ -186,11 +177,9 @@ export const planForwardMove = (
   // Old all-zero lists can have a local order different from the database's
   // id tie-break. Persist that order on the first drag for these owners only.
   if (ordered.every((item) => !item.inx)) {
-    const owners = new Set([...changed].map((id) => byId.get(id)?.userId));
-    const scoped = order.filter((id) => owners.has(byId.get(id)?.userId));
-    const byDatabase = [...scoped].sort((a, b) => a - b);
+    const byDatabase = [...order].sort((a, b) => a - b);
 
-    scoped.forEach((id, i) => {
+    order.forEach((id, i) => {
       if (id !== byDatabase[i]) changed.add(id);
     });
   }

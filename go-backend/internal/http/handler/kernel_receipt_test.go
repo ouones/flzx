@@ -33,18 +33,9 @@ func checkReceiptLedger(t *testing.T, h *Handler, in, out int64) {
 	t.Helper()
 	db := h.repo.DB()
 	var f model.Forward
-	var u model.User
-	var g model.UserTunnel
 	mustWriteFixture(t, db.First(&f, 31).Error)
-	mustWriteFixture(t, db.First(&u, 2).Error)
-	mustWriteFixture(t, db.First(&g, 51).Error)
-	for name, pair := range map[string][2]int64{
-		"raw": {f.RawInFlow, f.RawOutFlow}, "forward": {f.InFlow, f.OutFlow},
-		"user": {u.InFlow, u.OutFlow}, "grant": {g.InFlow, g.OutFlow},
-	} {
-		if pair != [2]int64{in, out} {
-			t.Errorf("%s: got %v want [%d %d]", name, pair, in, out)
-		}
+	if f.InFlow != in || f.OutFlow != out {
+		t.Errorf("forward: got [%d %d] want [%d %d]", f.InFlow, f.OutFlow, in, out)
 	}
 }
 
@@ -146,8 +137,7 @@ func TestKernelPriorReceiptCannotConfirmNewerMigration(t *testing.T) {
 	})
 	r := a.h.repo
 	a.h.applyRealmCounters(1, "old", receiptPair("old", 1024, 512), time.Now())
-	bound := model.PendingForwardCleanup{NodeID: 1, ForwardID: 31, PreviousUserID: 2,
-		PreviousUserTunnelID: 51, PreviousTunnelID: 10, PreviousTunnelFlow: 1, PreviousTrafficRatio: 1}
+	bound := model.PendingForwardCleanup{NodeID: 1, ForwardID: 31, PreviousTunnelID: 10}
 	mustWriteFixture(t, r.DB().Create(&bound).Error)
 	k, err := r.GetNodeKernelByType(1, "realm")
 	mustWriteFixture(t, err)
@@ -297,11 +287,9 @@ func seedRestartableDeleteDB(t *testing.T, dbPath string, ratio float64, flow in
 		&model.Node{ID: 1, Name: "relay", Secret: "restart-node-secret", ServerIP: "127.0.0.1", Port: "30000-30010", Status: 1},
 		&model.Node{ID: 2, Name: "other", Secret: "other-node-secret", ServerIP: "127.0.0.2", Port: "30000-30010", Status: 1},
 		&model.NodeKernel{NodeID: 1, KernelType: kernel.TypeRealm, Version: kernel.RealmVersion, Status: kernelStatusRunning, Enabled: 1},
-		&model.Tunnel{ID: 10, Name: "line", Type: 1, TrafficRatio: ratio, Flow: flow, Status: 1},
+		&model.Tunnel{ID: 10, Name: "line", Type: 1, Status: 1},
 		&model.ChainTunnel{TunnelID: 10, ChainType: "1", NodeID: 1},
-		&model.User{ID: 2, User: "review", Pwd: "unused", RoleID: 1, Status: 1},
-		&model.UserTunnel{ID: 51, UserID: 2, TunnelID: 10, Status: 1},
-		&model.Forward{ID: 31, UserID: 2, UserName: "review", Name: "rule", TunnelID: 10, RemoteAddr: "192.0.2.1:80", Strategy: "round", Status: 1},
+		&model.Forward{ID: 31, Name: "rule", TunnelID: 10, RemoteAddr: "192.0.2.1:80", Strategy: "round", Status: 1},
 		&model.ForwardPort{ForwardID: 31, NodeID: 1, Port: 30001},
 	} {
 		mustWriteFixture(t, r.DB().Create(row).Error)
@@ -350,17 +338,6 @@ func TestDeleteForwardNormalAndFaultRecoveryAccountExactlyOnce(t *testing.T) {
 		}, time.Now().UnixMilli()))
 
 		r := a.h.repo
-		db := r.DB()
-		var u model.User
-		var g model.UserTunnel
-		mustWriteFixture(t, db.First(&u, 2).Error)
-		mustWriteFixture(t, db.First(&g, 51).Error)
-		if u.InFlow != 8192 || u.OutFlow != 4096 || u.InFlow+u.OutFlow != 12288 {
-			t.Fatalf("user ledger = (%d, %d) total=%d, want (8192, 4096) total=12288", u.InFlow, u.OutFlow, u.InFlow+u.OutFlow)
-		}
-		if g.InFlow != 8192 || g.OutFlow != 4096 || g.InFlow+g.OutFlow != 12288 {
-			t.Fatalf("grant ledger = (%d, %d) total=%d, want (8192, 4096) total=12288", g.InFlow, g.OutFlow, g.InFlow+g.OutFlow)
-		}
 		for _, table := range []string{"forward", "forward_port", "nft_counter_state", "pending_forward_cleanup", "pending_kernel_settlement"} {
 			if count := mustQueryInt(t, r, "SELECT count(*) FROM "+table); count != 0 {
 				t.Errorf("%s rows=%d, want 0", table, count)
@@ -443,15 +420,10 @@ func TestDeleteForwardNormalAndFaultRecoveryAccountExactlyOnce(t *testing.T) {
 		a2, _, _ := attachMockNodeOnRepo(t, r2, 1, "restart-node-secret", reply)
 		mustWriteFixture(t, a2.h.flushForwardCleanups(1))
 
-		var u model.User
-		var g model.UserTunnel
-		mustWriteFixture(t, r2.DB().First(&u, 2).Error)
-		mustWriteFixture(t, r2.DB().First(&g, 51).Error)
-		if u.InFlow != 8192 || u.OutFlow != 4096 || u.InFlow+u.OutFlow != 12288 {
-			t.Fatalf("user ledger = (%d, %d) total=%d, want (8192, 4096) total=12288", u.InFlow, u.OutFlow, u.InFlow+u.OutFlow)
-		}
-		if g.InFlow != 8192 || g.OutFlow != 4096 || g.InFlow+g.OutFlow != 12288 {
-			t.Fatalf("grant ledger = (%d, %d) total=%d, want (8192, 4096) total=12288", g.InFlow, g.OutFlow, g.InFlow+g.OutFlow)
+		var tun model.Tunnel
+		mustWriteFixture(t, r2.DB().First(&tun, 10).Error)
+		if tun.InFlow != 8192 || tun.OutFlow != 4096 {
+			t.Fatalf("tunnel ledger = (%d, %d), want (8192, 4096)", tun.InFlow, tun.OutFlow)
 		}
 		for _, table := range []string{"forward", "forward_port", "nft_counter_state", "pending_forward_cleanup", "pending_kernel_settlement"} {
 			if count := mustQueryInt(t, r2, "SELECT count(*) FROM "+table); count != 0 {
@@ -549,11 +521,11 @@ func TestDeleteForwardNormalAndFaultRecoveryAccountExactlyOnce(t *testing.T) {
 			if got := mustQueryInt(t, r1, "SELECT count(*) FROM forward"); got != 0 {
 				t.Fatalf("forward still exists: %d", got)
 			}
-			if got := mustQueryInt(t, r1, "SELECT count(*) FROM pending_forward_cleanup WHERE node_id = 1 AND forward_id = 31 AND previous_user_id = 2 AND previous_user_tunnel_id = 51"); got != 1 {
+			if got := mustQueryInt(t, r1, "SELECT count(*) FROM pending_forward_cleanup WHERE node_id = 1 AND forward_id = 31 AND previous_tunnel_id = 10"); got != 1 {
 				t.Fatalf("expected 1 preserved ownership row in pending_forward_cleanup, got %d", got)
 			}
 			// Mutate tunnel tariff after delete to ensure settlement uses original parameters.
-			mustWriteFixture(t, r1.DB().Exec("UPDATE tunnel SET traffic_ratio = 5, flow = 2 WHERE id = 10").Error)
+			mustWriteFixture(t, r1.DB().Model(&model.Tunnel{}).Where("id = 10").Update("name", "renamed").Error)
 			// Simulate panel restart before recovery.
 			mustWriteFixture(t, r1.Close())
 
@@ -566,10 +538,10 @@ func TestDeleteForwardNormalAndFaultRecoveryAccountExactlyOnce(t *testing.T) {
 
 			// 3. Node ownership isolation: another node cannot bill node 1's deleted forward.
 			a2.h.applyRealmCounters(2, "forged-table", receiptPair("forged-rule", 8192, 4096), time.Now())
-			var uCheck model.User
-			mustWriteFixture(t, r2.DB().First(&uCheck, 2).Error)
-			if uCheck.InFlow != 0 || uCheck.OutFlow != 0 {
-				t.Fatalf("node 2 forged billing for node 1 deleted forward: %+v", uCheck)
+			var tunCheck model.Tunnel
+			mustWriteFixture(t, r2.DB().First(&tunCheck, 10).Error)
+			if tunCheck.InFlow != 0 || tunCheck.OutFlow != 0 {
+				t.Fatalf("node 2 forged billing for node 1 deleted forward: %+v", tunCheck)
 			}
 
 			// 4. Recovery with lost ACK on deleteID: ledger commits once, pending cleanup stays until ACK succeeds.
@@ -598,15 +570,10 @@ func TestDeleteForwardNormalAndFaultRecoveryAccountExactlyOnce(t *testing.T) {
 				ReceiptID: deleteID, Epoch: "table-1", Flushed: receiptPair("rule-1", 8192, 4096),
 			}, time.Now().UnixMilli()))
 
-			var u model.User
-			var g model.UserTunnel
-			mustWriteFixture(t, r3.DB().First(&u, 2).Error)
-			mustWriteFixture(t, r3.DB().First(&g, 51).Error)
-			if u.InFlow != 8192 || u.OutFlow != 4096 || u.InFlow+u.OutFlow != 12288 {
-				t.Fatalf("user ledger = (%d, %d) total=%d, want (8192, 4096) total=12288", u.InFlow, u.OutFlow, u.InFlow+u.OutFlow)
-			}
-			if g.InFlow != 8192 || g.OutFlow != 4096 || g.InFlow+g.OutFlow != 12288 {
-				t.Fatalf("grant ledger = (%d, %d) total=%d, want (8192, 4096) total=12288", g.InFlow, g.OutFlow, g.InFlow+g.OutFlow)
+			var tun model.Tunnel
+			mustWriteFixture(t, r3.DB().First(&tun, 10).Error)
+			if tun.InFlow != 8192 || tun.OutFlow != 4096 {
+				t.Fatalf("tunnel ledger = (%d, %d), want (8192, 4096)", tun.InFlow, tun.OutFlow)
 			}
 			if deleteAckCalls.Load() != 2 {
 				t.Fatalf("expected 2 delete ACK attempts (1 lost + 1 ok), got %d", deleteAckCalls.Load())
@@ -681,8 +648,7 @@ func TestKernelPriorReceiptAcceptedWhileNewConfigWithheld(t *testing.T) {
 		})
 		r := a.h.repo
 		mustWriteFixture(t, r.DB().Create(&model.Forward{
-			ID: 32, UserID: 2, UserName: "review", Name: "new-port", TunnelID: 10, RemoteAddr: "192.0.2.2:80", Strategy: "round", Status: 1,
-		}).Error)
+			ID: 32, Name: "new-port", TunnelID: 10, RemoteAddr: "192.0.2.2:80", Strategy: "round", Status: 1}).Error)
 		mustWriteFixture(t, r.DB().Create(&model.ForwardPort{ForwardID: 32, NodeID: 1, Port: 30002}).Error)
 		a.h.applyRealmCounters(1, "old", receiptPair("old", 1024, 512), time.Now())
 		k, err := r.GetNodeKernelByType(1, "realm")
@@ -701,16 +667,14 @@ func TestKernelPriorReceiptAcceptedWhileNewConfigWithheld(t *testing.T) {
 		a.h.applyRealmCounters(1, "new", []agentKernelCounter{f32In, f32Out}, time.Now())
 
 		var f32 model.Forward
-		var u model.User
-		var g model.UserTunnel
+		var tun model.Tunnel
 		mustWriteFixture(t, r.DB().First(&f32, 32).Error)
-		mustWriteFixture(t, r.DB().First(&u, 2).Error)
-		mustWriteFixture(t, r.DB().First(&g, 51).Error)
+		mustWriteFixture(t, r.DB().First(&tun, 10).Error)
 		if f32.InFlow != 8192 || f32.OutFlow != 4096 {
 			t.Fatalf("new forward first interval = (%d, %d), want (8192, 4096)", f32.InFlow, f32.OutFlow)
 		}
-		if u.InFlow != 7168+8192 || u.OutFlow != 3584+4096 || g.InFlow != 7168+8192 || g.OutFlow != 3584+4096 {
-			t.Fatalf("unexpected total ledger user=(%d,%d) grant=(%d,%d)", u.InFlow, u.OutFlow, g.InFlow, g.OutFlow)
+		if tun.InFlow != 7168+8192 || tun.OutFlow != 3584+4096 {
+			t.Fatalf("unexpected total ledger tunnel=(%d,%d)", tun.InFlow, tun.OutFlow)
 		}
 	})
 
@@ -765,9 +729,7 @@ func TestKernelPriorReceiptAcceptedWhileNewConfigWithheld(t *testing.T) {
 		r := a.h.repo
 		a.h.applyRealmCounters(1, "old", receiptPair("old", 1024, 512), time.Now())
 		bound := model.PendingForwardCleanup{
-			NodeID: 1, ForwardID: 31, PreviousUserID: 2,
-			PreviousUserTunnelID: 51, PreviousTunnelID: 10, PreviousTunnelFlow: 1, PreviousTrafficRatio: 1,
-		}
+			NodeID: 1, ForwardID: 31, PreviousTunnelID: 10}
 		mustWriteFixture(t, r.DB().Create(&bound).Error)
 		k, err := r.GetNodeKernelByType(1, "realm")
 		mustWriteFixture(t, err)

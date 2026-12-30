@@ -17,7 +17,6 @@ export interface ForwardFilterModalProps {
   resetSearchParams: () => void;
   searchParams: {
     name: string;
-    userId: string;
     tunnelId: string;
     inPort: string;
     remoteAddr: string;
@@ -26,7 +25,6 @@ export interface ForwardFilterModalProps {
   setSearchParams: Dispatch<
     SetStateAction<{
       name: string;
-      userId: string;
       tunnelId: string;
       inPort: string;
       remoteAddr: string;
@@ -100,7 +98,7 @@ export function ForwardFilterModal({
 
                 <Input
                   label="目标地址或端口 (模糊)"
-                  placeholder="请输入目标IP、域名或端口"
+                  placeholder="请输入目标 IP 或端口"
                   value={searchParams.remoteAddr}
                   variant="bordered"
                   onChange={(e) =>

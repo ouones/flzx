@@ -28,9 +28,8 @@ func (h *Handler) accountForwardCounterSamplesOrdered(nodeID int64, samples []fo
 		log.Printf("counter accounting failed node_id=%d err=%v", nodeID, err)
 		return
 	}
-	if applied {
-		h.enforceFlowUploadBatch(nodeID, batch)
-	}
+	_ = applied
+	_ = batch
 }
 
 // accountRealmCounters commits counter deltas to the database without running
@@ -56,9 +55,7 @@ func (h *Handler) accountRealmCounters(nodeID int64, epoch string, counters []ag
 // applyRealmCounters credits realm forwards with the traffic the agent
 // counted on their ports, the same way nftables forwards are accounted.
 func (h *Handler) applyRealmCounters(nodeID int64, epoch string, counters []agentKernelCounter, now time.Time) {
-	if batch, applied := h.accountRealmCounters(nodeID, epoch, counters, now); applied {
-		h.enforceFlowUploadBatch(nodeID, batch)
-	}
+	_, _ = h.accountRealmCounters(nodeID, epoch, counters, now)
 }
 
 func (h *Handler) syncForwardServices(forward *forwardRecord) error {

@@ -11,7 +11,7 @@ import {
   normalizeLatencyResultExpiry,
   normalizeSnapshotExpiry,
 } from "@/pages/forward/latency-result";
-import { getRoleId, getUserId, SESSION_UPDATED_EVENT } from "@/utils/session";
+import { getUserId, SESSION_UPDATED_EVENT } from "@/utils/session";
 
 export const NETWORK_SNAPSHOT_POLL_MS = 10_000;
 
@@ -35,7 +35,7 @@ let pollTimer: ReturnType<typeof setTimeout> | null = null;
 let expiryTimer: ReturnType<typeof setTimeout> | null = null;
 
 function currentUserKey(): string {
-  return `${getUserId() ?? ""}:${getRoleId() ?? ""}`;
+  return `${getUserId() ?? ""}`;
 }
 
 function isPageVisible(): boolean {

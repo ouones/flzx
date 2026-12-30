@@ -20,8 +20,6 @@ import { writeLoginSession } from "@/utils/session";
  */
 export const IS_DEMO = import.meta.env.VITE_DEMO === "true";
 
-export type DemoRole = "admin" | "user";
-
 type Entry = {
   key: string;
   res: { code: number; msg: string; data?: unknown };
@@ -31,17 +29,10 @@ type Fixtures = {
   admin: Record<string, Entry[]>;
 };
 
-export function getDemoRole(): DemoRole {
-  return localStorage.getItem("flzx-demo-role") === "user" ? "user" : "admin";
-}
-export function switchDemoRole(role: DemoRole) {
-  localStorage.setItem("flzx-demo-role", role);
-  // Demo uses HashRouter: move to the role's home route and reload to reset caches.
-  window.location.hash = "#/dashboard";
-  window.location.reload();
-}
-
-function buildDemoStatisticsFlows(role: DemoRole) {
+function buildDemoStatisticsFlows(totals?: {
+  inFlow: number;
+  outFlow: number;
+}) {
   const now = new Date();
   const currentHour = new Date(
     now.getFullYear(),
@@ -52,34 +43,93 @@ function buildDemoStatisticsFlows(role: DemoRole) {
     0,
     0,
   );
-  const scale = role === "admin" ? 1 : 0.25;
-  const userId = role === "admin" ? 0 : 2;
-  let running = role === "admin" ? 210 * 1024 ** 3 : 48 * 1024 ** 3;
-
-  return Array.from({ length: 24 }, (_, idx) => {
-    const slot = new Date(currentHour.getTime() - (23 - idx) * 3600_000);
+  const baseIn = 60 * 1024 ** 3;
+  const baseOut = 110 * 1024 ** 3;
+  const targetIn = totals?.inFlow ?? baseIn;
+  const targetOut = totals?.outFlow ?? baseOut;
+  const waves = Array.from({ length: 24 }, (_, idx) => {
     const wave = 0.35 + 0.65 * Math.sin(((idx + 4) / 24) * Math.PI * 2) ** 2;
-    const flow = Math.round(
-      (280 + 960 * wave + ((idx * 137) % 190)) * 1024 * 1024 * scale,
-    );
 
-    running += flow;
+    return 280 + 960 * wave + ((idx * 137) % 190);
+  });
+  const weightSum = waves.reduce((sum, weight) => sum + weight, 0);
+
+  return waves.map((weight, idx) => {
+    const slot = new Date(currentHour.getTime() - (23 - idx) * 3600_000);
+    const inFlow = Math.round((targetIn * weight) / weightSum);
+    const outFlow = Math.round((targetOut * weight) / weightSum);
 
     return {
       id: idx + 1,
-      userId,
-      flow,
-      totalFlow: running,
+      flow: inFlow + outFlow,
+      inFlow,
+      outFlow,
       time: `${String(slot.getHours()).padStart(2, "0")}:00`,
       timestamp: slot.getTime(),
     };
   });
 }
 
-/**
- * Writes report success without a stored result; the first word of the
- * last path segment tells them apart ("latest-results" is a read).
- */
+function demoTrafficTotals(
+  book: Record<string, Entry[]>,
+  scope?: string,
+  id?: number,
+): { inFlow: number; outFlow: number } {
+  const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
+    id: number;
+    tunnelId?: number;
+    inFlow?: number;
+    outFlow?: number;
+  }>;
+  const tunnels = (book["tunnel/list"]?.[0]?.res.data ?? []) as Array<{
+    id: number;
+    inNodeId?: Array<{ nodeId: number }>;
+  }>;
+  const visible = forwards;
+
+  if (scope === "forward") {
+    const row = visible.find((f) => f.id === id);
+
+    return { inFlow: row?.inFlow ?? 0, outFlow: row?.outFlow ?? 0 };
+  }
+  if (scope === "tunnel") {
+    return visible
+      .filter((f) => f.tunnelId === id)
+      .reduce(
+        (acc, f) => ({
+          inFlow: acc.inFlow + (f.inFlow ?? 0),
+          outFlow: acc.outFlow + (f.outFlow ?? 0),
+        }),
+        { inFlow: 0, outFlow: 0 },
+      );
+  }
+  if (scope === "node") {
+    const tunnelIds = new Set(
+      tunnels
+        .filter((t) => (t.inNodeId ?? []).some((n) => n.nodeId === id))
+        .map((t) => t.id),
+    );
+
+    return visible
+      .filter((f) => tunnelIds.has(f.tunnelId ?? 0))
+      .reduce(
+        (acc, f) => ({
+          inFlow: acc.inFlow + (f.inFlow ?? 0),
+          outFlow: acc.outFlow + (f.outFlow ?? 0),
+        }),
+        { inFlow: 0, outFlow: 0 },
+      );
+  }
+
+  return visible.reduce(
+    (acc, f) => ({
+      inFlow: acc.inFlow + (f.inFlow ?? 0),
+      outFlow: acc.outFlow + (f.outFlow ?? 0),
+    }),
+    { inFlow: 0, outFlow: 0 },
+  );
+}
+
 const WRITE_WORDS = new Set(
   "create save update delete remove assign reset toggle import install control regenerate pause resume redeploy batch force run refresh split rollback test dismiss restore export reconcile clear login register finish begin verify".split(
     " ",
@@ -157,31 +207,52 @@ let demoForwardTargetLabels: DemoForwardTargetLabel[] = [];
 function normalizeDemoTarget(
   raw: string,
 ): { host: string; port: number } | null {
-  const match = /^\s*\[?([^\]]+)\]?:(\d+)\s*$/.exec(raw.trim());
+  const trimmed = raw.trim();
+  const bracketed = /^\[([^\]]+)\]:(\d+)$/.exec(trimmed);
+  const plain = /^([^:]+):(\d+)$/.exec(trimmed);
 
-  if (!match) return null;
-  const host = match[1]
-    .trim()
-    .replace(/^\[|\]$/g, "")
-    .toLowerCase();
-  const port = Number(match[2]);
+  if (!bracketed && !plain) return null;
+  const rawHost = (bracketed ?? plain)![1];
+  const port = Number((bracketed ?? plain)![2]);
 
-  return host && port > 0 && port <= 65535 ? { host, port } : null;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  if (bracketed) {
+    try {
+      const canonical = new URL(`http://[${rawHost}]`).hostname;
+
+      if (!canonical.startsWith("[")) return null;
+      const host = canonical.slice(1, -1).toLowerCase();
+
+      return host.includes(":") ? { host, port } : null;
+    } catch {
+      return null;
+    }
+  }
+  const octets = rawHost.split(".");
+
+  if (
+    octets.length !== 4 ||
+    !octets.every(
+      (part) =>
+        /^\d{1,3}$/.test(part) &&
+        (part.length === 1 || !part.startsWith("0")) &&
+        Number(part) <= 255,
+    )
+  ) {
+    return null;
+  }
+
+  return { host: rawHost, port };
 }
 
 function formatDemoTargetHostPort(host: string, port: number): string {
   return host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`;
 }
 
-function buildDemoNetworkSnapshot(
-  role: DemoRole,
-  book: Record<string, Entry[]>,
-) {
+function buildDemoNetworkSnapshot(book: Record<string, Entry[]>) {
   const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
     id: number;
     name: string;
-    userId?: number;
-    userName?: string;
     tunnelId: number;
     tunnelName?: string;
     inIp?: string;
@@ -208,46 +279,43 @@ function buildDemoNetworkSnapshot(
     countryCode?: string;
     countrySource?: string;
   }>;
-  const visibleForwards =
-    role === "user" ? forwards.filter((item) => item.userId === 2) : forwards;
-  const entryNodeByTunnel = new Map<number, number>();
+  const visibleForwards = forwards;
+  const entryNodesByTunnel = new Map<number, number[]>();
 
   for (const tunnel of tunnels) {
-    const nodeId = tunnel.inNodeId?.[0]?.nodeId;
+    const ids = (tunnel.inNodeId || [])
+      .map((entry) => entry.nodeId)
+      .filter((id) => Number.isFinite(id));
 
-    if (nodeId) entryNodeByTunnel.set(tunnel.id, nodeId);
+    entryNodesByTunnel.set(tunnel.id, ids);
   }
   const nodeById = new Map(nodes.map((node) => [node.id, node]));
   const entryNodeIds = new Set<number>();
 
   for (const forward of visibleForwards) {
-    const nodeId = entryNodeByTunnel.get(forward.tunnelId);
-
-    if (nodeId) entryNodeIds.add(nodeId);
+    for (const nodeId of entryNodesByTunnel.get(forward.tunnelId) || []) {
+      entryNodeIds.add(nodeId);
+    }
   }
-  // Admins can see every managed server as a real target, including nodes
-  // that are not an entry of any visible rule. Users only see their entry
-  // nodes, matching the panel snapshot scope.
-  const visibleNodeIds =
-    role === "admin" ? new Set(nodes.map((node) => node.id)) : entryNodeIds;
+  // The administrator sees every managed server as a real target, including
+  // nodes that are not an entry of any visible rule.
+  const visibleNodeIds = new Set(nodes.map((node) => node.id));
   const segments = visibleForwards.map((forward) => {
-    const nodeId = entryNodeByTunnel.get(forward.tunnelId) ?? 0;
+    const entryNodeIDs = entryNodesByTunnel.get(forward.tunnelId) || [];
+    const nodeId = entryNodeIDs[0] ?? 0;
     const node = nodeById.get(nodeId);
     const port = forward.inPort ?? 0;
-    const entryIp =
-      (forward.inIp || "").split(",")[0]?.replace(/:\d+$/, "").trim() ||
-      node?.serverIp ||
-      "";
+    const firstEntry = (forward.inIp || "").split(",")[0]?.trim() || "";
+    const bracketed = /^\[([^\]]+)\]:(\d+)$/.exec(firstEntry);
+    const plain = /^([^:]+):(\d+)$/.exec(firstEntry);
+    const entryIp = bracketed?.[1] || plain?.[1] || node?.serverIp || "";
     const entryId = `f${forward.id}-n${nodeId}-p${port}`;
     const rawTarget = (forward.remoteAddr || "").split(",")[0]?.trim() || "";
     const match = /^\[?([^\]]+)\]?:(\d+)$/.exec(rawTarget);
     const host = match?.[1] ?? rawTarget;
     const targetPort = match ? Number(match[2]) : 0;
-    const ipv6 = host.includes(":");
-    const isIp = /^[\d.:a-fA-F]+$/.test(host) && (ipv6 || host.includes("."));
-    const targetIp = isIp ? host : "";
-    const segmentId = `${entryId}-t0-${targetIp ? `ip:${targetIp}:${targetPort}` : `host:${host.toLowerCase()}:${targetPort}`}`;
-    const targetNodeId = nodes.find((item) => item.serverIp === targetIp)?.id;
+    const segmentId = `${entryId}-t0-ip:${host}:${targetPort}`;
+    const targetNodeId = nodes.find((item) => item.serverIp === host)?.id;
     const entryNode = node;
     const targetHost = host
       .trim()
@@ -260,7 +328,37 @@ function buildDemoNetworkSnapshot(
         label.port === targetPort,
     );
     const entryGeo = forward.addressGeo?.[entryIp];
-    const targetGeo = forward.addressGeo?.[targetIp];
+    const targetGeo = forward.addressGeo?.[host];
+
+    const entries = (entryNodeIDs.length > 0 ? entryNodeIDs : [0]).map(
+      (entryNodeId, index) => {
+        const entryNode = nodeById.get(entryNodeId);
+        const entryAddress =
+          (forward.inIp || "").split(",")[index]?.trim() || "";
+        const b = /^\[([^\]]+)\]:(\d+)$/.exec(entryAddress);
+        const p = /^([^:]+):(\d+)$/.exec(entryAddress);
+        const ip = b?.[1] || p?.[1] || entryNode?.serverIp || "";
+        const entryPort = b?.[2] ? Number(b[2]) : p?.[2] ? Number(p[2]) : port;
+
+        return {
+          id: `f${forward.id}-n${entryNodeId}-p${entryPort}`,
+          forwardId: forward.id,
+          nodeId: entryNodeId,
+          nodeName: entryNode?.name || `node_${entryNodeId}`,
+          ip,
+          addresses: ip ? [ip] : [],
+          port: entryPort,
+          bindIp: forward.listenIp || "",
+          wildcard: !forward.listenIp,
+          protocols: ["tcp", "udp"],
+          tcpSupported: true,
+          countryCode: (forward.addressGeo?.[ip]?.countryCode ||
+            entryNode?.countryCode) as string | undefined,
+          countrySource: (forward.addressGeo?.[ip]?.countrySource ||
+            entryNode?.countrySource) as string | undefined,
+        };
+      },
+    );
 
     return {
       id: segmentId,
@@ -268,8 +366,6 @@ function buildDemoNetworkSnapshot(
       forwardName: forward.name,
       tunnelId: forward.tunnelId,
       tunnelName: forward.tunnelName || "",
-      userId: forward.userId,
-      userName: forward.userName,
       strategy: forward.strategy || "round",
       status: forward.status ?? 1,
       paused: (forward.status ?? 1) !== 1,
@@ -288,25 +384,24 @@ function buildDemoNetworkSnapshot(
         countryCode: entryGeo?.countryCode || entryNode?.countryCode,
         countrySource: entryGeo?.countrySource || entryNode?.countrySource,
       },
+      entries,
       target: {
         index: 0,
         count: 1,
         host,
         raw: rawTarget,
-        ip: targetIp,
+        ip: host,
         port: targetPort,
-        kind: isIp ? "ip" : "domain",
+        kind: "ip",
         nodeId:
           targetNodeId && visibleNodeIds.has(targetNodeId)
             ? targetNodeId
             : null,
-        resolutionSource: "panel",
         ...(targetIxEntry ? { ixEntry: true } : {}),
         countryCode: targetGeo?.countryCode,
         countrySource: targetGeo?.countrySource,
       },
       linkState: "terminal",
-      resolvedCount: isIp ? 1 : 0,
       protocols: ["tcp", "udp"],
       tcpSupported: true,
     };
@@ -355,16 +450,8 @@ function buildDemoNetworkSnapshot(
   const autoLinkedSegmentIds = new Set(
     links.map((link) => link.upstreamSegmentId),
   );
-  const visibleForwardIds = new Set(visibleForwards.map((item) => item.id));
 
   for (const marker of demoPortLinks) {
-    if (
-      role === "user" &&
-      (!visibleForwardIds.has(marker.upstreamForwardId) ||
-        !visibleForwardIds.has(marker.downstreamForwardId))
-    ) {
-      continue;
-    }
     if (!segmentByEntry.has(marker.downstreamEntryId)) continue;
     for (const segment of linkedSegments) {
       if (
@@ -387,7 +474,7 @@ function buildDemoNetworkSnapshot(
     }
   }
   const visibleNodes = nodes
-    .filter((node) => role === "admin" || visibleNodeIds.has(node.id))
+    .filter((node) => visibleNodeIds.has(node.id))
     .map((node) => ({
       id: node.id,
       name: node.name,
@@ -400,12 +487,67 @@ function buildDemoNetworkSnapshot(
   for (const segment of linkedSegments) {
     results[segment.id] = { status: "untested", latencyMs: null };
   }
+  const externalByKey = new Map<
+    string,
+    {
+      id: string;
+      host: string;
+      ip: string;
+      ports: number[];
+      countryCode?: string;
+      countrySource?: string;
+    }
+  >();
+
+  for (const segment of linkedSegments) {
+    const target = segment.target as {
+      nodeId?: number | null;
+      host?: string;
+      ip?: string;
+      port?: number;
+      countryCode?: string;
+      countrySource?: string;
+    };
+
+    if (target.nodeId != null) continue;
+    const ip = (target.ip ?? "").trim();
+    const host = (target.host ?? ip).trim();
+
+    if (!ip && !host) continue;
+    const id = ip && host === ip ? `ext:${ip}` : `ext:${host}@${ip}`;
+    const key = `address:${ip || host}`;
+    let external = externalByKey.get(key);
+
+    if (!external) {
+      external = {
+        id,
+        host: host || ip,
+        ip,
+        ports: [],
+        countryCode: target.countryCode,
+        countrySource: target.countrySource,
+      };
+      externalByKey.set(key, external);
+    }
+    if (
+      target.port &&
+      target.port > 0 &&
+      !external.ports.includes(target.port)
+    ) {
+      external.ports.push(target.port);
+    }
+  }
+  const externalNodes = Array.from(externalByKey.values()).map((node) => ({
+    ...node,
+    ports: [...node.ports].sort((a, b) => a - b),
+  }));
 
   return {
-    revision: `demo-${role}-${fixtures?.recordedAt ?? 0}-${demoPortLinks.map((item) => item.id).join(".")}`,
-    scope: role === "admin" ? "full" : "visible",
+    revision: `demo-${fixtures?.recordedAt ?? 0}-${demoPortLinks.map((item) => item.id).join(".")}`,
+    scope: "full",
     generatedAt: Date.now(),
     nodes: visibleNodes,
+    externalNodes,
     segments: linkedSegments,
     links,
     results,
@@ -436,11 +578,8 @@ async function answer(config: InternalAxiosRequestConfig) {
   const last = bare.split("/").pop() ?? "";
   const write = isWrite(last);
   const delta = Math.max(0, Date.now() - fixtures.recordedAt);
-  const role = getDemoRole();
 
   if (bare.startsWith("notification/telegram/")) {
-    if (role !== "admin")
-      return { code: 403, msg: "仅限管理员", ts: Date.now() };
     if (bare !== "notification/telegram/get")
       return { code: -1, msg: "演示环境不保存渠道或发送消息", ts: Date.now() };
 
@@ -463,13 +602,11 @@ async function answer(config: InternalAxiosRequestConfig) {
           nodeRecovery: false,
           trafficAbnormal: false,
           realmFailure: false,
-          quotaExhausted: false,
         },
         dailyReport: {
           enabled: false,
           time: "08:00",
           timeZone: "",
-          users: true,
           tunnels: true,
           forwards: true,
           limit: 5,
@@ -481,8 +618,6 @@ async function answer(config: InternalAxiosRequestConfig) {
     };
   }
   if (bare === "login/stats") {
-    if (role !== "admin")
-      return { code: 403, msg: "仅限管理员", ts: Date.now() };
     const q = JSON.parse(key || "{}");
     const now = Date.now();
     const sample = {
@@ -552,7 +687,7 @@ async function answer(config: InternalAxiosRequestConfig) {
     return {
       code: 0,
       msg: "操作成功",
-      data: buildDemoNetworkSnapshot(role, book),
+      data: buildDemoNetworkSnapshot(book),
       ts: Date.now(),
     };
   }
@@ -565,7 +700,7 @@ async function answer(config: InternalAxiosRequestConfig) {
     } catch {
       body = {};
     }
-    const snapshot = buildDemoNetworkSnapshot(role, book);
+    const snapshot = buildDemoNetworkSnapshot(book);
 
     if (!body.revision || body.revision !== snapshot.revision) {
       return {
@@ -628,17 +763,24 @@ async function answer(config: InternalAxiosRequestConfig) {
   }
 
   if (bare === "flow/statistics") {
+    let body: { scope?: string; id?: number } = {};
+
+    try {
+      body = JSON.parse(key || "{}");
+    } catch {
+      body = {};
+    }
+    const totals = demoTrafficTotals(book, body.scope, body.id);
+
     return {
       code: 0,
       msg: "操作成功",
-      data: buildDemoStatisticsFlows("admin"),
+      data: buildDemoStatisticsFlows(totals),
       ts: Date.now(),
     };
   }
 
   if (bare === "node/agent-status" || bare === "node/agent-update") {
-    if (role !== "admin")
-      return { code: 403, msg: "仅限管理员", ts: Date.now() };
     const rows = (book["node/list"]?.[0]?.res.data ?? []) as {
       id: number;
       version: string;
@@ -686,15 +828,13 @@ async function answer(config: InternalAxiosRequestConfig) {
     } catch {
       body = {};
     }
-    const snapshot = buildDemoNetworkSnapshot(role, book);
+    const snapshot = buildDemoNetworkSnapshot(book);
     const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
       id: number;
       name: string;
-      userId?: number;
       remoteAddr?: string;
     }>;
-    const visibleForwards =
-      role === "user" ? forwards.filter((item) => item.userId === 2) : forwards;
+    const visibleForwards = forwards;
     const upstream = visibleForwards.find(
       (item) => item.id === body.upstreamForwardId,
     );
@@ -802,11 +942,9 @@ async function answer(config: InternalAxiosRequestConfig) {
     }
     const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
       id: number;
-      userId?: number;
       remoteAddr?: string;
     }>;
-    const visibleForwards =
-      role === "user" ? forwards.filter((item) => item.userId === 2) : forwards;
+    const visibleForwards = forwards;
     const forward = visibleForwards.find((item) => item.id === body.forwardId);
 
     if (!forward) {
@@ -874,72 +1012,44 @@ async function answer(config: InternalAxiosRequestConfig) {
         n.version = demoAgent(n.id, n.version).version;
     }
 
-    // This demo uses unscaled traffic examples for both counters.
-    if (bare === "forward/list" && Array.isArray(cloned.data)) {
-      for (const row of cloned.data) {
-        row.rawInFlow ??= row.inFlow;
-        row.rawOutFlow ??= row.outFlow;
+    if (bare === "tunnel/list" && Array.isArray(cloned.data)) {
+      const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
+        tunnelId?: number;
+        inFlow?: number;
+        outFlow?: number;
+      }>;
+
+      for (const row of cloned.data as Array<Record<string, number>>) {
+        const matching = forwards.filter((f) => f.tunnelId === row.id);
+
+        row.inFlow = matching.reduce((sum, f) => sum + (f.inFlow ?? 0), 0);
+        row.outFlow = matching.reduce((sum, f) => sum + (f.outFlow ?? 0), 0);
       }
     }
+    if (bare === "node/list" && Array.isArray(cloned.data)) {
+      const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
+        tunnelId?: number;
+        inFlow?: number;
+        outFlow?: number;
+      }>;
+      const tunnels = (book["tunnel/list"]?.[0]?.res.data ?? []) as Array<{
+        id: number;
+        inNodeId?: Array<{ nodeId: number }>;
+      }>;
+      const visible = forwards;
 
-    // Scope forwards & authorized tunnels when browsing as the demo user (xiaoming, id=2).
-    if (role === "user" && Array.isArray(cloned.data)) {
-      if (bare === "forward/list") {
-        cloned.data = (cloned.data as Array<{ userId?: number }>).filter(
-          (item) => item.userId === 2,
+      for (const row of cloned.data as Array<Record<string, number>>) {
+        const nodeTunnelIds = new Set(
+          tunnels
+            .filter((t) => (t.inNodeId ?? []).some((n) => n.nodeId === row.id))
+            .map((t) => t.id),
         );
-      } else if (bare === "tunnel/user/tunnel") {
-        cloned.data = (cloned.data as Array<{ id?: number }>).filter(
-          (item) => item.id === 1 || item.id === 2,
+        const matching = visible.filter((f) =>
+          nodeTunnelIds.has(f.tunnelId ?? 0),
         );
-      }
-    }
 
-    if (
-      bare === "user/package" &&
-      cloned.data &&
-      typeof cloned.data === "object" &&
-      !Array.isArray(cloned.data)
-    ) {
-      const pkg = cloned.data as Record<string, unknown>;
-
-      if (!Array.isArray(pkg.statisticsFlows)) {
-        pkg.statisticsFlows = buildDemoStatisticsFlows("user");
-      }
-      if (!Array.isArray(pkg.tunnelPermissions)) {
-        const pkgTunnels = Array.isArray(pkg.tunnels)
-          ? (pkg.tunnels as Array<{
-              id?: number;
-              tunnelId?: number;
-              tunnelName?: string;
-              name?: string;
-            }>)
-          : [];
-        const userInfo = (pkg.userInfo ?? {}) as {
-          id?: number;
-          expTime?: number;
-          flowResetTime?: number;
-        };
-
-        pkg.tunnelPermissions = pkgTunnels.map((tun, idx) => ({
-          id: idx + 1,
-          userId: userInfo.id ?? 2,
-          tunnelId: tun.tunnelId ?? tun.id ?? idx + 1,
-          tunnelName: tun.tunnelName ?? tun.name ?? `Tunnel ${idx + 1}`,
-          status: 1,
-          tunnelFlow: idx === 0 ? 1 : 2,
-          flow: 100,
-          flowMiB: 102400,
-          flowLimitBytes: 100 * 1024 ** 3,
-          inFlow: idx === 0 ? 12_884_901_888 : 4_294_967_296,
-          outFlow: idx === 0 ? 19_327_352_832 : 6_442_450_944,
-          num: 5,
-          forwardCount: idx === 0 ? 1 : 0,
-          flowResetTime: userInfo.flowResetTime ?? 1,
-          expTime: userInfo.expTime ?? 0,
-          overQuota: false,
-          expired: false,
-        }));
+        row.inFlow = matching.reduce((sum, f) => sum + (f.inFlow ?? 0), 0);
+        row.outFlow = matching.reduce((sum, f) => sum + (f.outFlow ?? 0), 0);
       }
     }
 
@@ -965,13 +1075,9 @@ async function answer(config: InternalAxiosRequestConfig) {
       };
       const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
         id: number;
-        userId?: number;
         remoteAddr?: string;
       }>;
-      const visibleForwards =
-        role === "user"
-          ? forwards.filter((item) => item.userId === 2)
-          : forwards;
+      const visibleForwards = forwards;
       const upstream = visibleForwards.find(
         (item) => item.id === body.upstreamForwardId,
       );
@@ -1043,7 +1149,7 @@ async function answer(config: InternalAxiosRequestConfig) {
           ts: Date.now(),
         };
       }
-      const snapshot = buildDemoNetworkSnapshot(role, book);
+      const snapshot = buildDemoNetworkSnapshot(book);
       const targetSegments = snapshot.segments.filter(
         (segment) =>
           segment.forwardId === upstream.id &&
@@ -1136,35 +1242,12 @@ async function answer(config: InternalAxiosRequestConfig) {
           ts: Date.now(),
         };
       }
-      if (role === "user") {
-        const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
-          id: number;
-          userId?: number;
-        }>;
-        const visibleIds = new Set(
-          forwards.filter((item) => item.userId === 2).map((item) => item.id),
-        );
-
-        if (
-          !visibleIds.has(target.upstreamForwardId) ||
-          !visibleIds.has(target.downstreamForwardId)
-        ) {
-          return {
-            code: -1,
-            msg: "端口互联标记不存在",
-            data: null,
-            ts: Date.now(),
-          };
-        }
-      }
       demoPortLinks = demoPortLinks.filter((item) => item.id !== body.id);
 
       return { code: 0, msg: "操作成功", data: null, ts: Date.now() };
     }
 
     if (bare === "node/delete" || bare === "node/batch-delete") {
-      if (role !== "admin")
-        return { code: 403, msg: "仅限管理员", ts: Date.now() };
       const { ids, uninstall } = JSON.parse(key);
       const count = new Set(ids).size;
 
@@ -1221,13 +1304,11 @@ const demoAdapter: AxiosAdapter = async (config) => {
 /** Answers the API in the browser and signs in as the demo admin. */
 export function installDemo() {
   axios.defaults.adapter = demoAdapter;
-  const admin = getDemoRole() === "admin";
 
   writeLoginSession(
     {
-      userId: admin ? 1 : 2,
-      role_id: admin ? 0 : 1,
-      name: admin ? "admin_user" : "xiaoming",
+      userId: 1,
+      name: "admin_user",
       expiresAt: 4102444800000,
     },
     false,

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"go-backend/internal/http/response"
+	"go-backend/internal/network"
 )
 
 var (
@@ -113,20 +113,18 @@ func (h *Handler) buildDiagnosisStreamStartItems(workItems []diagnosisWorkItem) 
 
 const (
 	diagnosisMaxConcurrency          = 8
-	maxConcurrentDiagnosisPerUser    = 2
 	maxConcurrentDiagnosisAdmin      = 4
 	defaultTunnelDiagnosisTargetHost = "www.bing.com"
 	defaultTunnelDiagnosisTargetPort = 443
+	// diagnosisMaxTargets bounds parsed forward targets for diagnosis.
+	diagnosisMaxTargets = 64
 )
 
-func (h *Handler) acquireDiagnosisSlot(userID int64, roleID int) bool {
+func (h *Handler) acquireDiagnosisSlot(userID int64) bool {
 	if h == nil {
 		return true
 	}
-	limit := maxConcurrentDiagnosisPerUser
-	if roleID == 0 {
-		limit = maxConcurrentDiagnosisAdmin
-	}
+	limit := maxConcurrentDiagnosisAdmin
 	h.diagnosisLimiterMu.Lock()
 	defer h.diagnosisLimiterMu.Unlock()
 	if h.diagnosisInFlight == nil {
@@ -155,8 +153,8 @@ func (h *Handler) releaseDiagnosisSlot(userID int64) {
 	}
 }
 
-func (h *Handler) acquireDiagnosisLease(userID int64, roleID int) (func(), error) {
-	if !h.acquireDiagnosisSlot(userID, roleID) {
+func (h *Handler) acquireDiagnosisLease(userID int64) (func(), error) {
+	if !h.acquireDiagnosisSlot(userID) {
 		return nil, errDiagnosisRateLimited
 	}
 	var once sync.Once
@@ -186,23 +184,15 @@ func writeDiagnosisError(w http.ResponseWriter, op string, err error) {
 }
 
 func (h *Handler) prepareForwardDiagnosisRequest(r *http.Request, forwardID int64) (*preparedForwardDiagnosis, error) {
-	forward, actorUserID, actorRole, err := h.resolveForwardAccess(r, forwardID)
+	forward, err := h.resolveForwardAccess(r, forwardID)
 	if err != nil {
 		return nil, err
 	}
-	if actorRole != 0 {
-		tunnel, tErr := h.getTunnelRecord(forward.TunnelID)
-		if tErr != nil {
-			return nil, tErr
-		}
-		if tunnel.Status != 1 {
-			return nil, newDiagnosisClientError("隧道已禁用，无法诊断转发")
-		}
-		if qErr := h.checkUserForwardActionAllowed(actorUserID, actorRole, forward.TunnelID, "诊断"); qErr != nil {
-			return nil, qErr
-		}
+	actorUserID, err := userIDFromRequest(r)
+	if err != nil {
+		return nil, err
 	}
-	release, err := h.acquireDiagnosisLease(actorUserID, actorRole)
+	release, err := h.acquireDiagnosisLease(actorUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -220,11 +210,11 @@ func (h *Handler) prepareForwardDiagnosisRequest(r *http.Request, forwardID int6
 }
 
 func (h *Handler) prepareTunnelDiagnosisRequest(r *http.Request, tunnelID int64) (*preparedTunnelDiagnosis, error) {
-	actorUserID, actorRole, err := userRoleFromRequest(r)
+	actorUserID, err := userIDFromRequest(r)
 	if err != nil {
 		return nil, err
 	}
-	release, err := h.acquireDiagnosisLease(actorUserID, actorRole)
+	release, err := h.acquireDiagnosisLease(actorUserID)
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +236,7 @@ func (h *Handler) prepareForwardDiagnosis(forward *forwardRecord) (string, []dia
 	if forward == nil {
 		return "", nil, errForwardNotFound
 	}
-	forward, err := h.prepareForwardForRuntime(forward)
+	forward, err := prepareForwardForRuntime(forward)
 	if err != nil {
 		return "", nil, err
 	}
@@ -341,20 +331,17 @@ func resolveDiagnosisTargets(remoteAddr string) ([]diagnosisTarget, error) {
 	if len(rawTargets) == 0 {
 		return nil, newDiagnosisClientError("目标地址不能为空")
 	}
-	if len(rawTargets) > maxForwardResolvedIPs {
-		return nil, newDiagnosisClientError(fmt.Sprintf("目标地址数量超过上限 (%d)", maxForwardResolvedIPs))
+	if len(rawTargets) > diagnosisMaxTargets {
+		return nil, newDiagnosisClientError(fmt.Sprintf("目标地址数量超过上限 (%d)", diagnosisMaxTargets))
 	}
 
 	targets := make([]diagnosisTarget, 0, len(rawTargets))
 	for _, raw := range rawTargets {
-		ip, port, err := parseTargetAddress(raw)
+		parsed, err := network.ParseTargetAddress(raw)
 		if err != nil {
-			continue
+			return nil, newDiagnosisClientError(err.Error())
 		}
-		targets = append(targets, diagnosisTarget{Address: raw, IP: ip, Port: port})
-	}
-	if len(targets) == 0 {
-		return nil, newDiagnosisClientError("目标地址格式错误")
+		targets = append(targets, diagnosisTarget{Address: parsed.Normalized, IP: parsed.Host, Port: parsed.Port})
 	}
 	return targets, nil
 }
@@ -583,39 +570,5 @@ func (h *Handler) tcpPingViaNodeCount(ctx context.Context, nodeID int64, ip stri
 }
 
 func splitRemoteTargets(remoteAddr string) []string {
-	parts := strings.Split(remoteAddr, ",")
-	out := make([]string, 0, len(parts))
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		out = append(out, processServerAddress(part))
-	}
-	return out
-}
-
-func parseTargetAddress(addr string) (string, int, error) {
-	addr = strings.TrimSpace(addr)
-	if addr == "" {
-		return "", 0, errors.New("empty address")
-	}
-	host, portStr, err := net.SplitHostPort(addr)
-	if err != nil {
-		idx := strings.LastIndex(addr, ":")
-		if idx <= 0 || idx >= len(addr)-1 {
-			return "", 0, err
-		}
-		host = strings.TrimSpace(addr[:idx])
-		portStr = strings.TrimSpace(addr[idx+1:])
-	}
-	port, err := strconv.Atoi(strings.TrimSpace(portStr))
-	if err != nil || port <= 0 || port > 65535 {
-		return "", 0, errors.New("invalid port")
-	}
-	host = strings.Trim(strings.TrimSpace(host), "[]")
-	if host == "" {
-		return "", 0, errors.New("invalid host")
-	}
-	return host, port, nil
+	return network.SplitTargets(remoteAddr)
 }

@@ -24,7 +24,7 @@ func TestBuildRealmPayloadAppliesProxyProtocolReceiveAndSendIndependently(t *tes
 	}
 	tunnelID := seedTunnelForNftables(t, h, "pp-tunnel", nodeID)
 	now := time.Now().UnixMilli()
-	if _, err := r.CreateForwardTx(1, "admin", "pp-fwd", tunnelID, "1.1.1.1:443", "round", now, 1, []int64{nodeID}, 4001, "", 0, 1, 2); err != nil {
+	if _, err := r.CreateForwardTx("pp-fwd", tunnelID, "1.1.1.1:443", "round", now, 1, []int64{nodeID}, 4001, "", 0, 1, 2); err != nil {
 		t.Fatalf("create forward: %v", err)
 	}
 
@@ -64,7 +64,7 @@ func TestBuildRealmPayloadKeepsLegacyProxyProtocolAsSend(t *testing.T) {
 	}
 	tunnelID := seedTunnelForNftables(t, h, "pp-legacy-tunnel", nodeID)
 	now := time.Now().UnixMilli()
-	if _, err := r.CreateForwardTx(1, "admin", "pp-legacy-fwd", tunnelID, "1.1.1.1:443", "round", now, 1, []int64{nodeID}, 4002, "", 2, 0, 0); err != nil {
+	if _, err := r.CreateForwardTx("pp-legacy-fwd", tunnelID, "1.1.1.1:443", "round", now, 1, []int64{nodeID}, 4002, "", 2, 0, 0); err != nil {
 		t.Fatalf("create forward: %v", err)
 	}
 
@@ -96,8 +96,6 @@ func TestRollbackForwardMutationRestoresProxyProtocol(t *testing.T) {
 
 	now := time.Now().UnixMilli()
 	if err := r.DB().Create(&model.Forward{
-		UserID:               2,
-		UserName:             "rollback-user",
 		Name:                 "rollback-forward",
 		TunnelID:             3,
 		RemoteAddr:           "9.9.9.9:443",
@@ -126,8 +124,6 @@ func TestRollbackForwardMutationRestoresProxyProtocol(t *testing.T) {
 	h := &Handler{repo: r}
 	h.rollbackForwardMutation(&forwardRecord{
 		ID:                   forwardID,
-		UserID:               2,
-		UserName:             "rollback-user",
 		Name:                 "rollback-forward",
 		TunnelID:             3,
 		RemoteAddr:           "9.9.9.9:443",

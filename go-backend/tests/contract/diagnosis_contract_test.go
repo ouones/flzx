@@ -21,16 +21,7 @@ func TestPortForwardDiagnosisContracts(t *testing.T) {
 	now := time.Now().UnixMilli()
 
 	if err := r.DB().Exec(`
-		INSERT INTO user(id, user, pwd, role_id, exp_time, flow, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-		VALUES(2, 'normal_user', '3c85cdebade1c51cf64ca9f3c09d182d', 0, 2727251700000, 99999, 0, 0, 1, 99999, ?, ?, 1)
-	`, now, now).Error; err != nil {
-		t.Fatalf("insert user: %v", err)
-	}
-
-	if err := r.DB().Exec(`
-		INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, "diagnose-port-tunnel", 1.0, 1, 1, now, now, 1, nil, 0).Error; err != nil {
+		INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,?,?,?,?,?,?)`, "diagnose-port-tunnel", 1, now, now, 1, nil, 0).Error; err != nil {
 		t.Fatalf("insert tunnel: %v", err)
 	}
 	tunnelID := mustLastInsertID(t, r, "diagnose-port-tunnel")
@@ -58,14 +49,14 @@ func TestPortForwardDiagnosisContracts(t *testing.T) {
 	}
 
 	if err := r.DB().Exec(`
-		INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
-		VALUES(?, ?, ?, ?, ?, ?, 0, 0, ?, ?, 1, ?)
-	`, 2, "normal_user", "port-forward", tunnelID, "8.8.8.8:53", "round", now, now, 0).Error; err != nil {
+		INSERT INTO forward(name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
+		VALUES(?, ?, ?, ?, 0, 0, ?, ?, 1, ?)
+	`, "port-forward", tunnelID, "8.8.8.8:53", "round", now, now, 0).Error; err != nil {
 		t.Fatalf("insert forward: %v", err)
 	}
 	forwardID := mustLastInsertID(t, r, "port-forward")
 
-	userToken, err := authtest.Session(r, 2, secret)
+	userToken, err := authtest.Session(r, 1, secret)
 	if err != nil {
 		t.Fatalf("generate user token: %v", err)
 	}

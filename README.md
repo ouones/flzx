@@ -4,7 +4,7 @@
 
 <h1 align="center">FLZX</h1>
 
-<p align="center"><strong>轻量的多用户 TCP / UDP 端口转发面板</strong></p>
+<p align="center"><strong>轻量的个人自用 TCP / UDP 端口转发面板</strong></p>
 
 <p align="center">
   <a href="https://shanyang242.github.io/flzx/demo/"><strong>在线演示</strong></a> ·
@@ -19,7 +19,7 @@
   <a href="doc/screenshots/desktop-overview-dark.png"><img src="doc/screenshots/desktop-overview-dark.png" width="49%" alt="桌面端深色概览，显示服务器、隧道、转发规则和近 24 小时流量"></a>
 </p>
 
-FLZX 支持在电脑和手机浏览器中集中管理多台服务器的端口转发。管理员负责接入服务器、分配隧道和设置配额。普通用户可以在授权范围内创建自己的规则，随时查看用量和套餐余量。
+FLZX 支持在电脑和手机浏览器中集中管理多台服务器的端口转发。面板只保留唯一管理员，管理员接入服务器、创建隧道和转发规则，在概览地图查看链路，并按服务器、隧道和规则查看真实上传与下载流量。
 
 FLZX 是个人自用的开源端口转发管理工具，基于 [FLYX](https://github.com/kure29/flyx) 二次开发，目前处于测试阶段。
 
@@ -54,21 +54,21 @@ docker compose -f docker-compose-v4.yml exec backend cat /app/data/initial-admin
 ### 隧道与转发
 
 - **一个隧道可选多个入口**，供多条规则共用。入口节点使用 `realm` 将 TCP / UDP 流量单跳转发到目标。
-- **一条规则可配置多个目标**，按轮询或 IP 哈希分配连接。目标支持域名、IPv4 和 IPv6，普通用户只能使用允许的公网地址。
+- **一条规则可配置多个目标**，按轮询或 IP 哈希分配连接。目标只支持带端口的 IPv4 或 IPv6 地址，入口自动使用隧道受管服务器地址。
 - 上下游支持 **PROXY Protocol** 时，可分别开启接收和发送功能，传递客户端 IP。
-- **按用户和隧道分组管理规则**，支持搜索、拖动排序、导入和导出。可以批量启停、重新下发或切换隧道，也可以对单条规则执行连通性诊断。
+- **按隧道分组管理规则**，支持完整路径、分组和表格视图、搜索、拖动排序、导入和导出。可以批量启停、重新下发或切换隧道，也可以对单条规则执行连通性诊断。
 
-### 用户与流量配额
+### 单管理员与真实流量
 
-- **账号和隧道可分别设置配额**。管理员可为用户设置总流量、规则数、到期时间和每月重置日，也可为该用户的[每条隧道单独设置](doc/guide/users.md#每条隧道的独立权限)。两层限制同时生效。
-- 节点用 `nftables` 按端口统计上下行流量。规则详情分别显示**原始流量和计费流量**。每条隧道可选单向或双向计费，并自定义[流量倍率](doc/guide/forward.md#计费设置)。倍率为 `0` 时只统计、不扣量。
-- 账号或隧道授权到期、流量用尽时，面板暂停相关规则。**续期或重置流量后**，面板重新检查授权和配额，自动恢复符合条件的规则。手动暂停的规则保持暂停。
+- 面板只保留唯一管理员账号，使用网页会话登录；不再提供普通用户、角色、隧道授权、流量配额、到期时间、计费模式、倍率或限速设置，转发规则不会因流量、到期或配额自动暂停。
+- 节点用 `nftables` 按入口端口统计真实上传与下载字节。服务器、隧道和转发规则分别展示，保留近 24 小时历史趋势和手动重置；重置不改变规则启停状态，手动暂停的规则保持暂停。
+- 规则入口 IP 自动取自所选隧道的受管服务器 IPv4/IPv6，端口可指定或自动分配；目标每行填写带端口的 IPv4 或 IPv6 地址，表单、导入和接口统一拒绝域名及非法地址。
 
 ### 运行监控与账号安全
 
 - **概览**显示服务器、隧道和转发规则的运行状态，以及近 24 小时的流量与峰值。手机上点按流量摘要即可查看逐小时用量。
 - 在[服务器](doc/guide/servers.md)页面查看 CPU、内存、磁盘和实时网速。管理员可点击概览中的**到期提醒**，查看已到期及未来 30 天内到期的服务器。
-- 用户可启用**动态验证码（TOTP）**、查看[登录设备](doc/guide/users.md#登录设备)并远程退出。管理员可按来源 IP 查询登录结果，也可通过 Telegram 接收管理员登录成功提醒和连续失败告警。
+- 管理员可启用**动态验证码（TOTP）**、查看[登录设备](doc/guide/users.md#登录设备)并远程退出，可按来源 IP 查询登录结果，也可通过 Telegram 接收管理员登录成功提醒、连续失败告警、运维通知和每日流量报告。
 
 ## 快速上手
 
@@ -76,13 +76,13 @@ docker compose -f docker-compose-v4.yml exec backend cat /app/data/initial-admin
 
 1. 首次[安装面板](doc/guide/install.md)时，选择完整发布版本并使用空的 SQLite 数据卷。配置 HTTPS 入口，首次登录后修改默认账号和密码。
 2. 在「设置 → 基本」填写节点可访问的面板后端地址。在「服务器」添加机器、设置端口范围，用面板生成的命令[安装配套 Agent](doc/guide/agent.md)，等待节点上线。
-3. 在「隧道」选择入口服务器，再到「转发」[创建第一条规则](doc/guide/forward.md)，填写目标 `主机:端口`。入口端口留空可自动分配。保存后核对入口地址并执行诊断。
+3. 在「隧道」选择入口服务器，再到「转发」[创建第一条规则](doc/guide/forward.md)，填写带端口的 IPv4 或 IPv6 目标。入口端口留空可自动分配。保存后核对入口地址并执行诊断。
 
 [上手指南](doc/guide/getting-started.md) · [接口权限](doc/ai-skill.md) · [升级与备份](doc/guide/upgrade.md) · [常见问题](doc/guide/faq.md)
 
 ## 界面预览
 
-打开[在线演示](https://shanyang242.github.io/flzx/demo/)，可在管理员和普通用户之间切换。演示站使用模拟数据，刷新后还原，不会连接真实节点。
+打开[在线演示](https://shanyang242.github.io/flzx/demo/)，演示站以唯一管理员身份直接进入面板，使用模拟数据，刷新后还原，不会连接真实节点。
 
 每组截图展示同一页面，**左侧为浅色，右侧为深色**。点击图片可查看原图，也可在面板的「设置 → 外观」中切换主题或选择跟随系统。
 
@@ -95,7 +95,7 @@ docker compose -f docker-compose-v4.yml exec backend cat /app/data/initial-admin
   <a href="doc/screenshots/desktop-servers-dark.png"><img src="doc/screenshots/desktop-servers-dark.png" width="49%" alt="桌面端服务器监控，深色"></a>
 </p>
 
-**转发规则** · 按用户和隧道展开，逐条核对入口、目标与用量。
+**转发规则** · 按隧道展开，逐条核对入口、目标与真实用量。
 
 <p align="center">
   <a href="doc/screenshots/desktop-rules-light.png"><img src="doc/screenshots/desktop-rules-light.png" width="49%" alt="桌面端转发规则分组，浅色"></a>
@@ -109,13 +109,6 @@ docker compose -f docker-compose-v4.yml exec backend cat /app/data/initial-admin
 <p align="center">
   <a href="doc/screenshots/mobile-rules-light.png"><img src="doc/screenshots/mobile-rules-light.png" width="38%" alt="手机端转发规则，浅色"></a>
   <a href="doc/screenshots/mobile-rules-dark.png"><img src="doc/screenshots/mobile-rules-dark.png" width="38%" alt="手机端转发规则，深色"></a>
-</p>
-
-**普通用户概览** · 查看套餐用量、剩余有效期、每月重置日和自己的转发。
-
-<p align="center">
-  <a href="doc/screenshots/mobile-account-light.png"><img src="doc/screenshots/mobile-account-light.png" width="38%" alt="手机端普通用户套餐和流量图，浅色"></a>
-  <a href="doc/screenshots/mobile-account-dark.png"><img src="doc/screenshots/mobile-account-dark.png" width="38%" alt="手机端普通用户套餐和流量图，深色"></a>
 </p>
 
 <details>

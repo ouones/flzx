@@ -4,7 +4,6 @@ import type {
   ForwardGroupCollapsedMap,
   ForwardGroupOrderMap,
   ForwardTunnelGroup,
-  ForwardUserGroup,
 } from "@/pages/forward/types";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -27,7 +26,6 @@ import {
   buildForwardTunnelGroupKey,
   buildTunnelGroupCollapseKey,
   compareForwardTunnelNameAsc,
-  compareForwardUserNameAsc,
   FORWARD_COMPACT_MODE_CONFIG_KEY,
   FORWARD_COMPACT_MODE_EVENT,
   FORWARD_GROUP_COLLAPSED_CONFIG_KEY,
@@ -35,8 +33,6 @@ import {
   isSameGroupCollapsedMap,
   isSameGroupOrderMap,
   normalizeForwardTunnelName,
-  normalizeForwardUserName,
-  normalizeTunnelTrafficRatio,
   parseGroupCollapsedMap,
   parseGroupOrderMap,
   parsePreferenceMap,
@@ -44,7 +40,6 @@ import {
   sanitizeGroupCollapsedMap,
   sanitizeGroupOrderMap,
   UNCATEGORIZED_FORWARD_TUNNEL_NAME,
-  UNKNOWN_FORWARD_USER_NAME,
 } from "@/pages/forward/grouping";
 import {
   FORWARD_ORDER_KEY,
@@ -55,7 +50,6 @@ import { saveOrder } from "@/utils/order-storage";
 
 export interface ForwardSearchParams {
   name: string;
-  userId: string;
   tunnelId: string;
   inPort: string;
   remoteAddr: string;
@@ -63,43 +57,22 @@ export interface ForwardSearchParams {
 
 export interface UseForwardGroupingOptions {
   pageKey: string;
-  isAdmin: boolean;
-  tokenUserId: number | null;
   forwards: Forward[];
   forwardOrder: number[];
-  allowedForwardIds?: Set<number> | null;
   refreshForwardList: (loading?: boolean) => Promise<void>;
 }
 
-/** Manages compact mode, search filters, user/tunnel grouping, collapse persistence, and DnD ordering. */
+/** Manages compact mode, search filters, tunnel grouping, collapse persistence, and DnD ordering. */
 export function useForwardGrouping({
   pageKey,
-  isAdmin,
-  tokenUserId,
   forwards,
   forwardOrder,
-  allowedForwardIds,
   refreshForwardList,
 }: UseForwardGroupingOptions) {
   const [compactMode, setCompactMode] = useState(false);
 
-  // 在非精简模式下（compactMode=false），管理员默认展示全部用户规则（与 2.1.8-beta9 行为一致）。
-  // 精简模式下默认仅展示管理员本人规则，避免在表格里混看不清所属用户。
-  const defaultSearchUserId = useMemo(() => {
-    if (isAdmin) {
-      if (!compactMode) {
-        return "all";
-      }
-
-      return tokenUserId ? tokenUserId.toString() : "all";
-    }
-
-    return tokenUserId ? tokenUserId.toString() : "all";
-  }, [compactMode, isAdmin, tokenUserId]);
-
   const [searchParams, setSearchParams] = useState<ForwardSearchParams>({
     name: "",
-    userId: defaultSearchUserId,
     tunnelId: "all",
     inPort: "",
     remoteAddr: "",
@@ -109,49 +82,14 @@ export function useForwardGrouping({
   const resetSearchParams = useCallback(() => {
     setSearchParams({
       name: "",
-      userId: defaultSearchUserId,
       tunnelId: "all",
       inPort: "",
       remoteAddr: "",
     });
-  }, [defaultSearchUserId]);
-
-  const lastDefaultSearchUserIdRef = useRef(defaultSearchUserId);
-
-  useEffect(() => {
-    const previousDefault = lastDefaultSearchUserIdRef.current;
-
-    lastDefaultSearchUserIdRef.current = defaultSearchUserId;
-
-    if (!isAdmin || previousDefault === defaultSearchUserId) {
-      return;
-    }
-
-    setSearchParams((prev) => {
-      const hasOtherFilters =
-        Boolean(prev.name.trim()) ||
-        prev.tunnelId !== "all" ||
-        Boolean(prev.inPort.trim()) ||
-        Boolean(prev.remoteAddr.trim());
-
-      if (hasOtherFilters) {
-        return prev;
-      }
-
-      if (prev.userId !== previousDefault) {
-        return prev;
-      }
-
-      return {
-        ...prev,
-        userId: defaultSearchUserId,
-      };
-    });
-  }, [defaultSearchUserId, isAdmin]);
+  }, []);
 
   const activeFilterCount =
     (searchParams.name.trim() ? 1 : 0) +
-    (searchParams.userId !== defaultSearchUserId ? 1 : 0) +
     (searchParams.tunnelId !== "all" ? 1 : 0) +
     (searchParams.inPort.trim() ? 1 : 0) +
     (searchParams.remoteAddr.trim() ? 1 : 0);
@@ -167,42 +105,30 @@ export function useForwardGrouping({
 
   const persistGroupOrderToLocal = useCallback(
     (nextOrderMap: ForwardGroupOrderMap) => {
-      if (tokenUserId === null) {
-        return;
-      }
-
       try {
         localStorage.setItem(
-          buildForwardGroupOrderLocalKey(tokenUserId),
+          buildForwardGroupOrderLocalKey(),
           JSON.stringify(nextOrderMap),
         );
       } catch {}
     },
-    [tokenUserId],
+    [],
   );
 
   const persistGroupCollapsedToLocal = useCallback(
     (nextCollapsedMap: ForwardGroupCollapsedMap) => {
-      if (tokenUserId === null) {
-        return;
-      }
-
       try {
         localStorage.setItem(
-          buildForwardGroupCollapsedLocalKey(tokenUserId),
+          buildForwardGroupCollapsedLocalKey(),
           JSON.stringify(nextCollapsedMap),
         );
       } catch {}
     },
-    [tokenUserId],
+    [],
   );
 
   const persistGroupOrderToGlobal = useCallback(
     async (nextOrderMap: ForwardGroupOrderMap): Promise<void> => {
-      if (!isAdmin || tokenUserId === null) {
-        return;
-      }
-
       try {
         const currentRes = await getConfigByName(
           FORWARD_GROUP_ORDER_CONFIG_KEY,
@@ -214,7 +140,7 @@ export function useForwardGrouping({
               : null,
           ) || {};
 
-        globalMap[tokenUserId.toString()] = nextOrderMap;
+        globalMap["0"] = nextOrderMap;
 
         const saveRes = await updateConfig(
           FORWARD_GROUP_ORDER_CONFIG_KEY,
@@ -228,15 +154,11 @@ export function useForwardGrouping({
         toast.error("保存分组排序失败");
       }
     },
-    [isAdmin, tokenUserId],
+    [],
   );
 
   const persistGroupCollapsedToGlobal = useCallback(
     async (nextCollapsedMap: ForwardGroupCollapsedMap): Promise<void> => {
-      if (!isAdmin || tokenUserId === null) {
-        return;
-      }
-
       try {
         const currentRes = await getConfigByName(
           FORWARD_GROUP_COLLAPSED_CONFIG_KEY,
@@ -248,7 +170,7 @@ export function useForwardGrouping({
               : null,
           ) || {};
 
-        globalMap[tokenUserId.toString()] = nextCollapsedMap;
+        globalMap["0"] = nextCollapsedMap;
 
         const saveRes = await updateConfig(
           FORWARD_GROUP_COLLAPSED_CONFIG_KEY,
@@ -262,29 +184,19 @@ export function useForwardGrouping({
         toast.error("保存分组折叠状态失败");
       }
     },
-    [isAdmin, tokenUserId],
+    [],
   );
 
   useEffect(() => {
     let cancelled = false;
 
     const loadGroupPreferences = async () => {
-      if (tokenUserId === null) {
-        if (!cancelled) {
-          setGroupOrderMap({});
-          setCollapsedTunnelGroups({});
-          setGroupPreferenceHydrated(true);
-        }
-
-        return;
-      }
-
       let localOrderMap: ForwardGroupOrderMap = {};
       let localCollapsedMap: ForwardGroupCollapsedMap = {};
 
       try {
         localOrderMap = parseGroupOrderMap(
-          localStorage.getItem(buildForwardGroupOrderLocalKey(tokenUserId)),
+          localStorage.getItem(buildForwardGroupOrderLocalKey()),
         );
       } catch {
         localOrderMap = {};
@@ -292,13 +204,13 @@ export function useForwardGrouping({
 
       try {
         localCollapsedMap = parseGroupCollapsedMap(
-          localStorage.getItem(buildForwardGroupCollapsedLocalKey(tokenUserId)),
+          localStorage.getItem(buildForwardGroupCollapsedLocalKey()),
         );
       } catch {
         localCollapsedMap = {};
       }
 
-      if (isAdmin) {
+      {
         try {
           const [globalOrderRes, globalCollapsedRes] = await Promise.all([
             getConfigByName(FORWARD_GROUP_ORDER_CONFIG_KEY),
@@ -319,9 +231,8 @@ export function useForwardGrouping({
                 : null,
             );
 
-          const globalOrderBucket = globalOrderMap?.[tokenUserId.toString()];
-          const globalCollapsedBucket =
-            globalCollapsedMap?.[tokenUserId.toString()];
+          const globalOrderBucket = globalOrderMap?.["0"];
+          const globalCollapsedBucket = globalCollapsedMap?.["0"];
 
           if (
             globalOrderBucket &&
@@ -363,13 +274,11 @@ export function useForwardGrouping({
       cancelled = true;
     };
   }, [
-    isAdmin,
     pageKey,
     persistGroupCollapsedToLocal,
     persistGroupOrderToLocal,
     setCollapsedTunnelGroups,
     setGroupOrderMap,
-    tokenUserId,
   ]);
 
   useEffect(() => {
@@ -414,24 +323,12 @@ export function useForwardGrouping({
       return [];
     }
 
-    const reorderableForwards =
-      !isAdmin && tokenUserId !== null
-        ? forwards.filter((f) => f.userId === tokenUserId)
-        : forwards;
-
-    return sortForwardsWithFallbackOrder(reorderableForwards, forwardOrder);
-  }, [forwards, forwardOrder, isAdmin, tokenUserId]);
+    return sortForwardsWithFallbackOrder(forwards, forwardOrder);
+  }, [forwards, forwardOrder]);
 
   const orderedForwards = useMemo((): Forward[] => {
     let filteredForwards = fullOrderedForwards;
 
-    if (searchParams.userId !== "all") {
-      const targetUserId = parseInt(searchParams.userId);
-
-      filteredForwards = filteredForwards.filter(
-        (f) => f.userId === targetUserId || (targetUserId === 0 && !f.userId),
-      );
-    }
     if (searchParams.tunnelId !== "all") {
       const targetTunnelId = parseInt(searchParams.tunnelId);
 
@@ -462,14 +359,9 @@ export function useForwardGrouping({
         (f) => f.remoteAddr && f.remoteAddr.toLowerCase().includes(lowerAddr),
       );
     }
-    if (allowedForwardIds) {
-      filteredForwards = filteredForwards.filter((f) =>
-        allowedForwardIds.has(f.id),
-      );
-    }
 
     return filteredForwards;
-  }, [allowedForwardIds, fullOrderedForwards, searchParams]);
+  }, [fullOrderedForwards, searchParams]);
 
   const availableGroupData = useMemo(
     () => buildAvailableGroupData(forwards),
@@ -480,7 +372,7 @@ export function useForwardGrouping({
     () =>
       sanitizeGroupOrderMap(
         groupOrderMap,
-        availableGroupData.availableTunnelKeysByUser,
+        availableGroupData.availableTunnelKeys,
       ),
     [groupOrderMap, availableGroupData],
   );
@@ -495,7 +387,7 @@ export function useForwardGrouping({
   );
 
   useEffect(() => {
-    if (!groupPreferenceHydrated || tokenUserId === null) {
+    if (!groupPreferenceHydrated) {
       return;
     }
 
@@ -521,7 +413,6 @@ export function useForwardGrouping({
     }
   }, [
     groupPreferenceHydrated,
-    tokenUserId,
     forwards,
     groupOrderMap,
     sanitizedGroupOrderMap,
@@ -535,150 +426,67 @@ export function useForwardGrouping({
     setGroupOrderMap,
   ]);
 
-  const groupedForwards = useMemo((): ForwardUserGroup[] => {
+  const groupedForwards = useMemo((): ForwardTunnelGroup[] => {
     if (orderedForwards.length === 0) {
       return [];
     }
 
-    type MutableForwardUserGroup = {
-      userId: number;
-      userName: string;
-      tunnelMap: Map<string, ForwardTunnelGroup>;
-    };
-
-    const userGroupMap = new Map<number, MutableForwardUserGroup>();
+    const tunnelMap = new Map<string, ForwardTunnelGroup>();
 
     orderedForwards.forEach((forward) => {
-      const userId = forward.userId ?? 0;
-      const userName = normalizeForwardUserName(forward.userName);
       const tunnelName = normalizeForwardTunnelName(forward.tunnelName);
       const tunnelKey = buildForwardTunnelGroupKey(forward.tunnelName);
+      const existing = tunnelMap.get(tunnelKey);
 
-      let existingGroup = userGroupMap.get(userId);
-
-      if (!existingGroup) {
-        existingGroup = {
-          userId,
-          userName,
-          tunnelMap: new Map<string, ForwardTunnelGroup>(),
-        };
-        userGroupMap.set(userId, existingGroup);
-      } else if (
-        existingGroup.userName === UNKNOWN_FORWARD_USER_NAME &&
-        userName !== UNKNOWN_FORWARD_USER_NAME
-      ) {
-        existingGroup.userName = userName;
-      }
-
-      const existingTunnelGroup = existingGroup.tunnelMap.get(tunnelKey);
-
-      if (!existingTunnelGroup) {
-        existingGroup.tunnelMap.set(tunnelKey, {
-          tunnelKey,
-          tunnelName,
-          tunnelTrafficRatio: normalizeTunnelTrafficRatio(
-            forward.tunnelTrafficRatio,
-          ),
-          items: [forward],
-        });
+      if (!existing) {
+        tunnelMap.set(tunnelKey, { tunnelKey, tunnelName, items: [forward] });
 
         return;
       }
-
-      existingTunnelGroup.items.push(forward);
-
+      existing.items.push(forward);
       if (
-        existingTunnelGroup.tunnelName === UNCATEGORIZED_FORWARD_TUNNEL_NAME &&
+        existing.tunnelName === UNCATEGORIZED_FORWARD_TUNNEL_NAME &&
         tunnelName !== UNCATEGORIZED_FORWARD_TUNNEL_NAME
       ) {
-        existingTunnelGroup.tunnelName = tunnelName;
-      }
-
-      if (
-        normalizeTunnelTrafficRatio(existingTunnelGroup.tunnelTrafficRatio) ===
-          1 &&
-        normalizeTunnelTrafficRatio(forward.tunnelTrafficRatio) !== 1
-      ) {
-        existingTunnelGroup.tunnelTrafficRatio = normalizeTunnelTrafficRatio(
-          forward.tunnelTrafficRatio,
-        );
+        existing.tunnelName = tunnelName;
       }
     });
 
-    const groups = Array.from(userGroupMap.values()).map((group) => {
-      const tunnels = Array.from(group.tunnelMap.values());
-      const tunnelOrder = sanitizedGroupOrderMap[group.userId.toString()] || [];
-      const tunnelOrderIndex = new Map<string, number>();
+    const tunnelOrder = sanitizedGroupOrderMap["0"] || [];
+    const tunnelOrderIndex = new Map<string, number>();
 
-      tunnelOrder.forEach((key, index) => {
-        tunnelOrderIndex.set(key, index);
-      });
+    tunnelOrder.forEach((key, index) => tunnelOrderIndex.set(key, index));
+    const tunnels = Array.from(tunnelMap.values());
 
-      tunnels.sort((a, b) => {
-        const aIndex = tunnelOrderIndex.get(a.tunnelKey);
-        const bIndex = tunnelOrderIndex.get(b.tunnelKey);
+    tunnels.sort((a, b) => {
+      const aIndex = tunnelOrderIndex.get(a.tunnelKey);
+      const bIndex = tunnelOrderIndex.get(b.tunnelKey);
 
-        if (aIndex !== undefined || bIndex !== undefined) {
-          if (aIndex === undefined) {
-            return 1;
-          }
+      if (aIndex !== undefined || bIndex !== undefined) {
+        if (aIndex === undefined) return 1;
+        if (bIndex === undefined) return -1;
 
-          if (bIndex === undefined) {
-            return -1;
-          }
+        return aIndex - bIndex;
+      }
+      const nameCompare = compareForwardTunnelNameAsc(
+        a.tunnelName,
+        b.tunnelName,
+      );
 
-          return aIndex - bIndex;
-        }
+      if (nameCompare !== 0) return nameCompare;
 
-        const nameCompare = compareForwardTunnelNameAsc(
-          a.tunnelName,
-          b.tunnelName,
-        );
-
-        if (nameCompare !== 0) {
-          return nameCompare;
-        }
-
-        return compareForwardTunnelNameAsc(a.tunnelKey, b.tunnelKey);
-      });
-
-      return {
-        userId: group.userId,
-        userName: group.userName,
-        tunnels,
-      };
+      return compareForwardTunnelNameAsc(a.tunnelKey, b.tunnelKey);
     });
 
-    groups.sort((a, b) => {
-      if (isAdmin && tokenUserId !== null) {
-        const aIsSelf = a.userId === tokenUserId;
-        const bIsSelf = b.userId === tokenUserId;
-
-        if (aIsSelf !== bIsSelf) {
-          return aIsSelf ? -1 : 1;
-        }
-      }
-
-      const nameCompare = compareForwardUserNameAsc(a.userName, b.userName);
-
-      if (nameCompare !== 0) {
-        return nameCompare;
-      }
-
-      return a.userId - b.userId;
-    });
-
-    return groups;
-  }, [orderedForwards, isAdmin, tokenUserId, sanitizedGroupOrderMap]);
+    return tunnels;
+  }, [orderedForwards, sanitizedGroupOrderMap]);
 
   const sortedForwards = useMemo(() => {
     if (compactMode) {
       return orderedForwards;
     }
 
-    return groupedForwards.flatMap((group) =>
-      group.tunnels.flatMap((tunnel) => tunnel.items),
-    );
+    return groupedForwards.flatMap((tunnel) => tunnel.items);
   }, [compactMode, orderedForwards, groupedForwards]);
 
   const sortableForwardIds = useMemo(
@@ -718,12 +526,8 @@ export function useForwardGrouping({
         return;
       }
 
-      if (activeGroup.userId !== overGroup.userId) {
-        return;
-      }
-
-      const userIdKey = activeGroup.userId.toString();
-      const currentOrder = groupOrderMap[userIdKey] || [];
+      const orderKey = "0";
+      const currentOrder = groupOrderMap[orderKey] || [];
       const oldIndex = currentOrder.indexOf(activeGroup.tunnelKey);
       const newIndex = currentOrder.indexOf(overGroup.tunnelKey);
 
@@ -734,7 +538,7 @@ export function useForwardGrouping({
       const moved = arrayMove(currentOrder, oldIndex, newIndex);
       const nextOrderMap: ForwardGroupOrderMap = {
         ...groupOrderMap,
-        [userIdKey]: moved,
+        [orderKey]: moved,
       };
 
       setGroupOrderMap(nextOrderMap);
@@ -756,8 +560,6 @@ export function useForwardGrouping({
 
     if (!activeForward || !overForward) return;
 
-    const activeUserId = activeForward.userId ?? 0;
-    const overUserId = overForward.userId ?? 0;
     const activeTunnelGroupKey = buildForwardTunnelGroupKey(
       activeForward.tunnelName,
     );
@@ -767,18 +569,12 @@ export function useForwardGrouping({
 
     let visibleScopeIds: number[];
 
-    // 非精简模式仅允许在同一用户+隧道分组内拖拽，避免混排
+    // 非精简模式仅允许在同一隧道分组内拖拽，避免混排
     if (!compactMode) {
-      if (
-        activeUserId !== overUserId ||
-        activeTunnelGroupKey !== overTunnelGroupKey
-      ) {
+      if (activeTunnelGroupKey !== overTunnelGroupKey) {
         return;
       }
-      const userGroup = groupedForwards.find(
-        (group) => group.userId === activeUserId,
-      );
-      const tunnelGroup = userGroup?.tunnels.find(
+      const tunnelGroup = groupedForwards.find(
         (tunnel) => tunnel.tunnelKey === activeTunnelGroupKey,
       );
 
@@ -807,14 +603,7 @@ export function useForwardGrouping({
       const response = await updateForwardOrder({ move: plan.move });
 
       if (response.code === 0) {
-        const ownIds = new Set(
-          forwards.filter((f) => f.userId === tokenUserId).map((f) => f.id),
-        );
-
-        saveOrder(
-          FORWARD_ORDER_KEY,
-          plan.order.filter((id) => ownIds.has(id)),
-        );
+        saveOrder(FORWARD_ORDER_KEY, plan.order);
       } else {
         toast.error("保存排序失败：" + (response.msg || "未知错误"));
       }
@@ -828,8 +617,8 @@ export function useForwardGrouping({
     }
   };
 
-  const toggleTunnelGroupCollapsed = (userId: number, tunnelKey: string) => {
-    const collapseKey = buildTunnelGroupCollapseKey(userId, tunnelKey);
+  const toggleTunnelGroupCollapsed = (tunnelKey: string) => {
+    const collapseKey = buildTunnelGroupCollapseKey(tunnelKey);
     const nextCollapsedMap: ForwardGroupCollapsedMap = {
       ...sanitizedCollapsedTunnelGroups,
     };

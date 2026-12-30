@@ -28,7 +28,7 @@ func TestBrowserSessionRechecksAccount(t *testing.T) {
 		{"password changed", &auth.UserAuthState{ID: 1, Status: 1, PasswordChangedAt: issued + 1}, nil, 401},
 		{"changed at issuance millisecond", &auth.UserAuthState{ID: 1, Status: 1, PasswordChangedAt: issued}, nil, 401},
 		{"disabled", &auth.UserAuthState{ID: 1, Status: 0, PasswordChangedAt: version}, nil, 401},
-		{"role changed", &auth.UserAuthState{ID: 1, Status: 1, RoleID: 1, PasswordChangedAt: version}, nil, 401},
+		{"ordinary account", &auth.UserAuthState{ID: 2, Status: 1, PasswordChangedAt: version}, nil, 401},
 		{"missing user", nil, nil, 401},
 		{"lookup error", nil, errors.New("boom"), 401},
 	} {
@@ -36,7 +36,11 @@ func TestBrowserSessionRechecksAccount(t *testing.T) {
 			wrapped := BrowserSession(AuthOptions{
 				SessionSecret: secret,
 				BrowserClaims: func(hash string) (auth.Claims, bool) {
-					return auth.Claims{Sub: "1", SessionHash: hash, CredentialVersion: &version}, hash == auth.SessionDigest(token, secret)
+					sub := "1"
+					if tc.state != nil && tc.state.ID == 2 {
+						sub = "2"
+					}
+					return auth.Claims{Sub: sub, SessionHash: hash, CredentialVersion: &version}, hash == auth.SessionDigest(token, secret)
 				},
 				GetUserAuthState: func(int64) (*auth.UserAuthState, error) { return tc.state, tc.err },
 			})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -94,32 +98,26 @@ func assertCodeMsg(t *testing.T, rec *httptest.ResponseRecorder, expectedCode in
 	}
 }
 
-func TestSessionNonAdminAllowlist(t *testing.T) {
+func TestSessionRejectsNonAdminSessions(t *testing.T) {
 	secret := "unit-test-secret"
 	token := auth.OpaqueID()
 	version := int64(0)
 	wrapped := BrowserSession(AuthOptions{
 		SessionSecret: secret,
 		BrowserClaims: func(hash string) (auth.Claims, bool) {
-			return auth.Claims{Sub: "2", RoleID: 1, SessionHash: hash, CredentialVersion: &version}, hash == auth.SessionDigest(token, secret)
+			return auth.Claims{Sub: "2", SessionHash: hash, CredentialVersion: &version}, hash == auth.SessionDigest(token, secret)
 		},
 		GetUserAuthState: func(userID int64) (*auth.UserAuthState, error) {
-			return &auth.UserAuthState{ID: userID, RoleID: 1, Status: 1}, nil
+			return &auth.UserAuthState{ID: userID, Status: 1}, nil
 		},
 	})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSON(w, response.OK("pass"))
 	}))
-	// User-scoped path is allowed.
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/forward/list", nil)
-	authtest.Browser(req, token)
-	res := httptest.NewRecorder()
-	wrapped.ServeHTTP(res, req)
-	assertCodeMsg(t, res, 0, "操作成功")
-
-	// Admin-only path is refused.
-	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/user/list", nil)
-	authtest.Browser(req2, token)
-	res2 := httptest.NewRecorder()
-	wrapped.ServeHTTP(res2, req2)
-	assertCodeMsg(t, res2, 403, "权限不足")
+	for _, path := range []string{"/api/v1/forward/list", "/api/v1/user/updatePassword", "/api/v1/node/list"} {
+		req := httptest.NewRequest(http.MethodPost, path, nil)
+		authtest.Browser(req, token)
+		res := httptest.NewRecorder()
+		wrapped.ServeHTTP(res, req)
+		assertAuthDenied(t, res)
+	}
 }

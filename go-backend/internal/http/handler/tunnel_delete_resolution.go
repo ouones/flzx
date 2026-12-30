@@ -26,11 +26,9 @@ var (
 )
 
 type tunnelDeleteForwardPreviewItem struct {
-	ID       int64  `json:"id"`
-	Name     string `json:"name"`
-	UserID   int64  `json:"userId"`
-	UserName string `json:"userName"`
-	InPort   int    `json:"inPort"`
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	InPort int    `json:"inPort"`
 }
 
 type tunnelDeletePreviewData struct {
@@ -161,7 +159,7 @@ func (h *Handler) tunnelDeleteWithForwards(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if action == tunnelDeleteActionReplace {
-		if _, _, authErr := userRoleFromRequest(r); authErr != nil {
+		if _, authErr := userIDFromRequest(r); authErr != nil {
 			response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
 			return
 		}
@@ -220,7 +218,7 @@ func (h *Handler) tunnelBatchDeleteWithForwards(w http.ResponseWriter, r *http.R
 		return
 	}
 	if action == tunnelDeleteActionReplace {
-		if _, _, authErr := userRoleFromRequest(r); authErr != nil {
+		if _, authErr := userIDFromRequest(r); authErr != nil {
 			response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
 			return
 		}
@@ -300,11 +298,9 @@ func (h *Handler) buildTunnelDeletePreview(tunnelID int64) (*tunnelDeletePreview
 			inPort = ports[0].Port
 		}
 		samples = append(samples, tunnelDeleteForwardPreviewItem{
-			ID:       forward.ID,
-			Name:     forward.Name,
-			UserID:   forward.UserID,
-			UserName: forward.UserName,
-			InPort:   inPort,
+			ID:     forward.ID,
+			Name:   forward.Name,
+			InPort: inPort,
 		})
 	}
 
@@ -483,25 +479,23 @@ func (h *Handler) planTunnelDeleteForwardMigrations(forwards []forwardRecord, ta
 		return nil, nil, errors.New("目标隧道缺少入口服务器")
 	}
 
-	plannedByUser := make(map[int64]int64)
 	plans := make([]tunnelForwardMigrationPlan, 0, len(forwards))
 	failures := make([]batchFailureDetail, 0)
 	reservedPorts := make(map[int64]map[int]bool)
 
 	for _, forward := range forwards {
-		plan, planErr := h.planSingleTunnelDeleteForwardMigration(&forward, targetTunnelID, entryNodes, reservedPorts, plannedByUser[forward.UserID])
+		plan, planErr := h.planSingleTunnelDeleteForwardMigration(&forward, targetTunnelID, entryNodes, reservedPorts)
 		if planErr != nil {
 			failures = appendBatchFailure(failures, forward.ID, forward.Name, planErr)
 			continue
 		}
-		plannedByUser[forward.UserID]++
 		plans = append(plans, plan)
 	}
 
 	return plans, failures, nil
 }
 
-func (h *Handler) planSingleTunnelDeleteForwardMigration(forward *forwardRecord, targetTunnelID int64, targetEntryNodes []int64, reservedPorts map[int64]map[int]bool, planned int64) (tunnelForwardMigrationPlan, error) {
+func (h *Handler) planSingleTunnelDeleteForwardMigration(forward *forwardRecord, targetTunnelID int64, targetEntryNodes []int64, reservedPorts map[int64]map[int]bool) (tunnelForwardMigrationPlan, error) {
 	if forward == nil {
 		return tunnelForwardMigrationPlan{}, errors.New("转发不存在")
 	}
@@ -542,9 +536,6 @@ func (h *Handler) planSingleTunnelDeleteForwardMigration(forward *forwardRecord,
 		}
 	}
 
-	if err := h.checkForwardMigrationOwner(h.repo, forward, targetTunnelID, planned); err != nil {
-		return tunnelForwardMigrationPlan{}, err
-	}
 	for _, nodeID := range targetEntryNodes {
 		reservedOnNode := reservedPorts[nodeID]
 		if reservedOnNode == nil {
@@ -615,7 +606,7 @@ func (h *Handler) applyTunnelDeleteForwardMigration(plan *tunnelForwardMigration
 	plan.oldLabels = oldLabels
 	warnings, err := h.deployForwardChange(plan.forward, plan.oldPorts, plan.keptNodeIDs, plan.removedNodeIDs)
 	if err != nil {
-		err = errors.Join(err, h.rollbackForwardMutationWithRelease(plan.forward, plan.oldPorts, oldLinks, oldLabels, nil, nil))
+		err = errors.Join(err, h.rollbackForwardMutationWithRelease(plan.forward, plan.oldPorts, oldLinks, oldLabels, nil))
 	}
 	return warnings, err
 }
@@ -624,7 +615,7 @@ func (h *Handler) rollbackTunnelForwardMigrationPlans(plans []tunnelForwardMigra
 	var failures []error
 	for i := len(plans) - 1; i >= 0; i-- {
 		plan := plans[i]
-		if err := h.rollbackForwardMutationWithRelease(plan.forward, plan.oldPorts, plan.oldLinks, plan.oldLabels, nil, nil); err != nil {
+		if err := h.rollbackForwardMutationWithRelease(plan.forward, plan.oldPorts, plan.oldLinks, plan.oldLabels, nil); err != nil {
 			failures = append(failures, fmt.Errorf("转发 %d 回滚失败: %w", plan.forward.ID, err))
 		}
 	}

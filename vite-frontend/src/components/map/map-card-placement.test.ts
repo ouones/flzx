@@ -41,3 +41,23 @@ test("card placement uses available height and remains scrollable on short stage
   assert.ok(veryShort.maxHeight >= 80);
   assert.ok(veryShort.top + veryShort.maxHeight <= 172);
 });
+
+test("320px narrow stage keeps both dimensions inside the map with no horizontal spill", () => {
+  const stage = { left: 8, top: 12, width: 320, height: 220 };
+
+  for (const anchor of [
+    { x: 8, y: 12 },
+    { x: 328, y: 232 },
+    { x: 168, y: 125 },
+  ]) {
+    const placement = placeMapCard(anchor, stage);
+
+    assert.ok(placement.left >= stage.left + 8);
+    assert.ok(placement.left + placement.width <= stage.left + stage.width - 8);
+    assert.ok(placement.top >= stage.top + 8);
+    assert.ok(
+      placement.top + placement.maxHeight <= stage.top + stage.height - 8,
+    );
+    assert.ok(placement.width <= 304);
+  }
+});

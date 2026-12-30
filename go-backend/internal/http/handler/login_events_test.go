@@ -40,15 +40,15 @@ type loginTestResponse struct {
 	}
 }
 
-func postLoginTest(t *testing.T, f http.HandlerFunc, addr string, payload any, role int) loginTestResponse {
+func postLoginTest(t *testing.T, f http.HandlerFunc, addr string, payload any, admin int) loginTestResponse {
 	t.Helper()
 	body, _ := json.Marshal(payload)
 	req := httptest.NewRequest("POST", "https://panel.test/", bytes.NewReader(body))
 	req.RemoteAddr = addr
 	req.Header.Set("X-Forwarded-For", "198.51.100.33, 2001:db8::5, 10.1.1.2")
 	req.Header.Set("User-Agent", "Mozilla/5.0 Chrome/123 do-not-store-raw")
-	if role >= 0 {
-		req = req.WithContext(context.WithValue(req.Context(), middleware.ClaimsContextKey, auth.Claims{RoleID: role, Sub: "1", SessionHash: "test"}))
+	if admin == 0 {
+		req = req.WithContext(context.WithValue(req.Context(), middleware.ClaimsContextKey, auth.Claims{Sub: "1", SessionHash: "test"}))
 	}
 	w := httptest.NewRecorder()
 	f(w, req)
@@ -61,23 +61,23 @@ func postLoginTest(t *testing.T, f http.HandlerFunc, addr string, payload any, r
 
 const testFactorKey = "JBSWY3DPEHPK3PXP"
 
-func setLoginFactor(t *testing.T, h *Handler) {
+func setLoginFactor(t *testing.T, h *Handler, uid int64) {
 	t.Helper()
-	b, err := security.SealFactor(h.jwtSecret, 1, testFactorKey)
+	b, err := security.SealFactor(h.jwtSecret, uid, testFactorKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = h.repo.DB().Create(&model.TOTPFactor{UserID: 1, EncryptedSecret: b}).Error; err != nil {
+	if err = h.repo.DB().Create(&model.TOTPFactor{UserID: uid, EncryptedSecret: b}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err = h.repo.DB().Create(&model.RecoveryCode{UserID: 1, Digest: security.RecoveryDigest("unused-test-code")}).Error; err != nil {
+	if err = h.repo.DB().Create(&model.RecoveryCode{UserID: uid, Digest: security.RecoveryDigest("unused-test-code")}).Error; err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestLoginStatsFactorFlowAndPermissions(t *testing.T) {
 	h := loginFixture(t)
-	setLoginFactor(t, h)
+	setLoginFactor(t, h, 1)
 	const peer = "10.1.1.1:443"
 	login := func(p string) loginTestResponse {
 		return postLoginTest(t, h.login, peer, map[string]string{"username": "audit-admin", "password": p}, -1)

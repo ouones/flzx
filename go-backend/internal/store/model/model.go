@@ -8,20 +8,12 @@ import (
 
 // ─── Core Business Tables ────────────────────────────────────────────
 
-// User maps to the "user" table.
+// User maps to the "user" table. A fresh deployment contains only the single
+// administrator row (ID 1); there are no ordinary accounts or roles.
 type User struct {
 	ID                 int64         `gorm:"primaryKey;autoIncrement"`
 	User               string        `gorm:"column:user;type:varchar(100);not null"`
 	Pwd                string        `gorm:"type:varchar(100);not null"`
-	RoleID             int           `gorm:"column:role_id;not null"`
-	ExpTime            int64         `gorm:"column:exp_time;not null"`
-	Flow               int64         `gorm:"not null"`
-	FlowMiB            int64         `gorm:"column:flow_mib;not null;default:0"`
-	InFlow             int64         `gorm:"column:in_flow;not null;default:0"`
-	OutFlow            int64         `gorm:"column:out_flow;not null;default:0"`
-	FlowResetTime      int64         `gorm:"column:flow_reset_time;not null"`
-	FlowResetAt        int64         `gorm:"column:flow_reset_at;not null;default:0"`
-	Num                int           `gorm:"not null"`
 	CreatedTime        int64         `gorm:"column:created_time;not null"`
 	UpdatedTime        sql.NullInt64 `gorm:"column:updated_time"`
 	Status             int           `gorm:"not null"`
@@ -31,36 +23,28 @@ type User struct {
 
 func (User) TableName() string { return "user" }
 
-// Forward pause reasons distinguish manual user pauses from automatic quota,
-// expiry, or administrative disable pauses so monthly/manual resets only
-// auto-resume forwards paused due to quota exhaustion.
+// Forward pause reasons. Manual pauses stay paused until an administrator
+// resumes them.
 const (
 	ForwardPauseReasonNone     = ""
 	ForwardPauseReasonManual   = "manual"
-	ForwardPauseReasonQuota    = "quota"
-	ForwardPauseReasonExpired  = "expired"
 	ForwardPauseReasonDisabled = "disabled"
 )
 
 // Forward maps to the "forward" table.
 type Forward struct {
 	ID                   int64  `gorm:"primaryKey;autoIncrement"`
-	UserID               int64  `gorm:"column:user_id;not null;index"`
-	UserName             string `gorm:"column:user_name;type:varchar(100);not null"`
 	Name                 string `gorm:"type:varchar(100);not null"`
 	TunnelID             int64  `gorm:"column:tunnel_id;not null;index"`
 	RemoteAddr           string `gorm:"column:remote_addr;type:text;not null"`
 	Strategy             string `gorm:"type:varchar(100);not null;default:'round'"`
 	InFlow               int64  `gorm:"not null;default:0"`
 	OutFlow              int64  `gorm:"column:out_flow;not null;default:0"`
-	RawInFlow            int64  `gorm:"column:raw_in_flow;not null;default:0"`
-	RawOutFlow           int64  `gorm:"column:raw_out_flow;not null;default:0"`
 	CreatedTime          int64  `gorm:"column:created_time;not null"`
 	UpdatedTime          int64  `gorm:"column:updated_time;not null"`
 	Status               int    `gorm:"not null"`
 	PauseReason          string `gorm:"column:pause_reason;type:varchar(32);not null;default:''"`
 	PausePending         int    `gorm:"column:pause_pending;not null;default:0"`
-	ResumePending        int    `gorm:"column:resume_pending;not null;default:0"`
 	Inx                  int    `gorm:"not null;default:0"`
 	ProxyProtocol        int    `gorm:"column:proxy_protocol;not null;default:0"`
 	ProxyProtocolReceive int    `gorm:"column:proxy_protocol_receive;not null;default:0"`
@@ -75,13 +59,10 @@ type PendingForwardCleanup struct {
 	ID        int64 `gorm:"primaryKey;autoIncrement"`
 	NodeID    int64 `gorm:"index;not null"`
 	ForwardID int64
-	// Preserve prior ownership until the node confirms a migration or
-	// removal and its final counters have been committed.
-	PreviousUserID       int64
-	PreviousUserTunnelID int64
-	PreviousTunnelID     int64
-	PreviousTrafficRatio float64
-	PreviousTunnelFlow   int64
+	// Preserve the previous tunnel until the node confirms a migration or
+	// removal and its final counters have been committed. Zero means the
+	// entry was never deployed and needs no accounting settlement.
+	PreviousTunnelID int64
 }
 
 func (PendingForwardCleanup) TableName() string { return "pending_forward_cleanup" }
@@ -179,6 +160,8 @@ type Node struct {
 	HostArch           string `gorm:"column:host_arch;type:varchar(50);not null;default:''"`
 	HostCPUName        string `gorm:"column:host_cpu_name;type:varchar(200);not null;default:''"`
 	HostVirtualization string `gorm:"column:host_virtualization;type:varchar(50);not null;default:''"`
+	InFlow             int64  `gorm:"column:in_flow;not null;default:0"`
+	OutFlow            int64  `gorm:"column:out_flow;not null;default:0"`
 }
 
 // RenewalCycleMonths is the length of a renewal cycle in months: "month",
@@ -254,29 +237,33 @@ type NftCounterState struct {
 
 func (NftCounterState) TableName() string { return "nft_counter_state" }
 
-type StatisticsFlow struct {
+// TrafficFlow stores hourly real upload/download bytes per scope (global,
+// node, tunnel or forward). Cumulative totals live on each object; these
+// buckets are the history trend and survive manual counter resets.
+type TrafficFlow struct {
 	ID          int64  `gorm:"primaryKey;autoIncrement" json:"id"`
-	UserID      int64  `gorm:"column:user_id;not null;index" json:"userId"`
-	Flow        int64  `gorm:"not null" json:"flow"`
-	TotalFlow   int64  `gorm:"column:total_flow;not null" json:"totalFlow"`
+	Scope       string `gorm:"type:varchar(20);not null;uniqueIndex:idx_traffic_flow_bucket" json:"scope"`
+	ObjectID    int64  `gorm:"column:object_id;not null;default:0;uniqueIndex:idx_traffic_flow_bucket" json:"objectId"`
+	InFlow      int64  `gorm:"column:in_flow;not null;default:0" json:"inFlow"`
+	OutFlow     int64  `gorm:"column:out_flow;not null;default:0" json:"outFlow"`
 	Time        string `gorm:"type:varchar(100);not null" json:"time"`
-	CreatedTime int64  `gorm:"column:created_time;not null;index" json:"-"`
+	CreatedTime int64  `gorm:"column:created_time;not null;uniqueIndex:idx_traffic_flow_bucket;index" json:"-"`
 }
 
-func (StatisticsFlow) TableName() string { return "statistics_flow" }
+func (TrafficFlow) TableName() string { return "traffic_flow" }
 
 type Tunnel struct {
 	ID           int64          `gorm:"primaryKey;autoIncrement"`
 	Name         string         `gorm:"type:varchar(100);not null"`
-	TrafficRatio float64        `gorm:"column:traffic_ratio;not null;default:1.0"`
 	Type         int            `gorm:"not null;default:1"`
-	Flow         int64          `gorm:"not null"`
 	CreatedTime  int64          `gorm:"column:created_time;not null"`
 	UpdatedTime  int64          `gorm:"column:updated_time;not null"`
 	Status       int            `gorm:"not null"`
 	InIP         sql.NullString `gorm:"column:in_ip;type:text"`
 	Inx          int            `gorm:"not null;default:0"`
 	IPPreference string         `gorm:"column:ip_preference;type:varchar(10);not null;default:''"`
+	InFlow       int64          `gorm:"column:in_flow;not null;default:0"`
+	OutFlow      int64          `gorm:"column:out_flow;not null;default:0"`
 }
 
 func (Tunnel) TableName() string { return "tunnel" }
@@ -294,23 +281,6 @@ type ChainTunnel struct {
 }
 
 func (ChainTunnel) TableName() string { return "chain_tunnel" }
-
-type UserTunnel struct {
-	ID            int64 `gorm:"primaryKey;autoIncrement"`
-	UserID        int64 `gorm:"column:user_id;not null;uniqueIndex:idx_user_tunnel_unique"`
-	TunnelID      int64 `gorm:"column:tunnel_id;not null;uniqueIndex:idx_user_tunnel_unique"`
-	Num           int   `gorm:"not null"`
-	Flow          int64 `gorm:"not null"`
-	FlowMiB       int64 `gorm:"column:flow_mib;not null;default:0"`
-	InFlow        int64 `gorm:"column:in_flow;not null;default:0"`
-	OutFlow       int64 `gorm:"column:out_flow;not null;default:0"`
-	FlowResetTime int64 `gorm:"column:flow_reset_time;not null"`
-	FlowResetAt   int64 `gorm:"column:flow_reset_at;not null;default:0"`
-	ExpTime       int64 `gorm:"column:exp_time;not null"`
-	Status        int   `gorm:"not null"`
-}
-
-func (UserTunnel) TableName() string { return "user_tunnel" }
 
 type ViteConfig struct {
 	ID    int64  `gorm:"primaryKey;autoIncrement" json:"id"`
@@ -333,8 +303,6 @@ func (SchemaVersion) TableName() string { return "schema_version" }
 // ForwardRecord is a minimal forward view used by control plane and flow accounting.
 type ForwardRecord struct {
 	ID                   int64
-	UserID               int64
-	UserName             string
 	Name                 string
 	TunnelID             int64
 	RemoteAddr           string
@@ -343,7 +311,6 @@ type ForwardRecord struct {
 	Status               int
 	PauseReason          string
 	PausePending         int
-	ResumePending        int
 	ProxyProtocol        int
 	ProxyProtocolReceive int
 	ProxyProtocolSend    int
@@ -351,11 +318,9 @@ type ForwardRecord struct {
 
 // TunnelRecord is a minimal tunnel view used by control plane.
 type TunnelRecord struct {
-	ID           int64
-	Type         int
-	Status       int
-	Flow         int64
-	TrafficRatio float64
+	ID     int64
+	Type   int
+	Status int
 }
 
 // ForwardPortRecord is a forward port mapping used by control plane.
@@ -391,29 +356,4 @@ type ChainNodeRecord struct {
 	Protocol  string
 	Strategy  string
 	ConnectIP string
-}
-
-// ExpiredUserTunnel holds minimal info for an expired or disabled user_tunnel row.
-type ExpiredUserTunnel struct {
-	ID       int64
-	UserID   int64
-	TunnelID int64
-	Status   int
-}
-
-// UserTunnelDetail is a joined view of user_tunnel + tunnel.
-type UserTunnelDetail struct {
-	ID            int64
-	UserID        int64
-	TunnelID      int64
-	TunnelName    string
-	Status        int
-	TunnelFlow    int
-	Flow          int64
-	FlowMiB       int64 `gorm:"column:flow_mib"`
-	InFlow        int64
-	OutFlow       int64
-	Num           int
-	FlowResetTime int64
-	ExpTime       int64
 }

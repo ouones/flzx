@@ -4,8 +4,6 @@ import (
 	"context"
 	"log"
 	"time"
-
-	"go-backend/internal/store/repo"
 )
 
 func (h *Handler) StartBackgroundJobs() {
@@ -90,37 +88,8 @@ func (h *Handler) runResetAndExpiryJob(now time.Time) {
 	if err := h.repo.PruneBrowserSessions(now.UnixMilli()); err != nil {
 		log.Printf("session cleanup: %v", err)
 	}
-	h.resetMonthlyFlow(now)
-	h.pauseExpiredUsersForwards(now.UnixMilli())
 	h.retryPendingPauseForwards()
 	h.retryForwardCleanups()
-}
-
-func (h *Handler) resetMonthlyFlow(now time.Time) {
-	// RollMonthlyFlows marks eligible candidates in its transaction. Process
-	// the durable queue once, including unconfirmed resets from previous runs.
-	if _, err := h.repo.RollMonthlyFlows(now); err != nil {
-		log.Printf("monthly flow reset failed: %v", err)
-	}
-	h.retryPendingResumeForwards()
-}
-
-func (h *Handler) resumeMonthlyFlows(resets repo.FlowResetTargets) {
-	users := make(map[int64]bool, len(resets.Users))
-	for _, uid := range resets.Users {
-		users[uid] = true
-		h.quotaControlMu.Lock()
-		h.resumeUserPausedForwards(uid)
-		h.quotaControlMu.Unlock()
-	}
-	for _, ut := range resets.UserTunnels {
-		if users[ut.UserID] {
-			continue
-		}
-		h.quotaControlMu.Lock()
-		h.resumeUserPausedForwardsOnTunnel(ut.UserID, ut.TunnelID)
-		h.quotaControlMu.Unlock()
-	}
 }
 
 func (h *Handler) runNodeRenewalCycleLoop(ctx context.Context) {

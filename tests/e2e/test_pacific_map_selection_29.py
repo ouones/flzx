@@ -267,9 +267,10 @@ def test_issue29_filter_first_aggregation_marker_colors_and_details(
     expect(region_line).to_have_attribute("data-globe-region-line-status", "mixed")
     assert route_status(page, globe, "HK>US") == "mixed"
 
-    # US managed dot shows only the managed member (green).
+    # US has one merged managed marker; its managed selection narrows the
+    # line to the managed member (green).
     us_dot = sky.locator('[data-globe-region="US"]')
-    us_diamond = sky.locator('[data-globe-external-marker="US"]')
+    expect(sky.locator('[data-globe-external-marker="US"]')).to_have_count(0)
     us_dot.click()
     expect(us_dot).to_have_attribute("aria-pressed", "true")
     expect(
@@ -279,14 +280,12 @@ def test_issue29_filter_first_aggregation_marker_colors_and_details(
     expect(details.locator('[data-globe-server]')).to_have_count(1)
     expect(details.get_by_test_id("globe-server-status")).to_contain_text("在线")
     expect(us_dot).to_have_attribute("data-globe-marker-dimmed", "false")
-    expect(us_diamond).to_have_attribute("data-globe-marker-dimmed", "true")
     expect(
         sky.locator('[data-globe-region="SG"]')
     ).to_have_attribute("data-globe-marker-dimmed", "true")
     expect(
         sky.locator('[data-globe-external-marker="JP"]')
     ).to_have_attribute("data-globe-marker-dimmed", "true")
-    assert float(us_diamond.evaluate("(el) => getComputedStyle(el).opacity")) < 1
     region_line = details.locator('[data-globe-region-line="HK>US"]')
     expect(region_line).to_have_attribute("data-globe-region-line-rules", "1")
     expect(region_line).to_have_attribute("data-globe-region-line-status", "success")
@@ -297,25 +296,6 @@ def test_issue29_filter_first_aggregation_marker_colors_and_details(
     assert sky.locator('[data-globe-route-path="HK>US"]').evaluate(
         "(el) => getComputedStyle(el).stroke"
     ) == success
-
-    # US diamond shows only the external target member (red).
-    us_diamond.click()
-    expect(us_diamond).to_have_attribute("aria-pressed", "true")
-    expect(
-        globe.get_by_test_id("globe-region-selection-type")
-    ).to_contain_text("外部节点标记")
-    expect(us_diamond).to_have_attribute("data-globe-marker-dimmed", "false")
-    expect(us_dot).to_have_attribute("data-globe-marker-dimmed", "true")
-    region_line = details.locator('[data-globe-region-line="HK>US"]')
-    expect(region_line).to_have_attribute("data-globe-region-line-rules", "1")
-    expect(region_line).to_have_attribute("data-globe-region-line-status", "failure")
-    badge = globe.locator('[data-globe-line="HK>US"]')
-    expect(badge).to_have_attribute("data-globe-line-rules", "1")
-    expect(badge).to_have_attribute("data-globe-line-status", "failure")
-    assert route_status(page, globe, "HK>US") == "failure"
-    assert sky.locator('[data-globe-route-path="HK>US"]').evaluate(
-        "(el) => getComputedStyle(el).stroke"
-    ) == danger
 
     # Hong Kong dot keeps both HK->US members (mixed orange) and full details.
     sky.locator('[data-globe-region="HK"]').click()

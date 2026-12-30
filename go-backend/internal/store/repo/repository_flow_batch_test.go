@@ -47,16 +47,10 @@ func TestGetFlowUploadForwardMetasAndApplyFlowUploadDeltasBatch(t *testing.T) {
 	defer r.Close()
 
 	now := time.Now().UnixMilli()
-	if err := r.DB().Exec(`INSERT INTO user(id, user, pwd, role_id, exp_time, flow, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status) VALUES(2, 'u2', 'pwd', 1, 2727251700000, 99999, 0, 0, 1, 99999, ?, ?, 1)`, now, now).Error; err != nil {
-		t.Fatalf("insert user: %v", err)
-	}
-	if err := r.DB().Exec(`INSERT INTO tunnel(id, name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx) VALUES(1, 't1', 2.0, 1, 3, ?, ?, 1, NULL, 0)`, now, now).Error; err != nil {
+	if err := r.DB().Exec(`INSERT INTO tunnel(id,name,type,created_time,updated_time,status,in_ip,inx) VALUES (1,'t1',1,?,?,1,NULL,0)`, now, now).Error; err != nil {
 		t.Fatalf("insert tunnel: %v", err)
 	}
-	if err := r.DB().Exec(`INSERT INTO user_tunnel(id, user_id, tunnel_id, num, flow, in_flow, out_flow, flow_reset_time, exp_time, status) VALUES(10, 2, 1, 99999, 99999, 0, 0, 1, 2727251700000, 1)`).Error; err != nil {
-		t.Fatalf("insert user_tunnel: %v", err)
-	}
-	if err := r.DB().Exec(`INSERT INTO forward(id, user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx) VALUES(20, 2, 'u2', 'f20', 1, '1.1.1.1:80', 'fifo', 0, 0, ?, ?, 1, 0)`, now, now).Error; err != nil {
+	if err := r.DB().Exec(`INSERT INTO forward(id, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx) VALUES(20, 'f20', 1, '1.1.1.1:80', 'fifo', 0, 0, ?, ?, 1, 0)`, now, now).Error; err != nil {
 		t.Fatalf("insert forward: %v", err)
 	}
 
@@ -64,25 +58,19 @@ func TestGetFlowUploadForwardMetasAndApplyFlowUploadDeltasBatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("get metas: %v", err)
 	}
-	if metas[20].UserID != 2 || metas[20].UserTunnelID != 10 || metas[20].TunnelID != 1 || metas[20].TrafficRatio != 2 || metas[20].TunnelFlow != 3 {
+	if metas[20].TunnelID != 1 {
 		t.Fatalf("unexpected meta for forward 20: %#v", metas[20])
 	}
 	if _, ok := metas[99]; ok {
 		t.Fatalf("did not expect meta for missing forward 99")
 	}
 
-	_, err = r.ApplyTrafficAccounting([]FlowUploadCounterDelta{{ForwardID: 20, UserID: 2, UserTunnelID: 10, InFlow: 480, OutFlow: 660}}, nil, time.UnixMilli(now))
+	err = r.ApplyTrafficAccounting([]FlowUploadCounterDelta{{ForwardID: 20, InFlow: 480, OutFlow: 660}}, nil, time.UnixMilli(now))
 	if err != nil {
 		t.Fatalf("apply flow batch: %v", err)
 	}
 	if got := mustFlowBatchCount(t, r, `SELECT in_flow FROM forward WHERE id = 20`); got != 480 {
 		t.Fatalf("expected forward in_flow=480, got %d", got)
-	}
-	if got := mustFlowBatchCount(t, r, `SELECT out_flow FROM user WHERE id = 2`); got != 660 {
-		t.Fatalf("expected user out_flow=660, got %d", got)
-	}
-	if got := mustFlowBatchCount(t, r, `SELECT in_flow FROM user_tunnel WHERE id = 10`); got != 480 {
-		t.Fatalf("expected user_tunnel in_flow=480, got %d", got)
 	}
 }
 
@@ -97,8 +85,8 @@ func TestApplyNftTrafficAccountingAppliesFlowAndStates(t *testing.T) {
 	nowMs := now.UnixMilli()
 	seedFlowBatchRows(t, r, nowMs)
 
-	_, err = r.ApplyTrafficAccounting(
-		[]FlowUploadCounterDelta{{ForwardID: 20, UserID: 2, InFlow: 480, OutFlow: 660}},
+	err = r.ApplyTrafficAccounting(
+		[]FlowUploadCounterDelta{{ForwardID: 20, InFlow: 480, OutFlow: 660}},
 		[]NftCounterStateInput{{
 			NodeID:        11,
 			ForwardID:     20,
@@ -116,9 +104,6 @@ func TestApplyNftTrafficAccountingAppliesFlowAndStates(t *testing.T) {
 	}
 	if got := mustFlowBatchCount(t, r, `SELECT in_flow FROM forward WHERE id = 20`); got != 480 {
 		t.Fatalf("expected forward in_flow=480, got %d", got)
-	}
-	if got := mustFlowBatchCount(t, r, `SELECT out_flow FROM user WHERE id = 2`); got != 660 {
-		t.Fatalf("expected user out_flow=660, got %d", got)
 	}
 	states, err := r.GetNftCounterStatesByNode(11)
 	if err != nil {
@@ -143,8 +128,8 @@ func TestApplyNftTrafficAccountingRollsBackFlowWhenStateWriteFails(t *testing.T)
 		t.Fatalf("drop nft_counter_state: %v", err)
 	}
 
-	_, err = r.ApplyTrafficAccounting(
-		[]FlowUploadCounterDelta{{ForwardID: 20, UserID: 2, InFlow: 480, OutFlow: 660}},
+	err = r.ApplyTrafficAccounting(
+		[]FlowUploadCounterDelta{{ForwardID: 20, InFlow: 480, OutFlow: 660}},
 		[]NftCounterStateInput{{
 			NodeID:        11,
 			ForwardID:     20,
@@ -163,9 +148,6 @@ func TestApplyNftTrafficAccountingRollsBackFlowWhenStateWriteFails(t *testing.T)
 	if got := mustFlowBatchCount(t, r, `SELECT in_flow FROM forward WHERE id = 20`); got != 0 {
 		t.Fatalf("expected forward flow rollback, got %d", got)
 	}
-	if got := mustFlowBatchCount(t, r, `SELECT out_flow FROM user WHERE id = 2`); got != 0 {
-		t.Fatalf("expected user flow rollback, got %d", got)
-	}
 }
 
 func TestGetFlowUploadForwardMetasKeepsForwardsWhenTunnelRowMissing(t *testing.T) {
@@ -176,7 +158,7 @@ func TestGetFlowUploadForwardMetasKeepsForwardsWhenTunnelRowMissing(t *testing.T
 	defer r.Close()
 
 	now := time.Now().UnixMilli()
-	if err := r.DB().Exec(`INSERT INTO forward(id, user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx) VALUES(25, 2, 'u2', 'f25', 99, '1.1.1.1:80', 'fifo', 0, 0, ?, ?, 1, 0)`, now, now).Error; err != nil {
+	if err := r.DB().Exec(`INSERT INTO forward(id, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx) VALUES(25, 'f25', 99, '1.1.1.1:80', 'fifo', 0, 0, ?, ?, 1, 0)`, now, now).Error; err != nil {
 		t.Fatalf("insert forward: %v", err)
 	}
 
@@ -188,7 +170,7 @@ func TestGetFlowUploadForwardMetasKeepsForwardsWhenTunnelRowMissing(t *testing.T
 	if !ok {
 		t.Fatalf("expected metadata for forward with missing tunnel row")
 	}
-	if meta.ForwardID != 25 || meta.UserID != 2 || meta.UserTunnelID != 0 || meta.TunnelID != 99 || meta.TrafficRatio != 1 || meta.TunnelFlow != 1 {
+	if meta.ForwardID != 25 || meta.TunnelID != 99 {
 		t.Fatalf("unexpected fallback meta: %#v", meta)
 	}
 }
@@ -204,16 +186,10 @@ func mustFlowBatchCount(t *testing.T, r *Repository, query string, args ...inter
 
 func seedFlowBatchRows(t *testing.T, r *Repository, now int64) {
 	t.Helper()
-	if err := r.DB().Exec(`INSERT INTO user(id, user, pwd, role_id, exp_time, flow, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status) VALUES(2, 'u2', 'pwd', 1, 2727251700000, 99999, 0, 0, 1, 99999, ?, ?, 1)`, now, now).Error; err != nil {
-		t.Fatalf("insert user: %v", err)
-	}
-	if err := r.DB().Exec(`INSERT INTO tunnel(id, name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx) VALUES(1, 't1', 2.0, 1, 3, ?, ?, 1, NULL, 0)`, now, now).Error; err != nil {
+	if err := r.DB().Exec(`INSERT INTO tunnel(id,name,type,created_time,updated_time,status,in_ip,inx) VALUES (1,'t1',1,?,?,1,NULL,0)`, now, now).Error; err != nil {
 		t.Fatalf("insert tunnel: %v", err)
 	}
-	if err := r.DB().Exec(`INSERT INTO user_tunnel(id, user_id, tunnel_id, num, flow, in_flow, out_flow, flow_reset_time, exp_time, status) VALUES(10, 2, 1, 99999, 99999, 0, 0, 1, 2727251700000, 1)`).Error; err != nil {
-		t.Fatalf("insert user_tunnel: %v", err)
-	}
-	if err := r.DB().Exec(`INSERT INTO forward(id, user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx) VALUES(20, 2, 'u2', 'f20', 1, '1.1.1.1:80', 'fifo', 0, 0, ?, ?, 1, 0)`, now, now).Error; err != nil {
+	if err := r.DB().Exec(`INSERT INTO forward(id, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx) VALUES(20, 'f20', 1, '1.1.1.1:80', 'fifo', 0, 0, ?, ?, 1, 0)`, now, now).Error; err != nil {
 		t.Fatalf("insert forward: %v", err)
 	}
 }

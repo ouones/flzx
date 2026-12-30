@@ -6,9 +6,12 @@ import toast from "react-hot-toast";
 import { createForward } from "@/api";
 import {
   convertNyItemToForwardInput,
-  isForwardTarget,
   parseNyFormatData,
 } from "@/pages/forward/import-format";
+import {
+  forwardTargetError,
+  normalizeForwardTarget,
+} from "@/pages/forward/target-format";
 import { copyWithToast } from "@/utils/clipboard";
 
 export interface ForwardImportResultItem {
@@ -262,15 +265,23 @@ export function useForwardImportExport({
           }
 
           const addresses = remoteAddr.split(",").map((addr) => addr.trim());
-          const isValidFormat = addresses.every(isForwardTarget);
+          let targetError: string | null = null;
 
-          if (!isValidFormat) {
+          for (let idx = 0; idx < addresses.length; idx++) {
+            const error = forwardTargetError(addresses[idx]);
+
+            if (error) {
+              targetError = `第${idx + 1}个目标地址无效（${addresses[idx]}）：${error}`;
+              break;
+            }
+          }
+
+          if (targetError) {
             setImportResults((prev) => [
               {
                 line,
                 success: false,
-                message:
-                  "目标地址格式错误，应为 地址:端口 格式，多个地址用逗号分隔",
+                message: targetError,
               },
               ...prev,
             ]);
@@ -301,7 +312,9 @@ export function useForwardImportExport({
               name: name.trim(),
               tunnelId: selectedTunnelForImport,
               inPort: portNumber,
-              remoteAddr: addresses.join(","),
+              remoteAddr: addresses
+                .map((addr) => normalizeForwardTarget(addr) ?? addr)
+                .join(","),
               strategy: "round",
             });
 

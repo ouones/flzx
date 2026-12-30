@@ -5,9 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sort"
-	"strings"
-	"time"
 
 	"go-backend/internal/geo"
 	"go-backend/internal/http/response"
@@ -21,8 +18,7 @@ func (h *Handler) networkSnapshot(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSON(w, response.ErrDefault("请求失败"))
 		return
 	}
-	userID, roleID, err := userRoleFromRequest(r)
-	if err != nil {
+	if _, err := userIDFromRequest(r); err != nil {
 		response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
 		return
 	}
@@ -33,7 +29,7 @@ func (h *Handler) networkSnapshot(w http.ResponseWriter, r *http.Request) {
 		}
 		return true
 	})
-	snapshot, err := h.buildNetworkSnapshotContext(r.Context(), userID, roleID, pending)
+	snapshot, err := h.buildNetworkSnapshotContext(r.Context(), pending)
 	if err != nil {
 		if r.Context().Err() != nil {
 			return
@@ -49,26 +45,22 @@ func (h *Handler) networkSnapshot(w http.ResponseWriter, r *http.Request) {
 	response.WriteJSON(w, response.OK(snapshot))
 }
 
-func (h *Handler) buildNetworkSnapshot(userID int64, roleID int, pending map[int64]bool) (network.Snapshot, error) {
-	return h.buildNetworkSnapshotContext(context.Background(), userID, roleID, pending)
+func (h *Handler) buildNetworkSnapshot(pending map[int64]bool) (network.Snapshot, error) {
+	return h.buildNetworkSnapshotContext(context.Background(), pending)
 }
 
-func (h *Handler) buildNetworkSnapshotContext(ctx context.Context, userID int64, roleID int, pending map[int64]bool) (network.Snapshot, error) {
-	return h.buildNetworkSnapshotContextWithRepo(ctx, h.repo, userID, roleID, pending, nil)
+func (h *Handler) buildNetworkSnapshotContext(ctx context.Context, pending map[int64]bool) (network.Snapshot, error) {
+	return h.buildNetworkSnapshotContextWithRepo(ctx, h.repo, pending)
 }
 
-func (h *Handler) buildNetworkSnapshotContextWithRepo(ctx context.Context, r *repo.Repository, userID int64, roleID int, pending map[int64]bool, prefetched map[networkResolveKey]networkResolveResult) (network.Snapshot, error) {
+func (h *Handler) buildNetworkSnapshotContextWithRepo(ctx context.Context, r *repo.Repository, pending map[int64]bool) (network.Snapshot, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
 		return network.Snapshot{}, err
 	}
-	scopeUserID := userID
-	if roleID == 0 {
-		scopeUserID = 0
-	}
-	forwards, err := r.ListNetworkForwards(scopeUserID)
+	forwards, err := r.ListNetworkForwards()
 	if err != nil {
 		return network.Snapshot{}, err
 	}
@@ -111,22 +103,7 @@ func (h *Handler) buildNetworkSnapshotContextWithRepo(ctx context.Context, r *re
 		}
 	}
 
-	var nodeRows []model.NetworkNode
-	if roleID == 0 {
-		nodeRows, err = r.ListAllNetworkNodes()
-	} else {
-		nodeIDSet := make(map[int64]struct{})
-		nodeIDs := make([]int64, 0)
-		for _, ports := range portsByForward {
-			for _, port := range ports {
-				if _, ok := nodeIDSet[port.NodeID]; !ok {
-					nodeIDSet[port.NodeID] = struct{}{}
-					nodeIDs = append(nodeIDs, port.NodeID)
-				}
-			}
-		}
-		nodeRows, err = r.ListNetworkNodesByIDs(nodeIDs)
-	}
+	nodeRows, err := r.ListAllNetworkNodes()
 	if err != nil {
 		return network.Snapshot{}, err
 	}
@@ -158,20 +135,17 @@ func (h *Handler) buildNetworkSnapshotContextWithRepo(ctx context.Context, r *re
 	networkForwards := make([]network.Forward, 0, len(forwards))
 	for _, f := range forwards {
 		nf := network.Forward{
-			ID:            f.ID,
-			UserID:        f.UserID,
-			UserName:      f.UserName,
-			Name:          f.Name,
-			TunnelID:      f.TunnelID,
-			TunnelName:    f.TunnelName,
-			RemoteAddr:    f.RemoteAddr,
-			Strategy:      f.Strategy,
-			Status:        f.Status,
-			PauseReason:   f.PauseReason,
-			PausePending:  f.PausePending,
-			ResumePending: f.ResumePending,
-			Inx:           f.Inx,
-			SavePending:   pending[f.ID],
+			ID:           f.ID,
+			Name:         f.Name,
+			TunnelID:     f.TunnelID,
+			TunnelName:   f.TunnelName,
+			RemoteAddr:   f.RemoteAddr,
+			Strategy:     f.Strategy,
+			Status:       f.Status,
+			PauseReason:  f.PauseReason,
+			PausePending: f.PausePending,
+			Inx:          f.Inx,
+			SavePending:  pending[f.ID],
 		}
 		forwardMap[f.ID] = nf
 		networkForwards = append(networkForwards, nf)
@@ -193,19 +167,9 @@ func (h *Handler) buildNetworkSnapshotContextWithRepo(ctx context.Context, r *re
 		networkPorts[forwardID] = list
 	}
 
-	scopeKey := fmt.Sprintf("admin:%d:%d", userID, roleID)
-	if roleID != 0 {
-		scopeKey, err = h.networkScopeKeyWithRepo(r, userID, roleID, time.Now().UnixMilli())
-		if err != nil {
-			return network.Snapshot{}, err
-		}
-	}
+	scopeKey := "admin:1"
 	var linkRows []model.ForwardPortLink
-	if roleID == 0 {
-		linkRows, err = r.ListNetworkForwardPortLinks(nil)
-	} else {
-		linkRows, err = r.ListNetworkForwardPortLinks(forwardIDs)
-	}
+	linkRows, err = r.ListNetworkForwardPortLinks(nil)
 	if err != nil {
 		return network.Snapshot{}, err
 	}
@@ -223,11 +187,7 @@ func (h *Handler) buildNetworkSnapshotContextWithRepo(ctx context.Context, r *re
 		})
 	}
 	var labelRows []model.ForwardTargetLabel
-	if roleID == 0 {
-		labelRows, err = r.ListNetworkForwardTargetLabels(nil)
-	} else {
-		labelRows, err = r.ListNetworkForwardTargetLabels(forwardIDs)
-	}
+	labelRows, err = r.ListNetworkForwardTargetLabels(nil)
 	if err != nil {
 		return network.Snapshot{}, err
 	}
@@ -239,14 +199,8 @@ func (h *Handler) buildNetworkSnapshotContextWithRepo(ctx context.Context, r *re
 			Port:      row.TargetPort,
 		})
 	}
-	domainResolver, err := h.newNetworkResolverWithRepo(r, forwards, prefetched)
-	if err != nil {
-		return network.Snapshot{}, err
-	}
 	snap, err := network.BuildSnapshotContext(ctx, network.Input{
 		Context:      ctx,
-		ActorID:      userID,
-		ActorRole:    roleID,
 		ScopeKey:     scopeKey,
 		Forwards:     networkForwards,
 		Ports:        networkPorts,
@@ -254,7 +208,7 @@ func (h *Handler) buildNetworkSnapshotContextWithRepo(ctx context.Context, r *re
 		Tunnels:      tunnelMap,
 		PortLinks:    portLinks,
 		TargetLabels: targetLabels,
-		ResolveFor:   domainResolver.resolve,
+
 		ResolveLocation: func(host string, ownerNodeID int64) network.GeoLocation {
 			var location geo.Location
 			if ownerNodeID != 0 {
@@ -272,47 +226,5 @@ func (h *Handler) buildNetworkSnapshotContextWithRepo(ctx context.Context, r *re
 	if err != nil {
 		return network.Snapshot{}, err
 	}
-	if domainResolver.stale {
-		return network.Snapshot{}, errNetworkResolveStale
-	}
 	return snap, nil
-}
-
-func (h *Handler) networkScopeKey(userID int64, roleID int, nowMs int64) (string, error) {
-	return h.networkScopeKeyWithRepo(h.repo, userID, roleID, nowMs)
-}
-
-func (h *Handler) networkScopeKeyWithRepo(r *repo.Repository, userID int64, roleID int, nowMs int64) (string, error) {
-	user, err := r.GetUserByID(userID)
-	if err != nil {
-		return "", err
-	}
-	if user == nil {
-		return "", errForwardNotFound
-	}
-	// Traffic counters change constantly; revision only tracks eligibility and
-	// authorization so ordinary accounting reports do not invalidate snapshots.
-	parts := []string{fmt.Sprintf("u:%d:%d:%d:%d:%d:%d:%d:%d:%t:%t",
-		user.ID, user.RoleID, user.Status, user.ExpTime, user.Num,
-		user.Flow, user.FlowMiB, user.FlowResetTime,
-		isUserForwardExpired(user, nowMs), isUserForwardFlowExceeded(user))}
-	if roleID != 0 {
-		grants, err := r.ListNetworkUserTunnels(userID)
-		if err != nil {
-			return "", err
-		}
-		sort.Slice(grants, func(i, j int) bool {
-			if grants[i].TunnelID != grants[j].TunnelID {
-				return grants[i].TunnelID < grants[j].TunnelID
-			}
-			return grants[i].ID < grants[j].ID
-		})
-		for _, g := range grants {
-			parts = append(parts, fmt.Sprintf("g:%d:%d:%d:%d:%d:%d:%d:%t:%t",
-				g.TunnelID, g.Status, g.Num, g.Flow, g.FlowMiB,
-				g.ExpTime, g.FlowResetTime,
-				isUserTunnelExpired(&g, nowMs), isUserTunnelFlowExceeded(&g)))
-		}
-	}
-	return strings.Join(parts, "|"), nil
 }

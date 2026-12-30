@@ -51,7 +51,7 @@ function distance(a: Point, b: Point): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-function clampViewport(
+export function clampViewport(
   view: MapViewport,
   width: number,
   height: number,
@@ -69,6 +69,56 @@ function clampViewport(
     x: clamp(view.x, minX, 0),
     y: clamp(view.y, minY, 0),
   };
+}
+
+export function viewportTransform(view: MapViewport): string {
+  return `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`;
+}
+
+/** Anchor the pinch midpoint in map coordinates under the current midpoint. */
+export function pinchViewport(
+  startView: MapViewport,
+  startMid: Point,
+  currentMid: Point,
+  nextZoom: number,
+): MapViewport {
+  const zoom = clamp(nextZoom, MAP_HOME_VIEWPORT.zoom, MAP_MAX_ZOOM);
+  const scale = zoom / startView.zoom;
+
+  return {
+    zoom,
+    x: currentMid.x - (startMid.x - startView.x) * scale,
+    y: currentMid.y - (startMid.y - startView.y) * scale,
+  };
+}
+
+export function dragViewport(
+  startView: MapViewport,
+  dx: number,
+  dy: number,
+): MapViewport {
+  return {
+    zoom: startView.zoom,
+    x: startView.x + dx,
+    y: startView.y + dy,
+  };
+}
+
+export function dragExceededThreshold(start: Point, current: Point): boolean {
+  return Math.hypot(current.x - start.x, current.y - start.y) >= DRAG_THRESHOLD;
+}
+
+/** Gesture end suppresses the synthetic click only when the pointer moved. */
+export function clickSuppressDeadline(moved: boolean, now: number): number {
+  return moved ? now + CLICK_SUPPRESS_MS : 0;
+}
+
+export function isClickSuppressed(now: number, deadline: number): boolean {
+  return now < deadline;
+}
+
+export function touchActionForView(view: MapViewport): "none" | "pan-y" {
+  return view.zoom > MAP_HOME_VIEWPORT.zoom ? "none" : "pan-y";
 }
 
 /**
@@ -195,24 +245,15 @@ export function useMapViewport() {
               y: currentMid.y - rect.top,
             }
           : currentMid;
-        const zoom = clamp(
-          gesture.startView.zoom *
-            (distance(first, second) / pinch.startDistance),
-          MAP_HOME_VIEWPORT.zoom,
-          MAP_MAX_ZOOM,
-        );
-        const scale = zoom / gesture.startView.zoom;
 
         applyView(
-          {
-            zoom,
-            x:
-              currentMidLocal.x -
-              (pinch.startMid.x - gesture.startView.x) * scale,
-            y:
-              currentMidLocal.y -
-              (pinch.startMid.y - gesture.startView.y) * scale,
-          },
+          pinchViewport(
+            gesture.startView,
+            pinch.startMid,
+            currentMidLocal,
+            gesture.startView.zoom *
+              (distance(first, second) / pinch.startDistance),
+          ),
           gesture.rect,
         );
 
@@ -223,21 +264,22 @@ export function useMapViewport() {
       const dx = event.clientX - gesture.startPoint.x;
       const dy = event.clientY - gesture.startPoint.y;
 
-      if (!gesture.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+      if (
+        !gesture.moved &&
+        !dragExceededThreshold(gesture.startPoint, {
+          x: event.clientX,
+          y: event.clientY,
+        })
+      ) {
+        return;
+      }
       gesture.moved = true;
       if (gesture.startView.zoom > MAP_HOME_VIEWPORT.zoom) {
         if (!gesture.captured) {
           capturePointer(event.pointerId);
           gesture.captured = true;
         }
-        applyView(
-          {
-            zoom: gesture.startView.zoom,
-            x: gesture.startView.x + dx,
-            y: gesture.startView.y + dy,
-          },
-          gesture.rect,
-        );
+        applyView(dragViewport(gesture.startView, dx, dy), gesture.rect);
       }
     },
     [applyView, capturePointer],
@@ -251,9 +293,10 @@ export function useMapViewport() {
       gesture.pointers.delete(event.pointerId);
 
       if (gesture.pointers.size === 0) {
-        if (gesture.moved) {
-          suppressClickUntilRef.current = performance.now() + CLICK_SUPPRESS_MS;
-        }
+        suppressClickUntilRef.current = clickSuppressDeadline(
+          gesture.moved,
+          performance.now(),
+        );
         gestureRef.current = null;
 
         return;
@@ -273,7 +316,11 @@ export function useMapViewport() {
 
   const handleClickCapture = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>) => {
-      if (performance.now() >= suppressClickUntilRef.current) return;
+      if (
+        !isClickSuppressed(performance.now(), suppressClickUntilRef.current)
+      ) {
+        return;
+      }
       suppressClickUntilRef.current = 0;
       event.preventDefault();
       event.stopPropagation();
@@ -281,7 +328,7 @@ export function useMapViewport() {
     [],
   );
 
-  const transform = `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`;
+  const transform = viewportTransform(view);
 
   return {
     view,
@@ -295,6 +342,6 @@ export function useMapViewport() {
       onPointerCancel: finishPointer,
       onClickCapture: handleClickCapture,
     },
-    touchAction: view.zoom > MAP_HOME_VIEWPORT.zoom ? "none" : "pan-y",
+    touchAction: touchActionForView(view),
   };
 }

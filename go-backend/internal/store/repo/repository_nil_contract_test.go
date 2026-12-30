@@ -4,7 +4,6 @@ import (
 	"errors"
 	"reflect"
 	"testing"
-	"time"
 
 	"gorm.io/gorm"
 
@@ -59,10 +58,6 @@ func TestUninitializedRepositoryReturnsSentinelWithoutPanic(t *testing.T) {
 			}
 			r.ClearInitialAdminCredentialsFile()
 
-			// Non-error helpers return safe zero values.
-			if got := r.GetUsernameByID(1); got != "" {
-				t.Fatalf("GetUsernameByID=%q, want empty", got)
-			}
 			if got := r.BeginTx(); got != nil {
 				t.Fatalf("BeginTx=%v, want nil", got)
 			}
@@ -95,7 +90,6 @@ func TestUninitializedRepositoryReturnsSentinelWithoutPanic(t *testing.T) {
 				{"PruneBrowserSessions", r.PruneBrowserSessions(1)},
 				{"GetTOTP", func() error { _, err := r.GetTOTP(1); return err }()},
 				{"ReplaceTOTP", r.ReplaceTOTP(1, 1, "h", "nh", nil, nil)},
-				{"RollMonthlyFlows", func() error { _, err := r.RollMonthlyFlows(time.Now()); return err }()},
 				{"QueueForwardMigration", r.QueueForwardMigration(&model.ForwardRecord{ID: 1})},
 				{"PendingForwardCleanupNodes", func() error { _, err := r.PendingForwardCleanupNodes(); return err }()},
 				{"PendingForwardCleanups", func() error { _, err := r.PendingForwardCleanups(1); return err }()},
@@ -107,11 +101,7 @@ func TestUninitializedRepositoryReturnsSentinelWithoutPanic(t *testing.T) {
 				{"ClaimKernelReceipt", func() error { _, err := r.ClaimKernelReceipt(1, "id"); return err }()},
 				{"OldestKernelSettlement", func() error { _, err := r.OldestKernelSettlement(1); return err }()},
 				{"FinishKernelSettlement", r.FinishKernelSettlement(1)},
-				{"MarkForwardResumePending", r.MarkForwardResumePending(1, 1)},
-				{"SetManualForwardStatus", r.SetManualForwardStatus(1, 1, 0, 1)},
-				{"UpdateUserTunnel", r.UpdateUserTunnel(&model.UserTunnel{ID: 1})},
-				{"ListQuotaPausedForwardsByUserTunnel", func() error { _, err := r.ListQuotaPausedForwardsByUserTunnel(1, 1); return err }()},
-				{"QueueExpiredForwardResumes", func() error { _, err := r.QueueExpiredForwardResumes(1, 1, 1); return err }()},
+				{"SetManualForwardStatus", r.SetManualForwardStatus(1, 0, 1)},
 				{"NextCounterSnapshot", func() error { _, err := r.NextCounterSnapshot(1, "nft"); return err }()},
 				{"ApplyCounterSnapshot", func() error { _, err := r.ApplyCounterSnapshot(1, "nft", 1, "e", nil); return err }()},
 				{"ListEnabledTunnelSummaries", func() error { _, err := r.ListEnabledTunnelSummaries(); return err }()},

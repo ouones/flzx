@@ -67,9 +67,7 @@ func seedLoadFixture(t *testing.T, n int, distributed bool) (http.Handler, *repo
 	}
 	for i := 0; i < loadNodes; i++ {
 		if err := tx.Exec(`
-			INSERT INTO tunnel(id, name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-			VALUES(?, ?, 1.0, 1, 99999, ?, ?, 1, NULL, ?)
-		`, i+1, fmt.Sprintf("tunnel-%d", i+1), now, now, i).Error; err != nil {
+			INSERT INTO tunnel(id,name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,?,1,?,?,1,NULL,?)`, i+1, fmt.Sprintf("tunnel-%d", i+1), now, now, i).Error; err != nil {
 			t.Fatalf("insert tunnel %d: %v", i+1, err)
 		}
 		if err := tx.Exec(`INSERT INTO chain_tunnel(tunnel_id, chain_type, node_id, port, strategy, inx, protocol) VALUES(?, '1', ?, NULL, 'round', 1, '')`, i+1, i+1).Error; err != nil {

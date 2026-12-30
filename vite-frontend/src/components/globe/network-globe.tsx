@@ -12,6 +12,7 @@ import {
 } from "react";
 
 import {
+  MAP_MARKER_TYPE_COLOR,
   MAP_ROUTE_STATUS_COLOR,
   MAP_ROUTE_STATUS_LABEL,
   type MapRouteStatus,
@@ -22,6 +23,8 @@ import {
   globeLineRuleCount,
   globeLineSummary,
   lineSelectionForFilter,
+  globeRegionViews,
+  locatableRegionCount,
   selectionLabel,
   toggleGlobeSelection,
   uniqueExternalHostCount,
@@ -58,11 +61,10 @@ function GlobeFallbackList({
         {t("图形绘制不可用，已保留等价的地图筛选列表。")}
       </p>
       <div className="flex flex-wrap gap-1.5">
-        {model.regions.map((region) => {
+        {globeRegionViews(model).map((region) => {
           const active =
             selection?.kind === "region" &&
-            selection.regionCode === region.regionCode &&
-            !selection.marker;
+            selection.regionCode === region.regionCode;
 
           return (
             <button
@@ -74,6 +76,7 @@ function GlobeFallbackList({
                   : "border-divider text-default-700 hover:bg-default-100"
               }`}
               data-globe-fallback-region={region.regionCode}
+              data-globe-fallback-region-type={region.type}
               type="button"
               onClick={() =>
                 pick({ kind: "region", regionCode: region.regionCode })
@@ -81,32 +84,6 @@ function GlobeFallbackList({
             >
               <CountryFlag code={region.regionCode} />
               {region.name} · {region.nodeCount}
-            </button>
-          );
-        })}
-        {model.externalRegions.map((region) => {
-          const active =
-            selection?.kind === "region" &&
-            selection.regionCode === region.regionCode &&
-            !selection.marker;
-
-          return (
-            <button
-              key={`external:${region.regionCode}`}
-              aria-pressed={active}
-              className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-xs transition-colors ${
-                active
-                  ? "border-primary bg-primary/10 font-medium text-foreground"
-                  : "border-divider text-default-700 hover:bg-default-100"
-              }`}
-              data-globe-fallback-external-region={region.regionCode}
-              type="button"
-              onClick={() =>
-                pick({ kind: "region", regionCode: region.regionCode })
-              }
-            >
-              <CountryFlag code={region.regionCode} />
-              {region.name} · {t("{count} 个主机", { count: region.hostCount })}
             </button>
           );
         })}
@@ -247,6 +224,7 @@ export function NetworkGlobe({
   );
   const unlocatedCount = unlocatedNodeCount(model);
   const externalCount = uniqueExternalHostCount(model.externalNodes);
+  const regionCount = locatableRegionCount(model);
   const heading = title ?? t("全球链路");
 
   const handleSelectionChange = (next: GlobeSelection | null) => {
@@ -300,7 +278,7 @@ export function NetworkGlobe({
               "{servers} 台服务器 · {regions} 个地区 · {external} 个外部节点",
               {
                 servers: model.servers.length,
-                regions: model.regions.length,
+                regions: regionCount,
                 external: externalCount,
               },
             )}
@@ -376,50 +354,20 @@ export function NetworkGlobe({
             <span className="inline-flex items-center gap-1">
               <span
                 aria-hidden="true"
-                className="inline-block h-2.5 w-2.5 shrink-0 rounded-full bg-success ring-[3px] ring-success/25"
+                className="inline-block h-2.5 w-2.5 shrink-0 rounded-full ring-[3px] ring-current/20"
                 data-testid="globe-legend-dot"
+                style={{ backgroundColor: MAP_MARKER_TYPE_COLOR.managed }}
               />
               <span>{t("服务器地区")}</span>
-            </span>
-            <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span
-                className="inline-flex items-center gap-1"
-                data-testid="globe-legend-online"
-              >
-                <span
-                  aria-hidden="true"
-                  className="inline-block h-2 w-2 shrink-0 rounded-full bg-success"
-                />
-                <span>{t("全部在线")}</span>
-              </span>
-              <span
-                className="inline-flex items-center gap-1"
-                data-testid="globe-legend-partial"
-              >
-                <span
-                  aria-hidden="true"
-                  className="inline-block h-2 w-2 shrink-0 rounded-full bg-warning"
-                />
-                <span>{t("部分离线")}</span>
-              </span>
-              <span
-                className="inline-flex items-center gap-1"
-                data-testid="globe-legend-offline"
-              >
-                <span
-                  aria-hidden="true"
-                  className="inline-block h-2 w-2 shrink-0 rounded-full bg-danger"
-                />
-                <span>{t("全部离线")}</span>
-              </span>
             </span>
             <span className="inline-flex items-center gap-1">
               <span
                 aria-hidden="true"
-                className="inline-block h-2 w-2 shrink-0 rotate-45 bg-warning"
+                className="inline-block h-2.5 w-2.5 shrink-0 rounded-full ring-[3px] ring-current/20"
                 data-testid="globe-legend-external"
+                style={{ backgroundColor: MAP_MARKER_TYPE_COLOR.external }}
               />
-              <span>{t("外部节点")}</span>
+              <span>{t("外部节点地区")}</span>
             </span>
             <span
               className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5"

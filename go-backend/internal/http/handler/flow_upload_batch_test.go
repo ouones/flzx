@@ -10,31 +10,7 @@ import (
 	"go-backend/internal/store/repo"
 )
 
-func TestCalculateBilledFlowModesAndRatios(t *testing.T) {
-	cases := []struct {
-		name     string
-		rawIn    int64
-		rawOut   int64
-		flowType int64
-		ratio    float64
-		wantIn   int64
-		wantOut  int64
-	}{
-		{name: "single 1x", rawIn: 100, rawOut: 250, flowType: 1, ratio: 1.0, wantIn: 100, wantOut: 250},
-		{name: "dual 1x", rawIn: 100, rawOut: 250, flowType: 2, ratio: 1.0, wantIn: 200, wantOut: 500},
-		{name: "decimal exact 0.29", rawIn: 100, rawOut: 100, flowType: 1, ratio: 0.29, wantIn: 29, wantOut: 29},
-		{name: "dual 1.5x floor", rawIn: 7, rawOut: 11, flowType: 2, ratio: 1.5, wantIn: 20, wantOut: 32},
-		{name: "zero ratio free", rawIn: 500, rawOut: 600, flowType: 2, ratio: 0.0, wantIn: 0, wantOut: 0},
-	}
-	for _, tc := range cases {
-		gotIn, gotOut := calculateBilledFlow(tc.rawIn, tc.rawOut, tc.flowType, tc.ratio)
-		if gotIn != tc.wantIn || gotOut != tc.wantOut {
-			t.Fatalf("%s: got (%d, %d), want (%d, %d)", tc.name, gotIn, gotOut, tc.wantIn, tc.wantOut)
-		}
-	}
-}
-
-func TestApplyFlowUploadBatchRollsBackWhenFlowBatchFails(t *testing.T) {
+func TestApplyTrafficAccountingRollsBackWhenFlowBatchFails(t *testing.T) {
 	r, err := repo.Open(filepath.Join(t.TempDir(), "flow-upload-batch-flow-fail.db"))
 	if err != nil {
 		t.Fatalf("open repo: %v", err)
@@ -43,19 +19,13 @@ func TestApplyFlowUploadBatchRollsBackWhenFlowBatchFails(t *testing.T) {
 
 	now := time.Now()
 	nowMs := now.UnixMilli()
-	if err := r.DB().Create(&model.User{ID: 2, User: "flow-user", Pwd: "pwd", RoleID: 1, ExpTime: 2727251700000, Flow: 99999, Num: 99999, CreatedTime: nowMs, Status: 1}).Error; err != nil {
-		t.Fatalf("seed user: %v", err)
-	}
-	if err := r.DB().Create(&model.Tunnel{ID: 1, Name: "tunnel-1", TrafficRatio: 1, Type: 1, Flow: 1, CreatedTime: nowMs, UpdatedTime: nowMs, Status: 1}).Error; err != nil {
+	if err := r.DB().Create(&model.Tunnel{ID: 1, Name: "tunnel-1", Type: 1, CreatedTime: nowMs, UpdatedTime: nowMs, Status: 1}).Error; err != nil {
 		t.Fatalf("seed tunnel: %v", err)
 	}
-	if err := r.DB().Create(&model.UserTunnel{ID: 10, UserID: 2, TunnelID: 1, Num: 99999, Flow: 0, ExpTime: 2727251700000, Status: 1}).Error; err != nil {
-		t.Fatalf("seed user tunnel: %v", err)
-	}
-	if err := r.DB().Create(&model.Forward{ID: 20, UserID: 2, UserName: "flow-user", Name: "forward-20", TunnelID: 1, RemoteAddr: "1.1.1.1:80", Strategy: "round", CreatedTime: nowMs, UpdatedTime: nowMs, Status: 1}).Error; err != nil {
+	if err := r.DB().Create(&model.Forward{ID: 20, Name: "forward-20", TunnelID: 1, RemoteAddr: "1.1.1.1:80", Strategy: "round", CreatedTime: nowMs, UpdatedTime: nowMs, Status: 1}).Error; err != nil {
 		t.Fatalf("seed forward: %v", err)
 	}
-	if err := r.DB().Create(&model.Forward{ID: 21, UserID: 2, UserName: "flow-user", Name: "forward-21", TunnelID: 1, RemoteAddr: "1.1.1.1:81", Strategy: "round", CreatedTime: nowMs, UpdatedTime: nowMs, Status: 1}).Error; err != nil {
+	if err := r.DB().Create(&model.Forward{ID: 21, Name: "forward-21", TunnelID: 1, RemoteAddr: "1.1.1.1:81", Strategy: "round", CreatedTime: nowMs, UpdatedTime: nowMs, Status: 1}).Error; err != nil {
 		t.Fatalf("seed second forward: %v", err)
 	}
 	if err := r.DB().Exec(`
@@ -69,16 +39,15 @@ func TestApplyFlowUploadBatchRollsBackWhenFlowBatchFails(t *testing.T) {
 		t.Fatalf("create flow failure trigger: %v", err)
 	}
 
-	h := &Handler{repo: r}
-	_ = h.applyFlowUploadBatch(1, flowUploadBatch{
-		flowDeltas: []repo.FlowUploadCounterDelta{
-			{ForwardID: 20, UserID: 2, InFlow: 80, OutFlow: 120},
-			{ForwardID: 21, UserID: 2, InFlow: 30, OutFlow: 40},
-		},
-	}, now)
+	if err := r.ApplyTrafficAccounting([]repo.FlowUploadCounterDelta{
+		{ForwardID: 20, InFlow: 80, OutFlow: 120},
+		{ForwardID: 21, InFlow: 30, OutFlow: 40},
+	}, nil, now); err == nil {
+		t.Fatal("expected ApplyTrafficAccounting to fail")
+	}
 
 	if got := mustQueryInt(t, r, `SELECT status FROM forward WHERE id = 20`); got != 1 {
-		t.Fatalf("expected no flow-policy side effect to pause forward after flow batch failure, got status=%d", got)
+		t.Fatalf("expected no status side effect after flow batch failure, got status=%d", got)
 	}
 	if got := mustQueryInt(t, r, `SELECT in_flow FROM forward WHERE id = 20`); got != 0 {
 		t.Fatalf("expected transaction to roll back forward 20, got %d", got)
@@ -86,20 +55,11 @@ func TestApplyFlowUploadBatchRollsBackWhenFlowBatchFails(t *testing.T) {
 	if got := mustQueryInt(t, r, `SELECT in_flow FROM forward WHERE id = 21`); got != 0 {
 		t.Fatalf("expected failed forward 21 delta to remain unapplied, got %d", got)
 	}
-	if got := mustQueryInt(t, r, `SELECT in_flow FROM user WHERE id = 2`); got != 0 {
-		t.Fatalf("expected user totals to roll back, got %d", got)
-	}
 }
 
 func (h *Handler) applyFlowUploadBatch(nodeID int64, batch flowUploadBatch, now time.Time) error {
 	if h == nil || h.repo == nil {
 		return errors.New("repository unavailable")
 	}
-	resets, err := h.repo.ApplyTrafficAccounting(batch.flowDeltas, nil, now)
-	if err != nil {
-		return err
-	}
-	batch.resets = resets
-	h.enforceFlowUploadBatch(nodeID, batch)
-	return nil
+	return h.repo.ApplyTrafficAccounting(batch.flowDeltas, nil, now)
 }

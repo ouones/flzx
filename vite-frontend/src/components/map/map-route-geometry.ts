@@ -1,12 +1,10 @@
-import type { GlobeLine, GlobeLineMember, GlobeModel } from "../globe/model.ts";
-import type { MapMarkerLayout } from "./map-marker-layout.ts";
+import type { GlobeLine, GlobeModel } from "../globe/model.ts";
 import type { MapPoint } from "./projection.ts";
 
 import { geoDistance, geoInterpolate } from "d3-geo";
 
 import { REGION_COORDINATES } from "../globe/region-coordinates.ts";
 
-import { markerPoint } from "./map-marker-layout.ts";
 import { projectLonLat, projectRegionCode } from "./projection.ts";
 
 export type MapRegionPointResolver = (regionCode: string) => MapPoint | null;
@@ -31,10 +29,6 @@ export interface MapRouteGeometry {
 }
 
 export interface BuildMapRoutesOptions {
-  /** Shared marker layout including collision-avoidance offsets. */
-  layout?: MapMarkerLayout;
-  /** Visible members used to pick a consistent anchor for mixed targets. */
-  routeMembers?: (line: GlobeLine) => GlobeLineMember[];
   /** Optional pre-filtered lines so hidden routes are not projected. */
   lines?: readonly GlobeLine[];
   /** Legacy direct resolver, used when no shared marker layout is supplied. */
@@ -43,31 +37,8 @@ export interface BuildMapRoutesOptions {
 
 function routeEndpoints(
   line: GlobeLine,
-  members: GlobeLineMember[],
   options: BuildMapRoutesOptions,
 ): { from: MapPoint; to: MapPoint } | null {
-  const layout = options.layout;
-
-  if (layout) {
-    const from =
-      markerPoint(layout, "managed", line.from) ?? projectRegionCode(line.from);
-    const hasManagedTarget = members.some((member) => member.targetManaged);
-    const hasExternalTarget = members.some((member) => !member.targetManaged);
-    // Mixed managed/external targets anchor on the managed marker so both the
-    // route and its merged card stay on one explicit, repeatable endpoint.
-    const targetType =
-      hasManagedTarget || !hasExternalTarget ? "managed" : "external";
-    const to =
-      markerPoint(layout, targetType, line.to) ??
-      markerPoint(
-        layout,
-        targetType === "managed" ? "external" : "managed",
-        line.to,
-      ) ??
-      projectRegionCode(line.to);
-
-    return from && to ? { from, to } : null;
-  }
   const resolve = options.resolveRegionPoint ?? projectRegionCode;
   const from = resolve(line.from);
   const to = resolve(line.to);
@@ -172,8 +143,7 @@ function midpointForPolylines(polylines: MapPoint[][]): MapPoint | null {
 
 /**
  * Builds screen-space route paths on the shared Pacific-centred map.
- * Kept pure so ticket #27 can change aggregation/status styling without
- * touching the base map or the viewport.
+ * Endpoints use each region's projected coordinate.
  */
 export function buildMapRoutes(
   model: GlobeModel,
@@ -188,8 +158,7 @@ export function buildMapRoutes(
     const toCoord = REGION_COORDINATES[line.to];
 
     if (!fromCoord || !toCoord) continue;
-    const members = options.routeMembers?.(line) ?? line.members;
-    const endpoints = routeEndpoints(line, members, options);
+    const endpoints = routeEndpoints(line, options);
 
     if (!endpoints) continue;
     const fromPoint = endpoints.from;

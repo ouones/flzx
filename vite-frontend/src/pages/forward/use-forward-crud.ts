@@ -22,7 +22,10 @@ import { invalidatePageCache } from "@/hooks/use-cached-state";
 import { resolveForwardAddressAction } from "@/pages/forward/address";
 import { buildForwardDiagnosisFallbackResult } from "@/pages/forward/diagnosis";
 import { hasForwardFlow } from "@/pages/forward/forward-views";
-import { isForwardTarget } from "@/pages/forward/import-format";
+import {
+  forwardTargetError,
+  normalizeForwardRemoteAddrInput,
+} from "@/pages/forward/target-format";
 import { FORWARD_ORDER_KEY } from "@/pages/forward/order";
 import {
   formatPortRanges,
@@ -51,33 +54,11 @@ import {
   pickDiagnosisLabel,
 } from "@/utils/diagnosis";
 import { saveOrder } from "@/utils/order-storage";
-
-const parseNodeIPs = (node?: Node): string[] => {
-  if (!node) {
-    return [];
-  }
-
-  const ips: string[] = [];
-  const add = (value?: string) => {
-    const trimmed = (value || "").trim();
-
-    if (trimmed) {
-      ips.push(trimmed);
-    }
-  };
-
-  add(node.serverIpV4);
-  add(node.serverIpV6);
-  add(node.serverIp);
-
-  (node.extraIPs || "")
-    .split(",")
-    .map((v) => v.trim())
-    .filter((v) => v)
-    .forEach((v) => ips.push(v));
-
-  return Array.from(new Set(ips));
-};
+import {
+  addCurrentListenIPOption,
+  buildTunnelEntryIPOptions,
+} from "@/pages/forward/entry-options";
+import { normalizeListenIPLiteral } from "@/pages/forward/target-format";
 
 const EMPTY_FORWARD_FORM: ForwardForm = {
   name: "",
@@ -151,39 +132,10 @@ export function useForwardCrud({
   const [inIpTouched, setInIpTouched] = useState(false);
   const [errors, setErrors] = useState<{ [key: string]: string }>({});
 
-  const tunnelInIpOptionMap = useMemo(() => {
-    const map = new Map<number, string[]>();
-    const nodeMap = new Map<number, Node>(nodes.map((n) => [n.id, n]));
-
-    for (const tunnel of allTunnels) {
-      const collected: string[] = [];
-      const entryNodes = tunnel.inNodeId || [];
-
-      for (const entry of entryNodes) {
-        collected.push(...parseNodeIPs(nodeMap.get(entry.nodeId)));
-      }
-
-      if (collected.length === 0) {
-        (tunnel.inIp || "")
-          .split(",")
-          .map((v) => v.trim())
-          .filter((v) => v)
-          .forEach((v) => collected.push(v));
-      }
-
-      map.set(tunnel.id, Array.from(new Set(collected)));
-    }
-
-    // Normal users cannot read the admin tunnel and server lists; their
-    // tunnel list carries the choices instead.
-    for (const tunnel of tunnels) {
-      if (!map.has(tunnel.id) && tunnel.inIps) {
-        map.set(tunnel.id, Array.from(new Set(tunnel.inIps)));
-      }
-    }
-
-    return map;
-  }, [allTunnels, tunnels, nodes]);
+  const tunnelInIpOptionMap = useMemo(
+    () => buildTunnelEntryIPOptions(allTunnels, nodes),
+    [allTunnels, nodes],
+  );
 
   const findFormTunnel = useCallback(
     (id: number) =>
@@ -193,12 +145,18 @@ export function useForwardCrud({
   );
 
   const currentTunnelIpOptions = useMemo(() => {
-    if (!form.tunnelId) {
-      return [];
-    }
+    const options = form.tunnelId
+      ? tunnelInIpOptionMap.get(form.tunnelId) || []
+      : [];
+    const original =
+      isEdit && form.id !== undefined
+        ? forwards.find((forward) => forward.id === form.id)
+        : undefined;
 
-    return tunnelInIpOptionMap.get(form.tunnelId) || [];
-  }, [form.tunnelId, tunnelInIpOptionMap]);
+    return original?.tunnelId === form.tunnelId
+      ? addCurrentListenIPOption(options, original.inIp)
+      : options;
+  }, [forwards, form.id, form.tunnelId, isEdit, tunnelInIpOptionMap]);
 
   const isCurrentTunnelMultiEntrance = useMemo(() => {
     if (!form.tunnelId) {
@@ -206,8 +164,7 @@ export function useForwardCrud({
     }
 
     const currentTunnel = findFormTunnel(form.tunnelId);
-    const entries =
-      currentTunnel?.inNodeId?.length ?? currentTunnel?.inNodeNum ?? 0;
+    const entries = currentTunnel?.inNodeId?.length ?? 0;
 
     return entries > 1;
   }, [findFormTunnel, form.tunnelId]);
@@ -241,6 +198,18 @@ export function useForwardCrud({
       newErrors.tunnelId = "请选择关联隧道";
     }
 
+    const inIpValue = (form.inIp || "").trim();
+
+    if (inIpValue) {
+      const parsed = normalizeListenIPLiteral(inIpValue);
+
+      if (!parsed.ok) {
+        newErrors.inIp = parsed.error;
+      } else if (!currentTunnelIpOptions.includes(parsed.ip)) {
+        newErrors.inIp = "监听 IP 不是该隧道入口服务器的地址";
+      }
+    }
+
     if (port !== undefined && currentTunnelPortRanges?.length === 0) {
       newErrors.inPort = portRangeText;
     } else if (port != null) {
@@ -256,17 +225,19 @@ export function useForwardCrud({
       }
     }
 
-    if (!form.remoteAddr.trim()) {
+    const remoteAddrLines = form.remoteAddr
+      .split(/[\r\n]+/)
+      .map((addr) => addr.trim())
+      .filter((addr) => addr);
+
+    if (remoteAddrLines.length === 0) {
       newErrors.remoteAddr = "请输入落地地址";
     } else {
-      const addresses = form.remoteAddr
-        .split("\n")
-        .map((addr) => addr.trim())
-        .filter((addr) => addr);
+      for (let i = 0; i < remoteAddrLines.length; i++) {
+        const error = forwardTargetError(remoteAddrLines[i]);
 
-      for (let i = 0; i < addresses.length; i++) {
-        if (!isForwardTarget(addresses[i])) {
-          newErrors.remoteAddr = `第${i + 1}行地址格式错误`;
+        if (error) {
+          newErrors.remoteAddr = `第${i + 1}行：${error}`;
           break;
         }
       }
@@ -290,7 +261,6 @@ export function useForwardCrud({
     setInIpTouched(false);
     setForm({
       id: forward.id,
-      userId: forward.userId,
       name: forward.name,
       tunnelId: forward.tunnelId,
       inPort: forward.inPort,
@@ -336,17 +306,17 @@ export function useForwardCrud({
       const res = await resetForwardFlow(forwardToResetFlow.id);
 
       if (res.code !== 0) {
-        toast.error(res.msg || "流量清零失败");
+        toast.error(res.msg || "流量重置失败");
 
         return;
       }
 
-      toast.success("规则流量已清零");
+      toast.success("规则流量已重置");
       setResetFlowModalOpen(false);
       setForwardToResetFlow(null);
       await refreshForwardList(false);
     } catch {
-      toast.error("流量清零失败");
+      toast.error("流量重置失败");
     } finally {
       setResetFlowLoading(false);
     }
@@ -451,11 +421,9 @@ export function useForwardCrud({
     setSubmitLoading(true);
     try {
       const trimmedName = form.name.trim();
-      const processedRemoteAddr = form.remoteAddr
-        .split("\n")
-        .map((addr) => addr.trim())
-        .filter((addr) => addr)
-        .join(",");
+      const processedRemoteAddr = normalizeForwardRemoteAddrInput(
+        form.remoteAddr,
+      );
 
       const addressCount = processedRemoteAddr.split(",").length;
       const prevMaxId = forwards.reduce((max, f) => Math.max(max, f.id), 0);

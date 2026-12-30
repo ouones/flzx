@@ -17,7 +17,6 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"go-backend/internal/authtest"
 	"go-backend/internal/http/middleware"
 	"go-backend/internal/kernel"
 	"go-backend/internal/security"
@@ -146,37 +145,27 @@ func TestInitialAdminRandomPasswordAndMandatoryBackendChange(t *testing.T) {
 
 // Audit #4: One user's broken/unsafe forward target on a shared node must not
 // break another user's operations or leak the first user's target address.
-func TestRealmRenderIsolatesCrossUserInvalidTargetErrors(t *testing.T) {
-	a, router, _ := setupForwardReconciliation(t, nil)
+func TestRealmRenderSkipsInvalidRuleWithoutFailingOthers(t *testing.T) {
+	a, router, token := setupForwardReconciliation(t, nil)
 	r := a.h.repo
-
-	// Seed User 3 with a forward pointing to an unresolvable/private target on shared Node 1.
 	for _, row := range []any{
-		&model.User{ID: 3, User: "victim", Pwd: "unused", RoleID: 1, Status: 1},
-		&model.UserTunnel{ID: 52, UserID: 3, TunnelID: 10, Status: 1},
-		&model.Forward{ID: 32, UserID: 3, UserName: "victim", Name: "broken", TunnelID: 10, RemoteAddr: "127.0.0.1:9999", Strategy: "round", Status: 1},
+		&model.Forward{ID: 32, Name: "broken", TunnelID: 10, RemoteAddr: "not-an-endpoint", Strategy: "round", Status: 1},
 		&model.ForwardPort{ForwardID: 32, NodeID: 1, Port: 30005},
 	} {
 		if err := r.DB().Create(row).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-
-	// User 2 updates their own forward on the same node.
-	user2Token, err := authtest.Session(a.h.repo, 2, "local-review-key")
-	if err != nil {
-		t.Fatal(err)
-	}
-	res := postJSON(t, router, user2Token, "/api/v1/forward/update", map[string]any{
+	res := postJSON(t, router, token, "/api/v1/forward/update", map[string]any{
 		"id":         31,
 		"name":       "updated-rule",
 		"remoteAddr": "198.51.100.20:443",
 	})
 	if res.Code != 0 {
-		t.Fatalf("user 2 update failed due to user 3's broken forward: %+v", res)
+		t.Fatalf("update failed due to sibling broken forward: %+v", res)
 	}
-	if strings.Contains(res.Msg, "127.0.0.1") || strings.Contains(res.Msg, "9999") {
-		t.Fatalf("user 2 response leaked user 3's target address: %+v", res)
+	if strings.Contains(res.Msg, "not-an-endpoint") {
+		t.Fatalf("response leaked sibling target: %+v", res)
 	}
 	cmds := a.commandsOfType("KernelApply")
 	if len(cmds) != 1 {
@@ -184,10 +173,10 @@ func TestRealmRenderIsolatesCrossUserInvalidTargetErrors(t *testing.T) {
 	}
 	payload := string(cmds[0].Data)
 	if !strings.Contains(payload, "198.51.100.20:443") {
-		t.Fatalf("expected user 2's forward in rendered config: %s", payload)
+		t.Fatalf("expected updated forward in rendered config: %s", payload)
 	}
-	if strings.Contains(payload, "127.0.0.1:9999") {
-		t.Fatalf("invalid user 3 forward must be skipped from realm config: %s", payload)
+	if strings.Contains(payload, "not-an-endpoint") {
+		t.Fatalf("invalid sibling forward must be skipped from realm config: %s", payload)
 	}
 }
 
@@ -206,7 +195,7 @@ func TestDisabledTunnelBlocksForwardResumeAndRender(t *testing.T) {
 	if len(endpoints) != 0 {
 		t.Fatalf("active rule on disabled tunnel rendered: %+v", endpoints)
 	}
-	if err := r.SetManualForwardStatus(2, 31, 0, time.Now().UnixMilli()); err != nil {
+	if err := r.SetManualForwardStatus(31, 0, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -471,7 +460,7 @@ func TestConcurrentRedeployDoesNotReenablePausedForward(t *testing.T) {
 		return ws.CommandResult{Success: true}
 	})
 	for _, row := range []any{
-		&model.Forward{ID: 32, UserID: 2, UserName: "review", Name: "other", TunnelID: 10, RemoteAddr: "192.0.2.2:80", Strategy: "round", Status: 1},
+		&model.Forward{ID: 32, Name: "other", TunnelID: 10, RemoteAddr: "192.0.2.2:80", Strategy: "round", Status: 1},
 		&model.ForwardPort{ForwardID: 32, NodeID: 1, Port: 30002},
 	} {
 		if err := a.h.repo.DB().Create(row).Error; err != nil {
@@ -528,7 +517,7 @@ func TestPauseAndResumeRuleCreditsPostResumeTraffic(t *testing.T) {
 	a, router, tok := setupForwardReconciliation(t, nil)
 	r := a.h.repo
 	for _, row := range []any{
-		&model.Forward{ID: 32, UserID: 2, UserName: "review", Name: "stays", TunnelID: 10, RemoteAddr: "192.0.2.2:80", Strategy: "round", Status: 1},
+		&model.Forward{ID: 32, Name: "stays", TunnelID: 10, RemoteAddr: "192.0.2.2:80", Strategy: "round", Status: 1},
 		&model.ForwardPort{ForwardID: 32, NodeID: 1, Port: 30002},
 	} {
 		if err := r.DB().Create(row).Error; err != nil {
@@ -575,13 +564,13 @@ func TestPauseAndResumeRuleCreditsPostResumeTraffic(t *testing.T) {
 	}
 }
 
-// Re-audit #4: Multiple quota-paused forwards sharing online + offline entries
-// must not overwrite each other on the online node during monthly reset resume.
+// Re-audit #4: Manually paused forwards stay paused across maintenance and
+// reconnect; maintenance never overwrites manual state.
 func TestMonthlyResetTwoPendingForwardsDoNotOverwriteEachOther(t *testing.T) {
 	a, now := setupPartialForward(t, false)
 	r := a.h.repo
 	for _, row := range []any{
-		&model.Forward{ID: 32, UserID: 2, UserName: "review", Name: "other", TunnelID: 10, RemoteAddr: "192.0.2.2:80", Strategy: "round", Status: 1},
+		&model.Forward{ID: 32, Name: "other", TunnelID: 10, RemoteAddr: "192.0.2.2:80", Strategy: "round", Status: 1},
 		&model.ForwardPort{ForwardID: 32, NodeID: 1, Port: 30002},
 		&model.ForwardPort{ForwardID: 32, NodeID: 2, Port: 30002},
 	} {
@@ -590,23 +579,20 @@ func TestMonthlyResetTwoPendingForwardsDoNotOverwriteEachOther(t *testing.T) {
 		}
 	}
 	for _, id := range []int64{31, 32} {
-		if err := r.UpdateForwardStatusWithReason(id, 0, model.ForwardPauseReasonQuota, now.Add(-time.Hour).UnixMilli()); err != nil {
+		if err := r.UpdateForwardStatusWithReason(id, 0, model.ForwardPauseReasonManual, now.Add(-time.Hour).UnixMilli()); err != nil {
 			t.Fatal(err)
 		}
 	}
 
 	a.h.runResetAndExpiryJob(now)
-	cmds := a.commandsOfType("KernelApply")
-	if len(cmds) == 0 {
-		t.Fatal("missing online node KernelApply")
+	for _, id := range []int64{31, 32} {
+		f, err := r.GetForwardRecord(id)
+		if err != nil || f.Status != 0 || f.PauseReason != model.ForwardPauseReasonManual {
+			t.Fatalf("maintenance changed manual pause for %d: %+v %v", id, f, err)
+		}
 	}
-	pending, err := r.ListPendingResumeForwards()
-	if err != nil {
-		t.Fatal(err)
-	}
-	final := string(cmds[len(cmds)-1].Data)
-	if len(pending) != 2 || !strings.Contains(final, ":30001") || !strings.Contains(final, ":30002") {
-		t.Fatalf("online node missing a rule after monthly reset: pending=%d cmds=%d final=%s", len(pending), len(cmds), final)
+	if cmds := a.commandsOfType("KernelApply"); len(cmds) != 0 {
+		t.Fatalf("maintenance must not deploy paused rules: %+v", cmds)
 	}
 }
 
@@ -818,7 +804,7 @@ func TestDelayedResumeAckCompensatesAndHealsDrift(t *testing.T) {
 				return ws.CommandResult{Success: true}
 			})
 			r := a.h.repo
-			if err := r.SetManualForwardStatus(2, 31, 0, time.Now().UnixMilli()); err != nil {
+			if err := r.SetManualForwardStatus(31, 0, time.Now().UnixMilli()); err != nil {
 				t.Fatal(err)
 			}
 			if err := r.DB().Model(&model.NodeKernel{}).Where("node_id=1").Update("installed_version", kernel.RealmVersion).Error; err != nil {
@@ -894,7 +880,7 @@ func TestPartialEntryTimeoutCompensatesBothNodes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := r.SetManualForwardStatus(2, 31, 0, time.Now().UnixMilli()); err != nil {
+	if err := r.SetManualForwardStatus(31, 0, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.DB().Model(&model.NodeKernel{}).Where("node_id=1").Update("installed_version", kernel.RealmVersion).Error; err != nil {

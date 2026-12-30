@@ -13,10 +13,9 @@ import (
 )
 
 type telegramAlert struct {
-	target           *model.TelegramSettings
-	at               time.Time
-	title, detail    string
-	userID, tunnelID int64
+	target        *model.TelegramSettings
+	at            time.Time
+	title, detail string
 }
 
 // Saving an unrelated setting (such as the report time) should not drop
@@ -35,32 +34,10 @@ func (t *telegramService) enqueueAlert(a telegramAlert) {
 	}
 }
 
-// Pause processing can hold the quota lock. Defer lookups and Telegram I/O
-// to the worker, even when the agent is offline and a pause still needs retrying.
-func (h *Handler) notifyQuotaExhausted(userID, tunnelID int64) {
-	cfg := h.telegram.active.Load()
-	if cfg == nil || !cfg.Enabled || !cfg.Alerts.QuotaExhausted {
-		return
-	}
-	h.telegram.enqueueAlert(telegramAlert{
-		target: cfg, at: time.Now(), title: "用户流量耗尽",
-		userID: userID, tunnelID: tunnelID,
-	})
-}
-
 func (h *Handler) deliverAlert(ctx context.Context, a telegramAlert) {
 	cfg := h.telegram.active.Load()
 	if !a.valid(cfg) {
 		return
-	}
-	if a.userID > 0 {
-		name := noticeLabel(h.repo.GetUsernameByID(a.userID))
-		scope := "账号总流量"
-		if a.tunnelID > 0 {
-			tunnel, _ := h.repo.GetTunnelName(a.tunnelID)
-			scope = fmt.Sprintf("隧道 %s (#%d)", noticeLabel(tunnel), a.tunnelID)
-		}
-		a.detail = fmt.Sprintf("用户 %s (#%d)\n配额 %s\n已触发相关转发规则暂停。", name, a.userID, scope)
 	}
 	message := fmt.Sprintf("%s · %s\n时间 %s\n%s", h.telegramPanelName(), a.title,
 		a.at.Format("2006-01-02 15:04:05 MST -07:00"), a.detail)
@@ -84,7 +61,7 @@ func (h *Handler) runTelegramAlerts(ctx context.Context) {
 			h.deliverAlert(ctx, a)
 		case <-ticker.C:
 			// The worker already owns these alerts. Send outside the settings
-			// lock without competing for space in the quota event queue.
+			// lock without competing for space in the alert event queue.
 			for _, a := range h.collectNodeAlerts(time.Now(), h.wsServer.IsNodeOnline) {
 				h.deliverAlert(ctx, a)
 			}

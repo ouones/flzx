@@ -29,9 +29,8 @@ func (h *Handler) buildKernelApplyPayload(k *model.NodeKernel) (map[string]inter
 
 func withAdminClaims(req *http.Request) *http.Request {
 	return req.WithContext(context.WithValue(req.Context(), middleware.ClaimsContextKey, auth.Claims{
-		Sub:    "1",
-		User:   "admin",
-		RoleID: 0,
+		Sub:  "1",
+		User: "admin",
 	}))
 }
 
@@ -45,9 +44,6 @@ func TestRealmForwardRenderAndTraffic(t *testing.T) {
 
 	nodeID := seedRelayTargetNode(t, r, "entry", "198.51.100.7")
 	tunnelID := seedTunnelForNftables(t, h, "realm-tunnel", nodeID)
-	if err := r.DB().Exec(`UPDATE tunnel SET flow = 1 WHERE id = ?`, tunnelID).Error; err != nil {
-		t.Fatal(err)
-	}
 	forward := seedForwardForNftables(t, h, tunnelID, nodeID, "1.1.1.1:443,2.2.2.2:443")
 
 	tunnel, err := h.getTunnelRecord(tunnelID)
@@ -77,7 +73,7 @@ func TestRealmForwardRenderAndTraffic(t *testing.T) {
 		t.Fatal("realm with a forward should run")
 	}
 
-	if err := r.SetManualForwardStatus(forward.UserID, forward.ID, 0, time.Now().UnixMilli()); err != nil {
+	if err := r.SetManualForwardStatus(forward.ID, 0, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 	paused, _, err := h.buildKernelApplyPayload(k)
@@ -87,7 +83,7 @@ func TestRealmForwardRenderAndTraffic(t *testing.T) {
 	if paused["enabled"] != false || len(paused["ports"].([]map[string]interface{})) != 0 {
 		t.Fatalf("paused payload still runs: %v", paused)
 	}
-	if err := r.SetManualForwardStatus(forward.UserID, forward.ID, 1, time.Now().UnixMilli()); err != nil {
+	if err := r.SetManualForwardStatus(forward.ID, 1, time.Now().UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -128,9 +124,6 @@ func TestRealmForwardCreateConcurrentPortSerialization(t *testing.T) {
 		t.Fatal(err)
 	}
 	tunnelID := seedTunnelForNftables(t, h, "realm-concurrent-tunnel", nodeID)
-	if err := r.DB().Exec(`UPDATE tunnel SET flow = 1 WHERE id = ?`, tunnelID).Error; err != nil {
-		t.Fatal(err)
-	}
 
 	doCreate := func(body map[string]interface{}) (int, string, map[string]interface{}) {
 		raw, _ := json.Marshal(body)

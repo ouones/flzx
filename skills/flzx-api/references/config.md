@@ -9,7 +9,7 @@
 | `/api/v1/public/config/get` | `{"name":"app_name"}`，只能读取公开键 |
 | `/api/v1/config/update` | 字符串到字符串的映射，只发送本次要修改的键 |
 | `/api/v1/config/update-single` | `{"name":"app_name","value":"FLZX"}` |
-| `/api/v1/flow/statistics` | `{}`，管理员的流量统计 |
+| `/api/v1/flow/statistics` | 空请求体或 `{}` 返回全局 24 小时真实流量；`{"scope":"node","id":1}`/`"tunnel"`/`"forward"` 返回该对象 24 小时历史趋势。非空请求体必须为有效 JSON，否则返回请求参数错误 |
 
 更新示例：
 
@@ -26,7 +26,7 @@
 - `latency_auto_enabled`：全局自动延迟检测开关，默认 `"true"`，仅管理员可读写。设为 `"false"` 后停止新增自动探测并取消未派发的自动任务，在途任务可完成；保留间隔设置，手动刷新和原有完整诊断仍可用，已有结果仍按当前时效过期。
 - `latency_check_interval_seconds`：全局延迟检测间隔，默认 `"180"`，只允许 `60` 至 `300` 的整数秒（含端点）。单项和批量更新都会校验，任一值非法时整次拒绝并保留原值；重启后保留。
 
-配置值均为字符串，例如开关使用 `"true"` / `"false"`。未保存过延迟检测配置时，`config/list` 和管理员 `config/get` 会返回默认值 `"true"` 和 `"180"`。延迟检测会建立真实连接，可能触发下游转发，产生的流量按现有转发规则计入套餐；不要将检测流量视为免扣或按次计费。先查询现值再修改指定键，不用整个配置快照覆盖。普通用户仅允许通过 `/api/v1/config/get` 读取显式白名单内的公开界面项与 `forward_compact_mode`；面板地址、分组偏好和敏感键仅限管理员；尊重接口拒绝结果，不导出密钥或完整敏感配置。
+配置值均为字符串，例如开关使用 `"true"` / `"false"`。未保存过延迟检测配置时，`config/list` 和管理员 `config/get` 会返回默认值 `"true"` 和 `"180"`。延迟检测会建立真实连接，可能触发下游转发，产生的流量按现有转发规则计入真实流量统计；检测流量不单独计费。先查询现值再修改指定键，不用整个配置快照覆盖。只有管理员网页会话可读取完整面板配置；未登录仅允许通过 `/api/v1/public/config/get` 或 `/api/v1/config/get` 读取公开界面项（如 `cloudflare_site_key`），面板地址、分组偏好和敏感键需管理员会话。尊重接口拒绝结果，不导出密钥或完整敏感配置。
 
 写入未注册的配置键会被拒绝。批量更新只有在全部键和值通过校验后才会提交。
 
@@ -39,7 +39,7 @@
 | `/api/v1/notification/telegram/get` | 传 `{}`，返回配置和 `configured`（已存密钥）、`lastTestAt`（毫秒）、`lastTestResult` |
 | `/api/v1/notification/telegram/save` | 完整提交 `revision`、`enabled`、`chatId`（字符串）、`topicId`（正整数或 0）、`success`、`failure`、`threshold`（1–30）、`windowMinutes`（1–60）、`cooldownMinutes`（1–1440）。`token` 省略或空值保留，替换时填写新值。清除用 `clearToken: true` 并关闭渠道 |
 | `/api/v1/notification/telegram/test` | 提交当前 `revision`，向已保存渠道发送一条模拟消息 |
-| `/api/v1/notification/telegram/test-report` | 提交当前 `revision`，立即向已保存渠道推送实际全站用量和所选排行，可能包含用户名、隧道名和规则名。先保存日报时区。手动测试不占用自动推送次数 |
+| `/api/v1/notification/telegram/test-report` | 提交当前 `revision`，立即向已保存渠道推送实际全站用量和所选排行，可能包含隧道名和规则名。先保存日报时区。手动测试不占用自动推送次数 |
 
 `get` 返回 `alerts`，`save` 可一并提交完整对象。省略整个对象保留已有设置，提交对象时请带齐五个布尔值。各项默认关闭，需要渠道 `enabled` 为真才推送。
 
@@ -49,7 +49,6 @@
 | `nodeRecovery` | 离线满 2 分钟后恢复，可独立于离线提醒开启 |
 | `trafficAbnormal` | 在线服务器持续出现计量异常满 5 分钟 |
 | `realmFailure` | 应运行的 Realm 自动重试后仍连续上报运行失败 |
-| `quotaExhausted` | 用户总配额或隧道配额耗尽，主控新触发转发暂停 |
 
 `get` 返回 `dailyReport`，`save` 可一并提交完整对象。整个字段省略时保留现有日报设置。
 
@@ -59,7 +58,6 @@
     "enabled": false,
     "time": "08:00",
     "timeZone": "Asia/Shanghai",
-    "users": true,
     "tunnels": true,
     "forwards": true,
     "limit": 5
@@ -68,5 +66,5 @@
 ```
 
 - `time` 用 24 小时制 `HH:mm`。`timeZone` 为 IANA 时区名，未配置时为空，前端首次填写浏览器时区。自动推送需要渠道和日报的 `enabled` 都为真。
-- `users` 控制昨日计费流量排行。`tunnels`、`forwards` 控制当前规则累计原始字节数的两项排行，隧道按规则归属汇总。`limit` 为 5、10、20 或 0（全部），各榜排除零流量。只有管理员时省略用户排行和规则所属用户名。
-- 两个测试接口仅在管理员明确请求相应测试时调用，共享 10 秒冷却。保存或测试遇到 409 先重新读取渠道，避免覆盖其他页面的修改。登录通知只针对管理员登录事件，日报统计所有用户。
+- `tunnels`、`forwards` 控制当前规则累计真实字节数的两项排行，隧道按规则归属汇总。小时趋势按真实上传与下载统计，不套用倍率。`limit` 为 5、10、20 或 0（全部），各榜排除零流量。日报只包含隧道与转发规则两项排行。
+- 两个测试接口仅在管理员明确请求相应测试时调用，共享 10 秒冷却。保存或测试遇到 409 先重新读取渠道，避免覆盖其他页面的修改。登录通知只针对管理员登录事件，日报统计全部服务器、隧道和规则的真实流量。

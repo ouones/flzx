@@ -5,7 +5,6 @@ type TelegramAlerts struct {
 	NodeRecovery    bool `json:"nodeRecovery"`
 	TrafficAbnormal bool `json:"trafficAbnormal"`
 	RealmFailure    bool `json:"realmFailure"`
-	QuotaExhausted  bool `json:"quotaExhausted"`
 }
 
 // Only confirmed, ongoing incidents survive a panel restart. No agent logs
@@ -21,7 +20,6 @@ type TelegramDailyReport struct {
 	Enabled  bool   `json:"enabled"`
 	Time     string `json:"time"`
 	TimeZone string `json:"timeZone"`
-	Users    bool   `json:"users"`
 	Tunnels  bool   `json:"tunnels"`
 	Forwards bool   `json:"forwards"`
 	Limit    int    `json:"limit"`

@@ -1,58 +1,18 @@
 package handler
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net"
 	"net/netip"
-	"slices"
 	"strconv"
 	"strings"
-	"time"
-
-	"go-backend/internal/store/model"
 )
-
-// DisableSafeRemoteAddrCheckForTesting allows bypassing the safety check during integration tests.
-var DisableSafeRemoteAddrCheckForTesting = false
 
 const (
 	maxForwardRemoteAddrLen = 2048
 	maxForwardRemoteTargets = 20
-	maxForwardResolvedIPs   = 64
 )
-
-var blockedForwardPrefixes = []netip.Prefix{
-	// IPv4 special-purpose ranges (documentation ranges 192.0.2.0/24,
-	// 198.51.100.0/24, 203.0.113.0/24 remain allowed for test compatibility).
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("10.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"),
-	netip.MustParsePrefix("127.0.0.0/8"),
-	netip.MustParsePrefix("169.254.0.0/16"),
-	netip.MustParsePrefix("172.16.0.0/12"),
-	netip.MustParsePrefix("192.0.0.0/24"),
-	netip.MustParsePrefix("192.168.0.0/16"),
-	netip.MustParsePrefix("198.18.0.0/15"),
-	netip.MustParsePrefix("224.0.0.0/4"),
-	netip.MustParsePrefix("240.0.0.0/4"),
-	// IPv6 special-purpose, loopback, NAT64, IPv4-compatible/translated,
-	// Teredo, 6to4, ULA, link-local, deprecated site-local, and multicast.
-	netip.MustParsePrefix("::/96"),
-	netip.MustParsePrefix("::ffff:0:0/96"),
-	netip.MustParsePrefix("::ffff:0:0:0/96"),
-	netip.MustParsePrefix("64:ff9b::/96"),
-	netip.MustParsePrefix("64:ff9b:1::/48"),
-	netip.MustParsePrefix("100::/64"),
-	netip.MustParsePrefix("2001::/32"),
-	netip.MustParsePrefix("2001:2::/48"),
-	netip.MustParsePrefix("2002::/16"),
-	netip.MustParsePrefix("fc00::/7"),
-	netip.MustParsePrefix("fe80::/10"),
-	netip.MustParsePrefix("fec0::/10"),
-	netip.MustParsePrefix("ff00::/8"),
-}
 
 func validateForwardRemoteAddrBounds(addr string) error {
 	if len(addr) > maxForwardRemoteAddrLen {
@@ -63,7 +23,7 @@ func validateForwardRemoteAddrBounds(addr string) error {
 		return fmt.Errorf("目标地址不能为空")
 	}
 	if len(parts) > maxForwardRemoteTargets {
-		return fmt.Errorf("目标地址数量不能超过 %d 个", maxForwardRemoteTargets)
+		return fmt.Errorf("目标地址数量超过上限 (%d)", maxForwardRemoteTargets)
 	}
 	return nil
 }
@@ -83,126 +43,6 @@ func splitRemoteParts(addr string) []string {
 	return out
 }
 
-func lookupForwardIPs(host string) ([]net.IP, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	return net.DefaultResolver.LookupIP(ctx, "ip", host)
-}
-
-// lookupForwardIPs uses the handler's resolver seam when configured so tests
-// and callers see the same controlled answers across snapshot and probes.
-func (h *Handler) lookupForwardIPs(host string) ([]net.IP, error) {
-	if h != nil && h.forwardLookup != nil {
-		return h.forwardLookup(host)
-	}
-	return lookupForwardIPs(host)
-}
-
-func (h *Handler) lookupForwardIPsContext(ctx context.Context, host string) ([]net.IP, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if h != nil && h.forwardLookup != nil {
-		type lookupResult struct {
-			ips []net.IP
-			err error
-		}
-		done := make(chan lookupResult, 1)
-		go func() {
-			ips, err := h.forwardLookup(host)
-			done <- lookupResult{ips: ips, err: err}
-		}()
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case result := <-done:
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			return result.ips, result.err
-		}
-	}
-	return net.DefaultResolver.LookupIP(ctx, "ip", host)
-}
-
-func resolveSafeRemoteAddr(addr string, lookup func(string) ([]net.IP, error)) (string, error) {
-	if DisableSafeRemoteAddrCheckForTesting {
-		return addr, nil
-	}
-	if err := validateForwardRemoteAddrBounds(addr); err != nil {
-		return "", err
-	}
-	parts := splitRemoteParts(addr)
-	var targets []string
-	seen := make(map[string]bool)
-	for _, part := range parts {
-		host, port, err := net.SplitHostPort(part)
-		if err != nil || host == "" {
-			return "", fmt.Errorf("目标地址格式错误，应为主机:端口")
-		}
-		portNumber, err := strconv.Atoi(port)
-		if err != nil || portNumber < 1 || portNumber > 65535 {
-			return "", fmt.Errorf("目标端口必须在 1-65535 范围内")
-		}
-		var ips []net.IP
-		if ip := net.ParseIP(host); ip != nil {
-			ips = []net.IP{ip}
-		} else {
-			ips, err = lookup(host)
-			if err != nil || len(ips) == 0 {
-				return "", fmt.Errorf("无法解析目标地址 %q", host)
-			}
-		}
-		start := len(targets)
-		for _, ip := range ips {
-			if !isPublicForwardIP(ip) {
-				return "", fmt.Errorf("普通用户的目标地址 %q 不允许指向本机、内网或特殊用途地址", part)
-			}
-			target := net.JoinHostPort(ip.String(), strconv.Itoa(portNumber))
-			if !seen[target] {
-				if len(targets) >= maxForwardResolvedIPs {
-					return "", fmt.Errorf("目标地址解析结果数量超过上限 (%d)", maxForwardResolvedIPs)
-				}
-				targets = append(targets, target)
-				seen[target] = true
-			}
-		}
-		// DNS answer order is unstable. Keep the caller's target order and
-		// sort only the addresses contributed by this particular target.
-		slices.Sort(targets[start:])
-	}
-	return strings.Join(targets, ","), nil
-}
-
-func isPublicForwardIP(ip net.IP) bool {
-	addr, ok := netip.AddrFromSlice(ip)
-	if !ok {
-		return false
-	}
-	addr = addr.Unmap()
-	if !addr.IsGlobalUnicast() || addr.IsPrivate() || addr.IsLoopback() ||
-		addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() ||
-		addr.IsInterfaceLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() {
-		return false
-	}
-	for _, prefix := range blockedForwardPrefixes {
-		if prefix.Contains(addr) {
-			return false
-		}
-	}
-	return true
-}
-
-// Preserve the user's domain in the database, but send only checked IPs to the
-// forwarding engine. This also checks old rules during redeploy and diagnosis.
-func (h *Handler) prepareForwardForRuntime(forward *forwardRecord) (*forwardRecord, error) {
-	user, err := h.repo.GetUserByID(forward.UserID)
-	if err != nil {
-		return nil, err
-	}
-	return prepareForwardForRuntimeWithOwner(forward, user, h.lookupForwardIPs)
-}
-
 var errForwardRuntimeInvalid = errors.New("invalid forward runtime target")
 
 type forwardRuntimeInvalidError struct {
@@ -212,17 +52,13 @@ type forwardRuntimeInvalidError struct {
 func (e forwardRuntimeInvalidError) Error() string { return e.msg }
 func (e forwardRuntimeInvalidError) Unwrap() error { return errForwardRuntimeInvalid }
 
-func prepareForwardForRuntimeWithOwner(forward *forwardRecord, owner *model.User, lookup func(string) ([]net.IP, error)) (*forwardRecord, error) {
-	if owner == nil {
-		return nil, forwardRuntimeInvalidError{msg: "转发所属用户不存在"}
+// Validate stored targets and send only canonical IP literals to the
+// forwarding engine. This also checks old rules during redeploy and diagnosis.
+func prepareForwardForRuntime(forward *forwardRecord) (*forwardRecord, error) {
+	if forward == nil {
+		return nil, forwardRuntimeInvalidError{msg: "转发不存在"}
 	}
-	if owner.RoleID == 0 {
-		return forward, nil
-	}
-	if lookup == nil {
-		lookup = lookupForwardIPs
-	}
-	remote, err := resolveSafeRemoteAddr(forward.RemoteAddr, lookup)
+	remote, err := normalizeForwardRemoteAddr(forward.RemoteAddr)
 	if err != nil {
 		return nil, forwardRuntimeInvalidError{msg: err.Error()}
 	}
@@ -231,14 +67,31 @@ func prepareForwardForRuntimeWithOwner(forward *forwardRecord, owner *model.User
 	return &copy, nil
 }
 
+// normalizeListenIP accepts only a plain IPv4 or IPv6 literal (optionally
+// bracketed) and returns its canonical form. Domains, ports, zones and
+// unspecified addresses are rejected so rule entries can only bind to an
+// actual address of an entry server.
+func normalizeListenIP(addr string) (string, error) {
+	trimmed := strings.TrimSpace(addr)
+	if trimmed == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+		trimmed = trimmed[1 : len(trimmed)-1]
+	}
+	parsed, err := netip.ParseAddr(trimmed)
+	if err != nil || parsed.Zone() != "" {
+		return "", fmt.Errorf("监听 IP %q 必须是 IPv4 或 IPv6 地址，不能包含端口或域名", addr)
+	}
+	if parsed.IsUnspecified() {
+		return "", fmt.Errorf("监听 IP %q 不能使用未指定地址", addr)
+	}
+	return parsed.Unmap().String(), nil
+}
+
 func validateListenIP(addr string) error {
-	if addr == "" {
-		return nil
-	}
-	if _, err := netip.ParseAddr(strings.Trim(addr, "[]")); err != nil {
-		return fmt.Errorf("监听 IP %q 必须是 IP 地址，不能包含端口", addr)
-	}
-	return nil
+	_, err := normalizeListenIP(addr)
+	return err
 }
 
 // Old database rows may still contain host:port. Never let that embedded port

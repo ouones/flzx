@@ -498,7 +498,7 @@ test("globe selection maps to tunnels carrying the matched rules", () => {
   );
 });
 
-test("only managed server regions are selectable while external targets stay on lines", () => {
+test("locatable managed and external-only regions are selectable as whole regions", () => {
   const fourRegionServers: GlobeServerInput[] = [
     { id: 120, name: "HK-120", status: 1, countryCode: "HK" },
     { id: 150, name: "SG-150", status: 1, countryCode: "SG" },
@@ -543,22 +543,6 @@ test("only managed server regions are selectable while external targets stay on 
   assert.equal(
     isGlobeSelectionValid(model, { kind: "region", regionCode: "US" }),
     true,
-  );
-  assert.equal(
-    isGlobeSelectionValid(model, {
-      kind: "region",
-      regionCode: "JP",
-      marker: "external",
-    }),
-    true,
-  );
-  assert.equal(
-    isGlobeSelectionValid(model, {
-      kind: "region",
-      regionCode: "JP",
-      marker: "managed",
-    }),
-    false,
   );
   assert.equal(
     isGlobeSelectionValid(model, { kind: "region", regionCode: "HK" }),
@@ -824,10 +808,10 @@ test("unlocated external targets stay in data without drawing geographic lines",
     segment("unresolved-target", 2, 1, null, {
       targetManaged: false,
       targetCountrySource: "unknown",
-      targetHost: "missing.example",
+      targetHost: "198.51.100.77",
       targetIP: "",
       targetPort: 22002,
-      externalNodeId: "ext:missing.example",
+      externalNodeId: "ext:198.51.100.77",
       linkState: "unresolved",
     }),
   ];
@@ -836,7 +820,7 @@ test("unlocated external targets stay in data without drawing geographic lines",
   assert.equal(model.segments.length, 2);
   assert.deepEqual(model.externalNodes.map((node) => node.id).sort(), [
     "ext:10.0.0.8",
-    "ext:missing.example",
+    "ext:198.51.100.77",
   ]);
   assert.equal(model.unlocatedExternalNodes.length, 2);
   assert.equal(
@@ -856,24 +840,24 @@ test("external node details enrich only visible segment references", () => {
     segments: [
       segment("visible-external", 1, 1, null, {
         targetManaged: false,
-        targetHost: "relay.example",
+        targetHost: "198.51.100.12",
         targetIP: "198.51.100.12",
         targetPort: 22001,
-        externalNodeId: "ext:relay.example@198.51.100.12",
+        externalNodeId: "ext:198.51.100.12",
       }),
     ],
     externalNodes: [
       {
-        id: "ext:relay.example@198.51.100.12",
-        host: "relay.example",
+        id: "ext:198.51.100.12",
+        host: "198.51.100.12",
         ip: "198.51.100.12",
         ports: [22001, 22002],
         countryCode: "JP",
         countrySource: "auto",
       },
       {
-        id: "ext:hidden.example",
-        host: "hidden.example",
+        id: "ext:198.51.100.99",
+        host: "198.51.100.99",
         ip: "198.51.100.99",
         ports: [443],
         countryCode: "US",
@@ -883,7 +867,7 @@ test("external node details enrich only visible segment references", () => {
   });
 
   assert.equal(model.externalNodes.length, 1);
-  assert.equal(model.externalNodes[0].host, "relay.example");
+  assert.equal(model.externalNodes[0].host, "198.51.100.12");
   assert.deepEqual(model.externalNodes[0].ports, [22001, 22002]);
   assert.equal(model.externalNodes[0].regionCode, "JP");
   assert.equal(model.unlocatedExternalNodes.length, 0);
@@ -997,7 +981,7 @@ test("external landing dots aggregate by region across cross-region lines only",
   assert.deepEqual(unlocated.externalLandingRegions, []);
 });
 
-test("#29 marker and region filters aggregate visible members and keep line parent context", () => {
+test("whole-region filters aggregate managed and external members and keep line parent context", () => {
   const servers: GlobeServerInput[] = [
     { id: 1, name: "HK-01", status: 1, countryCode: "HK" },
     { id: 2, name: "HK-02", status: 1, countryCode: "HK" },
@@ -1030,69 +1014,52 @@ test("#29 marker and region filters aggregate visible members and keep line pare
   const line = model.lines.find((item) => item.key === "HK>US");
 
   assert.ok(line);
-  const regionAll = globeLineSummary(line, {
-    kind: "region",
+  const usRegion = {
+    kind: "region" as const,
     regionCode: "US",
-  });
+  };
+  const regionAll = globeLineSummary(line, usRegion);
 
   assert.equal(regionAll.memberCount, 2);
   assert.equal(regionAll.independentCount, 2);
+  assert.equal(regionAll.status, "multiple");
 
-  const usDot = globeLineSummary(line, {
-    kind: "region",
-    regionCode: "US",
-    marker: "managed",
-  });
-
-  assert.equal(usDot.memberCount, 1);
-  assert.equal(usDot.status, "ok");
-  assert.equal(formatGlobeLineSummary(usDot), "82 ms");
-
-  const usDiamond = globeLineSummary(line, {
-    kind: "region",
-    regionCode: "US",
-    marker: "external",
-  });
-
-  assert.equal(usDiamond.memberCount, 1);
-  assert.equal(usDiamond.status, "timeout");
-  assert.equal(formatGlobeLineSummary(usDiamond), "超时");
-
-  const hkDot = globeLineSummary(line, {
+  const hkRegion = globeLineSummary(line, {
     kind: "region",
     regionCode: "HK",
-    marker: "managed",
   });
 
-  assert.equal(hkDot.memberCount, 2);
-  assert.equal(hkDot.independentCount, 2);
+  assert.equal(hkRegion.memberCount, 2);
+  assert.equal(hkRegion.independentCount, 2);
 
-  const parent = {
-    kind: "region" as const,
-    regionCode: "US",
-    marker: "managed" as const,
+  const nested = {
+    kind: "line" as const,
+    from: "HK",
+    to: "US",
+    parent: usRegion,
   };
-  const nested = { kind: "line" as const, from: "HK", to: "US", parent };
 
-  assert.equal(globeLineSummary(line, nested).memberCount, 1);
+  assert.equal(globeLineSummary(line, nested).memberCount, 2);
   assert.deepEqual(
     globeLineVisibleMembers(line.members, nested).map(
       (member) => member.segmentId,
     ),
-    ["hk-us-managed"],
+    ["hk-us-managed", "hk-us-external"],
   );
-  assert.deepEqual(selectionParent(nested), parent);
+  assert.deepEqual(selectionParent(nested), usRegion);
   assert.equal(selectionParent({ kind: "line", from: "HK", to: "US" }), null);
-  assert.deepEqual([...selectionMatchesForward(model, nested)].sort(), [101]);
+  assert.deepEqual(
+    [...selectionMatchesForward(model, nested)].sort(),
+    [101, 102],
+  );
   assert.deepEqual(
     [
       ...selectionMatchesForward(model, {
         kind: "region",
         regionCode: "US",
-        marker: "external",
       }),
-    ],
-    [102],
+    ].sort(),
+    [101, 102, 103],
   );
 });
 
@@ -1185,62 +1152,71 @@ test("#30 line selection with parent is invalid when no member intersects the pa
       targetPort: 22003,
     }),
   ];
-  const parentCases = [
-    {
-      parent: {
-        kind: "region" as const,
-        regionCode: "US",
-        marker: "external" as const,
-      },
-      retainedForwardId: 2,
-    },
-    {
-      parent: { kind: "server" as const, serverId: 2 },
-      retainedForwardId: 5,
-    },
-  ];
+  const beforeSegments = baseSegments(true);
+  const before = buildGlobeModel({ servers, segments: beforeSegments });
+  const usRegion = { kind: "region" as const, regionCode: "US" };
+  const regionLineSelection = {
+    kind: "line" as const,
+    from: "HK",
+    to: "US",
+    parent: usRegion,
+  };
 
-  for (const item of parentCases) {
-    const beforeSegments = baseSegments(true);
-    const before = buildGlobeModel({ servers, segments: beforeSegments });
-    const lineSelection = {
-      kind: "line" as const,
-      from: "HK",
-      to: "US",
-      parent: item.parent,
-    };
+  assert.equal(isGlobeSelectionValid(before, regionLineSelection), true);
+  assert.deepEqual(
+    [...selectionMatchesForward(before, regionLineSelection)].sort(),
+    [1, 2, 5],
+  );
 
-    assert.equal(isGlobeSelectionValid(before, lineSelection), true);
-    const beforeForwards = [
-      ...selectionMatchesForward(before, lineSelection),
-    ].sort();
-
-    assert.ok(beforeForwards.includes(item.retainedForwardId));
-
-    const afterSegments = beforeSegments.filter(
+  // Removing the external member still leaves managed HK>US members that
+  // match the whole-region US parent.
+  const regionAfter = buildGlobeModel({
+    servers,
+    segments: beforeSegments.filter(
       (seg) => seg.id !== "hk-us-external" && seg.id !== "hk-us-server-2",
-    );
-    const after = buildGlobeModel({ servers, segments: afterSegments });
+    ),
+  });
 
-    assert.ok(
-      after.lines.some((line) => line.key === "HK>US"),
-      "line HK>US itself must remain",
-    );
-    assert.equal(
-      after.lines
-        .find((line) => line.key === "HK>US")!
-        .members.map((member) => member.segmentId)
-        .join(","),
-      "hk-us-managed",
-    );
-    assert.equal(
-      isGlobeSelectionValid(after, item.parent),
-      true,
-      "parent selection alone must remain valid",
-    );
-    assert.equal(isGlobeSelectionValid(after, lineSelection), false);
-    assert.deepEqual([...selectionMatchesForward(after, lineSelection)], []);
-  }
+  assert.equal(isGlobeSelectionValid(regionAfter, usRegion), true);
+  assert.equal(isGlobeSelectionValid(regionAfter, regionLineSelection), true);
+  assert.deepEqual(
+    [...selectionMatchesForward(regionAfter, regionLineSelection)].sort(),
+    [1],
+  );
+
+  const serverParent = { kind: "server" as const, serverId: 2 };
+  const serverLineSelection = {
+    kind: "line" as const,
+    from: "HK",
+    to: "US",
+    parent: serverParent,
+  };
+
+  assert.equal(isGlobeSelectionValid(before, serverLineSelection), true);
+  assert.ok(
+    [...selectionMatchesForward(before, serverLineSelection)].includes(5),
+  );
+  const serverAfter = buildGlobeModel({
+    servers,
+    segments: beforeSegments.filter(
+      (seg) => seg.id !== "hk-us-external" && seg.id !== "hk-us-server-2",
+    ),
+  });
+
+  assert.ok(
+    serverAfter.lines.some((line) => line.key === "HK>US"),
+    "line HK>US itself must remain",
+  );
+  assert.equal(
+    isGlobeSelectionValid(serverAfter, serverParent),
+    true,
+    "parent selection alone must remain valid",
+  );
+  assert.equal(isGlobeSelectionValid(serverAfter, serverLineSelection), false);
+  assert.deepEqual(
+    [...selectionMatchesForward(serverAfter, serverLineSelection)],
+    [],
+  );
 });
 
 test("member result reason follows the effective state over a stale server message", () => {

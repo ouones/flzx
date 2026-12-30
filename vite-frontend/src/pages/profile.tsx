@@ -8,7 +8,6 @@ import {
   ShieldCheck,
   LogOut,
   Settings,
-  Users,
   type LucideIcon,
 } from "lucide-react";
 
@@ -171,13 +170,6 @@ export default function ProfilePage() {
   // On phones the sidebar is gone; these are its admin pages.
   const shortcuts: RowItem[] = [
     {
-      key: "/user",
-      label: t("用户管理"),
-      description: t("分配中转隧道"),
-      icon: Users,
-      onPress: go("/user"),
-    },
-    {
       key: "/config",
       label: t("网站配置"),
       description: t("站点、外观与安全"),
@@ -305,16 +297,14 @@ export default function ProfilePage() {
           {username}
         </span>
         <span className="block text-[13px] text-default-500">
-          {admin ? t("管理员") : t("普通用户")}
+          {t("管理员")}
         </span>
       </span>
     </div>
   ) : (
     <div className="flex items-baseline justify-between gap-3 border-b border-divider px-1 pb-3">
       <span className="truncate text-sm">{username}</span>
-      <span className="shrink-0 text-xs text-muted-data">
-        {admin ? t("管理员") : t("普通用户")}
-      </span>
+      <span className="shrink-0 text-xs text-muted-data">{t("管理员")}</span>
     </div>
   );
   const logoutRow = (
@@ -333,7 +323,7 @@ export default function ProfilePage() {
       <div className="@container w-full flex-1">
         <PageHeader
           description={isH5 ? undefined : t("你的账户和登录方式")}
-          title={isH5 ? (admin ? t("更多") : t("我的")) : t("账户与登录")}
+          title={isH5 ? t("更多") : t("账户与登录")}
         />
         <div className={isH5 ? "space-y-6" : "space-y-8"}>
           {account}

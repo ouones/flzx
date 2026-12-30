@@ -31,7 +31,6 @@ const alertOptions = [
   ["nodeRecovery", "服务器恢复", "离线满 2 分钟后重新上线时通知。"],
   ["trafficAbnormal", "流量统计异常", "统计异常持续 5 分钟后通知。"],
   ["realmFailure", "Realm 运行异常", "Realm 自动恢复失败时通知。"],
-  ["quotaExhausted", "用户流量耗尽", "流量用尽并触发转发暂停时通知。"],
 ] as const;
 
 function editable(data: TelegramStatus): TelegramForm {

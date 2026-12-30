@@ -1,9 +1,8 @@
-import { purgePrivateConfigCache } from "@/config/public-cache";
-import { clearPageCache } from "@/hooks/use-cached-state";
+import { purgePrivateConfigCache } from "../config/public-cache.ts";
+import { clearPageCache } from "../hooks/use-cached-state.ts";
 
 export interface LoginSessionPayload {
   userId: number;
-  role_id: number;
   name: string;
   expiresAt: number;
   requirePasswordChange?: boolean;
@@ -12,17 +11,17 @@ export interface LoginSessionPayload {
 export const SESSION_UPDATED_EVENT = "sessionUpdated";
 let current: LoginSessionPayload | null = null;
 const changes =
+  typeof window === "undefined" ||
   typeof BroadcastChannel === "undefined" ||
-  import.meta.env.VITE_DEMO === "true"
+  import.meta.env?.VITE_DEMO === "true"
     ? null
     : new BroadcastChannel("flzx-session");
 
 if (changes) changes.onmessage = () => window.location.reload();
 
-export const getRoleId = () => current?.role_id ?? null;
 export const getUserId = () => current?.userId ?? null;
 export const getSessionName = () => current?.name ?? null;
-export const getAdminFlag = () => getRoleId() === 0;
+export const getAdminFlag = () => current?.userId === 1;
 export const getRequirePasswordChange = () =>
   Boolean(current?.requirePasswordChange);
 export const hasSession = () => current !== null;
@@ -45,7 +44,9 @@ export function writeLoginSession(payload: LoginSessionPayload, notify = true) {
   clearPageCache();
   purgePrivateConfigCache();
   current = payload;
-  window.dispatchEvent(new Event(SESSION_UPDATED_EVENT));
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(SESSION_UPDATED_EVENT));
+  }
   if (notify) changes?.postMessage("login");
 }
 
@@ -53,6 +54,8 @@ export function clearSession(notify = false) {
   clearPageCache();
   purgePrivateConfigCache();
   current = null;
-  window.dispatchEvent(new Event(SESSION_UPDATED_EVENT));
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(SESSION_UPDATED_EVENT));
+  }
   if (notify) changes?.postMessage("logout");
 }

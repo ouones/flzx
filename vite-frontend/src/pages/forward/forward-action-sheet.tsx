@@ -7,13 +7,16 @@ import { useEffect, useState } from "react";
 import { ActionSheet } from "@/components/action-sheet";
 import { formatDate } from "@/components/page-kit";
 import {
+  TrafficAmounts,
+  TrafficHistoryPanel,
+} from "@/components/traffic-history";
+import {
   formatInAddress,
   hasMultipleAddresses,
   splitForwardTargets,
 } from "@/pages/forward/address";
 import { AddressLine, AddressLines } from "@/pages/forward/address-flags";
 import {
-  getForwardFlowText,
   getStatusDisplay,
   getStrategyDisplay,
   hasForwardFlow,
@@ -160,13 +163,14 @@ export function ForwardActionSheet({
         hasMultipleAddresses(forward.remoteAddr)
           ? ["策略", getStrategyDisplay(forward.strategy).text]
           : null,
-        forward.rawInFlow != null
-          ? [
-              "原始流量",
-              getForwardFlowText(forward.rawInFlow, forward.rawOutFlow),
-            ]
-          : null,
-        ["计费流量", getForwardFlowText(forward.inFlow, forward.outFlow)],
+        [
+          "上传 / 下载",
+          <TrafficAmounts
+            key="traffic"
+            inFlow={forward.inFlow}
+            outFlow={forward.outFlow}
+          />,
+        ],
         formatDate(forward.createdTime, true)
           ? ["创建时间", formatDate(forward.createdTime, true)]
           : null,
@@ -236,7 +240,7 @@ export function ForwardActionSheet({
               },
               {
                 key: "reset-flow",
-                label: "流量清零",
+                label: "重置流量",
                 disabled: !hasForwardFlow(forward),
                 onPress: () => onResetFlow(forward),
               },
@@ -296,6 +300,11 @@ export function ForwardActionSheet({
               ))}
             </div>
           )}
+          <TrafficHistoryPanel
+            active={Boolean(forward)}
+            objectId={forward.id}
+            scope="forward"
+          />
         </div>
       )}
     </ActionSheet>

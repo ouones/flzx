@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"net/netip"
 	"sort"
 	"strings"
@@ -15,7 +14,6 @@ import (
 	"time"
 
 	"go-backend/internal/network"
-	"go-backend/internal/store/model"
 	"go-backend/internal/store/repo"
 )
 
@@ -173,9 +171,8 @@ type latencyService struct {
 	autoInFlight        int
 	nodeInFlight        map[int64]int
 
-	catalogProvider      func(ctx context.Context) (latencyCatalog, error)
-	actorCatalogProvider func(ctx context.Context, userID int64, roleID int) (latencyCatalog, error)
-	validate             func(ctx context.Context, seg latencySegment) bool
+	catalogProvider func(ctx context.Context) (latencyCatalog, error)
+	validate        func(ctx context.Context, seg latencySegment) bool
 
 	wakeCh chan struct{}
 
@@ -217,7 +214,6 @@ func (h *Handler) ensureLatency() *latencyService {
 		if h.latency == nil {
 			svc := newLatencyService(h)
 			svc.catalogProvider = h.buildLatencyAdminCatalog
-			svc.actorCatalogProvider = h.buildLatencyActorCatalog
 			h.latency = svc
 		}
 	})
@@ -577,7 +573,7 @@ func (s *latencyService) manualRefreshRateLimited(userID int64, now time.Time) b
 	return len(kept) >= latencyManualRefreshBurst
 }
 
-// beginManualRequest bounds expensive refresh work (graph/DNS composition) with
+// beginManualRequest bounds expensive refresh work (graph composition) with
 // a separate resource budget from the per-user probe count window.
 func (s *latencyService) beginManualRequest() (release func(), busy bool) {
 	if s == nil {
@@ -728,7 +724,6 @@ type latencyAutoRuntimeToken struct {
 	Status         int
 	PauseReason    string
 	PausePending   int
-	ResumePending  int
 	Ports          string
 	Protocol       string
 }
@@ -768,13 +763,12 @@ func (h *Handler) snapshotLatencyRuntime(seg latencySegment) (latencyAutoRuntime
 	}
 	return latencyAutoRuntimeToken{
 		ForwardUpdated: forward.UpdatedTime,
-		UserID:         forward.UserID,
+		UserID:         accountAdminID,
 		TunnelID:       forward.TunnelID,
 		RemoteAddr:     forward.RemoteAddr,
 		Status:         forward.Status,
 		PauseReason:    forward.PauseReason,
 		PausePending:   forward.PausePending,
-		ResumePending:  forward.ResumePending,
 		Ports:          strings.Join(portParts, ";"),
 		Protocol:       protocol,
 	}, true
@@ -1086,7 +1080,7 @@ func (h *Handler) checkLatencySegmentEligibility(seg latencySegment, nowMs int64
 	if err != nil || forward == nil {
 		return errForwardNotFound
 	}
-	if seg.UserID > 0 && forward.UserID != seg.UserID {
+	if seg.UserID > 0 && seg.UserID != accountAdminID {
 		return errForwardNotFound
 	}
 	if seg.TunnelID > 0 && forward.TunnelID != seg.TunnelID {
@@ -1102,25 +1096,10 @@ func (h *Handler) checkLatencySegmentEligibility(seg latencySegment, nowMs int64
 	if tunnel.Status != 1 {
 		return newForwardActionDeniedError("隧道已禁用，无法检测转发")
 	}
-	owner, err := h.repo.GetUserByID(forward.UserID)
-	if err != nil {
+	if _, err := prepareForwardForRuntime(forward); err != nil {
 		return err
 	}
-	if owner == nil {
-		return newForwardActionDeniedError("转发所属账号已停用或不存在")
-	}
-	var grant *model.UserTunnel
-	if owner.RoleID != 0 {
-		grantRow, gErr := h.repo.GetUserTunnelByUserAndTunnel(forward.UserID, forward.TunnelID)
-		if gErr != nil {
-			return gErr
-		}
-		if grantRow == nil {
-			return newForwardActionDeniedError("转发所属用户没有该隧道的权限")
-		}
-		grant = grantRow
-	}
-	return checkForwardRuntimeAccess(owner, grant, nowMs)
+	return nil
 }
 
 func (h *Handler) latencySegmentTargetCurrent(seg latencySegment) (bool, error) {
@@ -1138,32 +1117,13 @@ func (h *Handler) latencySegmentTargetCurrentContext(ctx context.Context, seg la
 	if err != nil || forward == nil {
 		return false, errForwardNotFound
 	}
-	owner, err := h.repo.GetUserByID(forward.UserID)
-	if err != nil || owner == nil {
-		return false, newForwardActionDeniedError("转发所属账号已停用或不存在")
-	}
-	prepared := forward
-	lookup := h.lookupForwardIPs
-	if owner.RoleID != 0 {
-		dnsLookup := lookup
-		if !DisableSafeRemoteAddrCheckForTesting {
-			dnsLookup = func(host string) ([]net.IP, error) {
-				return h.realmDNS.lookupContext(ctx, h.lookupForwardIPsContext, host)
-			}
-		} else {
-			dnsLookup = func(host string) ([]net.IP, error) {
-				return h.lookupForwardIPsContext(ctx, host)
-			}
+	if _, err := prepareForwardForRuntime(forward); err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
 		}
-		prepared, err = prepareForwardForRuntimeWithOwner(forward, owner, dnsLookup)
-		if err != nil {
-			if ctx.Err() != nil {
-				return false, ctx.Err()
-			}
-			return false, err
-		}
+		return false, err
 	}
-	contains := forwardContainsLatencyTarget(prepared.RemoteAddr, seg.Key, lookup)
+	contains := forwardContainsLatencyTarget(forward.RemoteAddr, seg.Key)
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
@@ -1181,26 +1141,14 @@ func (h *Handler) nodeOnlineForLatency(nodeID int64) bool {
 	return err == nil && node != nil && node.Status == 1
 }
 
-func forwardContainsLatencyTarget(remoteAddr string, key latencyProbeKey, lookup func(string) ([]net.IP, error)) bool {
-	for _, raw := range splitRemoteTargets(remoteAddr) {
-		host, port, err := parseTargetAddress(raw)
-		if err != nil || port != key.TargetPort {
+func forwardContainsLatencyTarget(remoteAddr string, key latencyProbeKey) bool {
+	for _, raw := range network.SplitTargets(remoteAddr) {
+		parsed, err := network.ParseTargetAddress(raw)
+		if err != nil || parsed.Port != key.TargetPort {
 			continue
 		}
-		if normalizeLatencyIP(host) == key.TargetIP {
+		if normalizeLatencyIP(parsed.Host) == key.TargetIP {
 			return true
-		}
-		if net.ParseIP(host) != nil {
-			continue
-		}
-		ips, err := lookup(host)
-		if err != nil {
-			continue
-		}
-		for _, ip := range ips {
-			if normalizeLatencyIP(ip.String()) == key.TargetIP {
-				return true
-			}
 		}
 	}
 	return false

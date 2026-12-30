@@ -2,6 +2,7 @@ import type {
   GlobeLine,
   GlobeLineMember,
   GlobeLineSummary,
+  GlobeMarkerType,
   GlobeModel,
   GlobeRegionNode,
   GlobeSelection,
@@ -25,10 +26,10 @@ export const MANAGED_REGION_STATUS_LABEL: Record<ManagedRegionStatus, string> =
     offline: "全部离线",
   };
 
-export const MANAGED_REGION_STATUS_TONE: Record<ManagedRegionStatus, string> = {
-  online: "var(--success)",
-  partial: "var(--warning)",
-  offline: "var(--danger)",
+/** Marker fill colors distinguish managed regions from external-only ones. */
+export const MAP_MARKER_TYPE_COLOR: Record<GlobeMarkerType, string> = {
+  managed: "var(--map-marker-managed)",
+  external: "var(--map-marker-external)",
 };
 
 /** Aggregates managed-server online state for one region. */
@@ -195,27 +196,18 @@ export function relatedMapMarkerKeys(
 ): Set<string> | null {
   if (!selection) return null;
   const keys = new Set<string>();
-  const addRegion = (regionCode: string | null, managed: boolean) => {
-    if (!regionCode) return;
-    keys.add(`${managed ? "managed" : "external"}:${regionCode}`);
+  const addRegion = (regionCode: string | null) => {
+    if (regionCode) keys.add(regionCode);
   };
 
   if (selection.kind === "region") {
-    if (selection.marker === "managed") addRegion(selection.regionCode, true);
-    else if (selection.marker === "external")
-      addRegion(selection.regionCode, false);
-    else {
-      addRegion(selection.regionCode, true);
-      addRegion(selection.regionCode, false);
-    }
+    addRegion(selection.regionCode);
   }
   // Unlocated rules still highlight the managed regions of their entries.
   for (const segment of model.segments) {
     if (!segmentMatchesSelection(segment, selection)) continue;
-    addRegion(segment.sourceRegion, true);
-    if (segment.targetRegion) {
-      addRegion(segment.targetRegion, segment.targetManaged);
-    }
+    addRegion(segment.sourceRegion);
+    if (segment.targetRegion) addRegion(segment.targetRegion);
   }
 
   return keys;

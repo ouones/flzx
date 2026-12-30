@@ -27,6 +27,7 @@ type forwardCounterSample struct {
 
 type nftTrafficDelta struct {
 	ForwardID int64
+	NodeID    int64
 	BytesIn   int64
 	BytesOut  int64
 }
@@ -88,12 +89,10 @@ func (h *Handler) accountForwardCounterSamplesTx(nodeID int64, samples []forward
 		log.Printf("forward counter accounting skipped state advance op=unaccounted_delta node_id=%d forward_id=%d", nodeID, missingForwardID)
 		return flowUploadBatch{}, fmt.Errorf("unaccounted counter delta for forward %d", missingForwardID)
 	}
-	resets, err := h.repo.ApplyTrafficAccounting(batch.flowDeltas, newStates, now)
-	if err != nil {
+	if err := h.repo.ApplyTrafficAccounting(batch.flowDeltas, newStates, now); err != nil {
 		log.Printf("forward counter accounting failed op=accounting node_id=%d err=%v", nodeID, err)
 		return flowUploadBatch{}, err
 	}
-	batch.resets = resets
 	return batch, nil
 }
 
@@ -208,6 +207,7 @@ func buildNftCounterDeltas(nodeID int64, samples []forwardCounterSample, oldStat
 
 		delta := deltaByForward[sample.ForwardID]
 		delta.ForwardID = sample.ForwardID
+		delta.NodeID = nodeID
 		rawDeltaInt := int64(rawDelta)
 		if direction == counterDirectionToTarget {
 			if delta.BytesIn > math.MaxInt64-rawDeltaInt {
@@ -242,8 +242,8 @@ func buildNftCounterDeltas(nodeID int64, samples []forwardCounterSample, oldStat
 	return deltas, stateInputs
 }
 
-// buildNftFlowUploadBatch applies the tunnel's billing mode and traffic ratio
-// while preserving raw forwardTraffic totals for accounting integrity checks.
+// buildNftFlowUploadBatch records real upload/download bytes per forward and
+// entry node without any billing mode or ratio.
 func buildNftFlowUploadBatch(deltas []nftTrafficDelta, metas map[int64]repo.FlowUploadForwardMeta) flowUploadBatch {
 	batch := flowUploadBatch{
 		forwardTraffic: make(map[int64]tunnelTrafficDelta),
@@ -268,19 +268,51 @@ func buildNftFlowUploadBatch(deltas []nftTrafficDelta, metas map[int64]repo.Flow
 		}
 	}
 
-	batch.flowDeltas = make([]repo.FlowUploadCounterDelta, 0, len(orderedForwardIDs))
-	for _, forwardID := range orderedForwardIDs {
-		meta := metas[forwardID]
-		raw := batch.forwardTraffic[forwardID]
-		billedIn, billedOut := calculateBilledFlow(raw.bytesIn, raw.bytesOut, meta.TunnelFlow, meta.TrafficRatio)
+	// Attribute real bytes to each entry node separately. A multi-entry rule
+	// reports from several nodes; the rule and its tunnel receive the sum
+	// while each server keeps only the bytes its own port measured.
+	type nodeKey struct {
+		forwardID int64
+		nodeID    int64
+	}
+	nodeDeltas := make(map[nodeKey]tunnelTrafficDelta, len(orderedForwardIDs))
+	nodeOrder := make([]nodeKey, 0, len(orderedForwardIDs))
+	for _, delta := range deltas {
+		if _, exists := metas[delta.ForwardID]; !exists {
+			continue
+		}
+		if delta.BytesIn < 0 || delta.BytesOut < 0 {
+			continue
+		}
+		key := nodeKey{forwardID: delta.ForwardID, nodeID: delta.NodeID}
+		current := nodeDeltas[key]
+		if current.bytesIn > math.MaxInt64-delta.BytesIn || current.bytesOut > math.MaxInt64-delta.BytesOut {
+			continue
+		}
+		current.bytesIn += delta.BytesIn
+		current.bytesOut += delta.BytesOut
+		if _, seen := nodeDeltas[key]; !seen {
+			nodeOrder = append(nodeOrder, key)
+		}
+		nodeDeltas[key] = current
+	}
+	sort.Slice(nodeOrder, func(i, j int) bool {
+		if nodeOrder[i].forwardID != nodeOrder[j].forwardID {
+			return nodeOrder[i].forwardID < nodeOrder[j].forwardID
+		}
+		return nodeOrder[i].nodeID < nodeOrder[j].nodeID
+	})
+
+	batch.flowDeltas = make([]repo.FlowUploadCounterDelta, 0, len(nodeOrder))
+	for _, key := range nodeOrder {
+		meta := metas[key.forwardID]
+		raw := nodeDeltas[key]
 		batch.flowDeltas = append(batch.flowDeltas, repo.FlowUploadCounterDelta{
-			ForwardID:    forwardID,
-			UserID:       meta.UserID,
-			UserTunnelID: meta.UserTunnelID,
-			InFlow:       billedIn,
-			OutFlow:      billedOut,
-			RawInFlow:    raw.bytesIn,
-			RawOutFlow:   raw.bytesOut,
+			ForwardID: key.forwardID,
+			NodeID:    key.nodeID,
+			TunnelID:  meta.TunnelID,
+			InFlow:    raw.bytesIn,
+			OutFlow:   raw.bytesOut,
 		})
 	}
 	return batch

@@ -14,6 +14,7 @@ import (
 	"go-backend/internal/auth"
 	"go-backend/internal/authtest"
 	"go-backend/internal/security"
+	"go-backend/internal/store/model"
 	"go-backend/internal/store/repo"
 
 	"github.com/gorilla/websocket"
@@ -28,7 +29,7 @@ func TestServeHTTPRejectsDisabledAdminToken(t *testing.T) {
 
 	server := NewServer(nil, secret)
 	server.SetUserAuthStateLookup(func(userID int64) (*auth.UserAuthState, error) {
-		return &auth.UserAuthState{ID: userID, RoleID: 0, Status: 0, PasswordChangedAt: 0}, nil
+		return &auth.UserAuthState{ID: userID, Status: 0, PasswordChangedAt: 0}, nil
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/system-info?type=0", nil)
@@ -50,7 +51,7 @@ func TestServeHTTPRejectsQuerySecret(t *testing.T) {
 	}
 	server := NewServer(nil, secret)
 	server.SetUserAuthStateLookup(func(userID int64) (*auth.UserAuthState, error) {
-		return &auth.UserAuthState{ID: userID, RoleID: 0, Status: 1, PasswordChangedAt: 0}, nil
+		return &auth.UserAuthState{ID: userID, Status: 1, PasswordChangedAt: 0}, nil
 	})
 
 	for _, target := range []string{
@@ -68,14 +69,14 @@ func TestServeHTTPRejectsQuerySecret(t *testing.T) {
 
 func TestServeHTTPRejectsNonAdminToken(t *testing.T) {
 	secret := "unit-test-secret"
-	token, err := authtest.GenerateToken(2, "normal_user", 1, secret)
+	token, err := authtest.GenerateToken(2, "normal_user", 0, secret)
 	if err != nil {
 		t.Fatalf("generate token: %v", err)
 	}
 
 	server := NewServer(nil, secret)
 	server.SetUserAuthStateLookup(func(userID int64) (*auth.UserAuthState, error) {
-		return &auth.UserAuthState{ID: userID, RoleID: 1, Status: 1, PasswordChangedAt: 0}, nil
+		return &auth.UserAuthState{ID: userID, Status: 1, PasswordChangedAt: 0}, nil
 	})
 
 	req := httptest.NewRequest(http.MethodGet, "/system-info?type=0", nil)
@@ -92,16 +93,16 @@ func TestServeHTTPRejectsNonAdminToken(t *testing.T) {
 func TestValidateAdminSessionRejectsAuthStateChanges(t *testing.T) {
 	secret := "unit-test-secret"
 	version := int64(0)
-	claims := auth.Claims{Sub: "1", RoleID: 0, Exp: time.Now().Unix() + 60, CredentialVersion: &version}
+	claims := auth.Claims{Sub: "1", Exp: time.Now().Unix() + 60, CredentialVersion: &version}
 
 	tests := []struct {
 		name  string
 		state *auth.UserAuthState
 	}{
-		{name: "disabled", state: &auth.UserAuthState{ID: 1, RoleID: 0, Status: 0, PasswordChangedAt: 0}},
-		{name: "role changed", state: &auth.UserAuthState{ID: 1, RoleID: 1, Status: 1, PasswordChangedAt: 0}},
-		{name: "password changed", state: &auth.UserAuthState{ID: 1, RoleID: 0, Status: 1, PasswordChangedAt: version + 1}},
-		{name: "must change password", state: &auth.UserAuthState{ID: 1, RoleID: 0, Status: 1, PasswordChangedAt: 0, MustChangePassword: true}},
+		{name: "disabled", state: &auth.UserAuthState{ID: 1, Status: 0, PasswordChangedAt: 0}},
+		{name: "role changed", state: &auth.UserAuthState{ID: 2, Status: 1, PasswordChangedAt: 0}},
+		{name: "password changed", state: &auth.UserAuthState{ID: 1, Status: 1, PasswordChangedAt: version + 1}},
+		{name: "must change password", state: &auth.UserAuthState{ID: 1, Status: 1, PasswordChangedAt: 0, MustChangePassword: true}},
 	}
 
 	for _, tt := range tests {
@@ -121,10 +122,10 @@ func TestValidateAdminSessionRejectsAuthStateChanges(t *testing.T) {
 func TestAdminSessionMatchesVerifiedPasswordVersion(t *testing.T) {
 	const secret = "unit-test-secret"
 	s := NewServer(nil, secret)
-	state := &auth.UserAuthState{ID: 1, RoleID: 0, Status: 1}
+	state := &auth.UserAuthState{ID: 1, Status: 1}
 	s.SetUserAuthStateLookup(func(int64) (*auth.UserAuthState, error) { return state, nil })
 	version := int64(0)
-	claims := auth.Claims{Sub: "1", RoleID: 0, Exp: time.Now().Unix() + 60, CredentialVersion: &version}
+	claims := auth.Claims{Sub: "1", Exp: time.Now().Unix() + 60, CredentialVersion: &version}
 	if !s.adminAccountActive(1, claims) {
 		t.Fatal("initial version did not match")
 	}
@@ -137,10 +138,10 @@ func TestAdminSessionMatchesVerifiedPasswordVersion(t *testing.T) {
 func TestValidateAdminSessionRejectsExpiredSession(t *testing.T) {
 	secret := "unit-test-secret"
 	version := int64(0)
-	claims := auth.Claims{Sub: "1", RoleID: 0, Exp: 1, CredentialVersion: &version}
+	claims := auth.Claims{Sub: "1", Exp: 1, CredentialVersion: &version}
 	server := NewServer(nil, secret)
 	server.SetUserAuthStateLookup(func(userID int64) (*auth.UserAuthState, error) {
-		return &auth.UserAuthState{ID: userID, RoleID: 0, Status: 1, PasswordChangedAt: 0}, nil
+		return &auth.UserAuthState{ID: userID, Status: 1, PasswordChangedAt: 0}, nil
 	})
 
 	if ok := server.adminAccountActive(1, claims); ok {
@@ -262,28 +263,34 @@ func TestTCPPingCommandCarriesQueueAndExecutionBudget(t *testing.T) {
 	}
 }
 
-func TestRealtimeRejectsValidNonAdminSession(t *testing.T) {
+func TestRealtimeRejectsNonAdminSession(t *testing.T) {
 	const secret = "test-session-secret"
 	r, err := repo.Open(t.TempDir() + "/session.db")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	now := time.Now()
-	id, err := r.CreateUser("viewer", "unused", 1, now.Add(time.Hour).UnixMilli(), 1, 1, 1, 1, now.UnixMilli())
-	if err != nil {
+	if err := r.SetUserMustChangePassword(1, false); err != nil {
 		t.Fatal(err)
 	}
-	value, err := authtest.Session(r, id, secret)
-	if err != nil {
+	now := time.Now()
+	if err := r.DB().Create(&model.User{ID: 2, User: "viewer", Pwd: "unused", Status: 1, CreatedTime: now.UnixMilli()}).Error; err != nil {
+		t.Fatal(err)
+	}
+	value := auth.OpaqueID()
+	if err := r.DB().Create(&model.BrowserSession{
+		Hash: auth.SessionDigest(value, secret), DeviceID: auth.OpaqueID(),
+		UserID: 2, Version: 0, CreatedAtMs: now.UnixMilli(), ActiveAtMs: now.UnixMilli(),
+		ExpiresAtMs: now.Add(time.Hour).UnixMilli(),
+	}).Error; err != nil {
 		t.Fatal(err)
 	}
 	s := NewServer(r, secret)
 	s.SetUserAuthStateLookup(r.GetUserAuthState)
 	req := httptest.NewRequest(http.MethodGet, "/system-info?type=0&session=1", nil)
 	authtest.Browser(req, value)
-	if claims, ok := r.BrowserClaims(auth.CookieDigest(req, secret)); !ok || claims.RoleID != 1 {
-		t.Fatal("expected a valid regular user session")
+	if _, ok := r.BrowserClaims(auth.CookieDigest(req, secret)); ok {
+		t.Fatal("expected an ordinary user session to be rejected")
 	}
 	rec := httptest.NewRecorder()
 	s.ServeHTTP(rec, req)

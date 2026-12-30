@@ -4,9 +4,8 @@ import type {
   RefObject,
 } from "react";
 import type {
-  GlobeExternalRegionNode,
   GlobeModel,
-  GlobeRegionNode,
+  GlobeRegionView,
   GlobeSelection,
 } from "../globe/model.ts";
 import type { MapCardPlacement } from "./map-card-placement.ts";
@@ -16,16 +15,21 @@ import type { MapViewport } from "./use-map-viewport.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { externalHostSummaries } from "./map-detail.ts";
+import { globeRegionViews } from "../globe/model.ts";
+
+import { externalHostGroups } from "./map-detail.ts";
 import { placeMapCard } from "./map-card-placement.ts";
 import {
+  MAP_MARKER_TYPE_COLOR,
   MANAGED_REGION_STATUS_LABEL,
-  MANAGED_REGION_STATUS_TONE,
   managedRegionStatus,
   managedServerStatusLabel,
 } from "./map-status.ts";
-import { mapMarkerSelection, markerLeaderLines } from "./map-marker-layout.ts";
-import { MAP_HEIGHT, MAP_WIDTH, pointToPercent } from "./projection.ts";
+import {
+  mapMarkerSelection,
+  markerButtonTransform,
+} from "./map-marker-layout.ts";
+import { pointToPercent } from "./projection.ts";
 
 import { CountryFlag } from "@/components/country";
 import { useI18n } from "@/i18n";
@@ -44,21 +48,21 @@ export interface MapMarkersLayerProps {
 
 function markerIsPressed(
   selection: GlobeSelection | null,
-  marker: Pick<MapMarker, "type" | "regionCode">,
+  marker: Pick<MapMarker, "regionCode">,
 ): boolean {
-  if (selection?.kind !== "region") return false;
-  if (selection.regionCode !== marker.regionCode) return false;
-
-  return selection.marker ? selection.marker === marker.type : true;
+  return (
+    selection?.kind === "region" && selection.regionCode === marker.regionCode
+  );
 }
 
 const CARD_CLASS =
   "pointer-events-auto fixed z-50 overflow-y-auto overscroll-contain rounded-lg border border-divider bg-content1 p-2 text-xs text-foreground shadow-lg select-text";
 
 /**
- * Marker overlay entry point: one ripple dot per managed-server region and one
- * amber diamond per external-node region. Hit targets and preview cards share
- * actual positions exposed by map-marker-layout.ts.
+ * Marker overlay entry point: one static dot with a small halo per locatable
+ * region. Fill color distinguishes managed-server regions from external-only
+ * regions. Hit targets and preview cards share the fixed anchor from
+ * map-marker-layout.ts.
  */
 export default function MapMarkersLayer({
   model,
@@ -72,17 +76,10 @@ export default function MapMarkersLayer({
   onSelectionChange,
 }: MapMarkersLayerProps) {
   const { t } = useI18n();
-  const leaders = useMemo(() => markerLeaderLines(layout), [layout]);
-  const managedRegions = useMemo(
-    () => new Map(model.regions.map((region) => [region.regionCode, region])),
-    [model.regions],
-  );
-  const externalRegions = useMemo(
-    () =>
-      new Map(
-        model.externalRegions.map((region) => [region.regionCode, region]),
-      ),
-    [model.externalRegions],
+  const regionViews = useMemo(() => globeRegionViews(model), [model]);
+  const regionByCode = useMemo(
+    () => new Map(regionViews.map((region) => [region.regionCode, region])),
+    [regionViews],
   );
   const [previewKey, setPreviewKey] = useState<string | null>(null);
   const [cardPlacement, setCardPlacement] = useState<MapCardPlacement | null>(
@@ -222,8 +219,11 @@ export default function MapMarkersLayer({
     }
   };
 
-  const renderManagedCard = (region: GlobeRegionNode) => {
-    const status = managedRegionStatus(region);
+  const renderRegionCard = (region: GlobeRegionView) => {
+    const status = region.managed
+      ? managedRegionStatus(region.managed)
+      : undefined;
+    const externalHosts = externalHostGroups(region.externalNodes);
 
     return (
       <>
@@ -235,99 +235,107 @@ export default function MapMarkersLayer({
           className="mt-1 text-[0.65rem] text-muted-data"
           data-testid="globe-card-summary"
         >
-          {t("{count} 台服务器", { count: region.servers.length })} ·{" "}
-          {MANAGED_REGION_STATUS_LABEL[status]}
+          {[
+            region.serverCount > 0
+              ? t("{count} 台服务器", { count: region.serverCount })
+              : null,
+            status ? MANAGED_REGION_STATUS_LABEL[status] : null,
+            region.externalCount > 0
+              ? t("{count} 个外部节点", { count: region.externalCount })
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
         </div>
-        <ul className="mt-1 space-y-0.5">
-          {region.servers.map((server) => (
-            <li
-              key={server.id}
-              className="flex items-center justify-between gap-2"
-              data-globe-card-server={server.name}
-              data-testid="globe-card-server"
-            >
-              <span className="min-w-0 truncate">{server.name}</span>
-              <span
-                className={`shrink-0 text-[0.65rem] ${
-                  server.offline ? "text-danger" : "text-success"
-                }`}
-                data-globe-card-server-status={
-                  server.offline ? "offline" : "online"
-                }
-              >
-                {t(managedServerStatusLabel(server))}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </>
-    );
-  };
-
-  const renderExternalCard = (region: GlobeExternalRegionNode) => {
-    const hosts = externalHostSummaries(region.externalNodes);
-
-    return (
-      <>
-        <div className="flex items-center gap-1.5 font-medium">
-          <CountryFlag code={region.regionCode} />
-          <span>{region.name}</span>
-        </div>
-        <div
-          className="mt-1 text-[0.65rem] text-muted-data"
-          data-testid="globe-card-summary"
-        >
-          {t("外部节点")} · {t("{count} 个主机", { count: region.hostCount })}
-        </div>
-        <ul className="mt-1 space-y-0.5">
-          {hosts.map((host) => {
-            const resolved = host.endpoints.filter(
-              (endpoint) => endpoint.ip && endpoint.ip !== host.host,
-            );
-            const own =
-              resolved.length === 0
-                ? host.endpoints.find((endpoint) => endpoint.ip === host.host)
-                : undefined;
-
-            return (
-              <li
-                key={host.host}
-                className="py-0.5"
-                data-globe-card-host={host.host}
-              >
-                <div
-                  className="truncate font-mono text-[0.68rem]"
-                  data-testid="globe-card-external-host"
+        {region.servers.length > 0 && (
+          <>
+            <div className="mt-1 text-[0.65rem] font-medium text-muted-data">
+              {t("服务器")}
+            </div>
+            <ul className="mt-0.5 space-y-0.5">
+              {region.servers.map((server) => (
+                <li
+                  key={server.id}
+                  className="flex items-center justify-between gap-2"
+                  data-globe-card-server={server.name}
+                  data-testid="globe-card-server"
                 >
-                  {host.host}
-                </div>
-                {resolved.map((endpoint) => (
-                  <div
-                    key={endpoint.ip}
-                    className="break-all font-mono text-[0.62rem] text-muted-data"
-                    data-globe-card-host-ip={endpoint.ip}
-                    data-testid="globe-card-external-ip"
+                  <span className="min-w-0 truncate">{server.name}</span>
+                  <span
+                    className={`shrink-0 text-[0.65rem] ${
+                      server.offline ? "text-danger" : "text-success"
+                    }`}
+                    data-globe-card-server-status={
+                      server.offline ? "offline" : "online"
+                    }
                   >
-                    {endpoint.ip}
-                    {endpoint.ports.length > 0 &&
-                      ` · ${t("端口 {ports}", {
-                        ports: endpoint.ports.join("、"),
-                      })}`}
-                  </div>
-                ))}
-                {own && own.ports.length > 0 && (
-                  <div
-                    className="font-mono text-[0.62rem] text-muted-data"
-                    data-globe-card-host-ports={own.ports.join(",")}
-                    data-testid="globe-card-external-ports"
+                    {t(managedServerStatusLabel(server))}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {externalHosts.length > 0 && (
+          <>
+            <div className="mt-1 text-[0.65rem] font-medium text-muted-data">
+              {t("外部节点")}
+            </div>
+            <ul className="mt-0.5 space-y-0.5">
+              {externalHosts.map((host) => {
+                const resolved = host.endpoints.filter(
+                  (endpoint) => endpoint.ip && endpoint.ip !== host.host,
+                );
+                const own =
+                  resolved.length === 0
+                    ? host.endpoints.find(
+                        (endpoint) => endpoint.ip === host.host,
+                      )
+                    : undefined;
+
+                return (
+                  <li
+                    key={host.host}
+                    className="py-0.5"
+                    data-globe-card-host={host.host}
                   >
-                    {t("端口 {ports}", { ports: own.ports.join("、") })}
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+                    <div
+                      className="truncate font-mono text-[0.68rem]"
+                      data-testid="globe-card-external-host"
+                    >
+                      {host.host}
+                    </div>
+                    {resolved.map((endpoint) => (
+                      <div
+                        key={endpoint.ip}
+                        className="break-all font-mono text-[0.62rem] text-muted-data"
+                        data-globe-card-host-ip={endpoint.ip}
+                        data-testid="globe-card-external-ip"
+                      >
+                        {endpoint.ip}
+                        {endpoint.ports.length > 0 &&
+                          ` · ${t("端口 {ports}", {
+                            ports: endpoint.ports.join("、"),
+                          })}`}
+                      </div>
+                    ))}
+                    {own && own.ports.length > 0 && (
+                      <div
+                        className="font-mono text-[0.62rem] text-muted-data"
+                        data-globe-card-host-ports={own.ports.join(",")}
+                        data-testid="globe-card-external-ports"
+                      >
+                        {t("端口 {ports}", {
+                          ports: own.ports.join("、"),
+                        })}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
       </>
     );
   };
@@ -336,28 +344,20 @@ export default function MapMarkersLayer({
     previewKey !== null
       ? layout.markers.find((marker) => marker.key === previewKey)
       : undefined;
-  const previewManaged =
-    previewMarker && previewMarker.type === "managed"
-      ? managedRegions.get(previewMarker.regionCode)
-      : undefined;
-  const previewExternal =
-    previewMarker && previewMarker.type === "external"
-      ? externalRegions.get(previewMarker.regionCode)
+  const previewRegion =
+    previewMarker !== undefined
+      ? regionByCode.get(previewMarker.regionCode)
       : undefined;
   const portalHost =
     typeof document !== "undefined"
       ? (stageRef?.current?.parentElement ?? null)
       : null;
   const cardNode =
-    previewMarker && cardPlacement && (previewManaged || previewExternal) ? (
+    previewMarker && cardPlacement && previewRegion ? (
       // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions
       <div
         ref={previewCardRef}
-        aria-label={
-          previewManaged?.name ??
-          previewExternal?.name ??
-          previewMarker.regionCode
-        }
+        aria-label={previewRegion.name ?? previewMarker.regionCode}
         className={CARD_CLASS}
         data-globe-card="true"
         data-globe-card-region={previewMarker.regionCode}
@@ -406,11 +406,7 @@ export default function MapMarkersLayer({
         }}
         onWheel={(event) => event.stopPropagation()}
       >
-        {previewManaged
-          ? renderManagedCard(previewManaged)
-          : previewExternal
-            ? renderExternalCard(previewExternal)
-            : null}
+        {renderRegionCard(previewRegion)}
       </div>
     ) : null;
 
@@ -419,151 +415,37 @@ export default function MapMarkersLayer({
       className="pointer-events-none absolute inset-0 z-30"
       data-map-layer="markers"
     >
-      {leaders.length > 0 && (
-        <svg
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-10 h-full w-full overflow-visible"
-          data-map-marker-leaders="true"
-          preserveAspectRatio="none"
-          viewBox={`0 0 ${MAP_WIDTH} ${MAP_HEIGHT}`}
-        >
-          {leaders.map((leader) => {
-            const dimmed =
-              relatedMarkerKeys !== null && !relatedMarkerKeys.has(leader.key);
-
-            return (
-              <g
-                key={leader.key}
-                data-globe-marker-leader={leader.key}
-                data-globe-marker-leader-region={leader.regionCode}
-                data-globe-marker-leader-type={leader.type}
-                opacity={dimmed ? 0.3 : 0.85}
-              >
-                <line
-                  data-globe-marker-leader-line="true"
-                  stroke="var(--muted-data)"
-                  strokeDasharray="3 2.5"
-                  strokeLinecap="round"
-                  strokeWidth={1.1}
-                  vectorEffect="non-scaling-stroke"
-                  x1={leader.point.x}
-                  x2={leader.anchor.x}
-                  y1={leader.point.y}
-                  y2={leader.anchor.y}
-                />
-                <circle
-                  cx={leader.anchor.x}
-                  cy={leader.anchor.y}
-                  data-globe-marker-leader-anchor="true"
-                  fill="var(--muted-data)"
-                  r={2.4}
-                  stroke="var(--content1)"
-                  strokeWidth={0.8}
-                />
-              </g>
-            );
-          })}
-        </svg>
-      )}
-
       {layout.markers.map((marker) => {
         const regionCode = marker.regionCode;
         const isManaged = marker.type === "managed";
-        const region = isManaged
-          ? managedRegions.get(regionCode)
-          : externalRegions.get(regionCode);
+        const view = regionByCode.get(regionCode);
 
-        if (!region) return null;
+        if (!view) return null;
         const previewed = previewKey === marker.key;
         const pressed = markerIsPressed(selection, marker);
         const dimmed =
           relatedMarkerKeys !== null && !relatedMarkerKeys.has(marker.key);
+        const color = MAP_MARKER_TYPE_COLOR[marker.type];
         const position = pointToPercent(marker.point);
         const wrapperStyle: CSSProperties = {
           ...position,
           width: 0,
           height: 0,
         };
-
-        if (isManaged) {
-          const managed = region as GlobeRegionNode;
-          const status = managedRegionStatus(managed);
-
-          return (
-            <div
-              key={marker.key}
-              className={`pointer-events-none absolute h-0 w-0 ${
-                previewed ? "z-50" : "z-30"
-              }`}
-              data-map-marker-key={marker.key}
-              data-map-marker-point={`${marker.point.x.toFixed(2)},${marker.point.y.toFixed(2)}`}
-              style={wrapperStyle}
-              onBlur={keepPreviewFocus}
-              onFocus={() => openPreviewFromHover(marker.key)}
-              onMouseEnter={() => openPreviewFromHover(marker.key)}
-              onMouseLeave={() => {
-                if (!touchRecently()) scheduleClose(marker.key);
-              }}
-              onPointerDown={handleMarkerPointerDown}
-            >
-              <button
-                aria-label={t("选择地区 {name}，{count} 台服务器，{status}", {
-                  name: managed.name,
-                  count: managed.servers.length,
-                  status: MANAGED_REGION_STATUS_LABEL[status],
-                })}
-                aria-pressed={pressed}
-                className="group pointer-events-auto absolute left-0 top-0 flex h-11 w-11 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-content1 md:h-8 md:w-8"
-                data-globe-button="region"
-                data-globe-marker="managed"
-                data-globe-marker-dimmed={dimmed ? "true" : "false"}
-                data-globe-marker-status={status}
-                data-globe-marker-type="managed"
-                data-globe-region={regionCode}
-                style={{
-                  opacity: dimmed ? 0.35 : 1,
-                  transform: `translate(-50%, -50%) scale(${1 / zoom})`,
-                }}
-                type="button"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onSelectionChange(mapMarkerSelection("managed", regionCode));
-                }}
-              >
-                <span
-                  aria-hidden="true"
-                  className="map-ripple-ring pointer-events-none absolute inset-0 rounded-full"
-                  data-globe-marker-ring="true"
-                  style={{
-                    backgroundColor: MANAGED_REGION_STATUS_TONE[status],
-                  }}
-                />
-                <span
-                  aria-hidden="true"
-                  className="map-ripple-ring pointer-events-none absolute inset-0 rounded-full"
-                  data-globe-marker-ring="true"
-                  style={{
-                    animationDelay: "1.2s",
-                    backgroundColor: MANAGED_REGION_STATUS_TONE[status],
-                  }}
-                />
-                <span
-                  aria-hidden="true"
-                  className="pointer-events-none relative block h-3 w-3 rounded-full ring-2 ring-content1 transition-shadow"
-                  data-globe-marker-dot="true"
-                  style={{
-                    backgroundColor: MANAGED_REGION_STATUS_TONE[status],
-                    boxShadow: pressed
-                      ? "0 0 0 3px var(--content1), 0 0 0 5px var(--primary)"
-                      : undefined,
-                  }}
-                />
-              </button>
-            </div>
-          );
-        }
-
-        const external = region as GlobeExternalRegionNode;
+        const status = view.managed
+          ? managedRegionStatus(view.managed)
+          : undefined;
+        const label = isManaged
+          ? t("选择地区 {name}，{count} 台服务器，{status}", {
+              name: view.name,
+              count: view.serverCount,
+              status:
+                MANAGED_REGION_STATUS_LABEL[managedRegionStatus(view.managed!)],
+            })
+          : t("选择外部节点地区 {name}，{count} 个外部节点", {
+              name: view.name || regionCode,
+              count: view.externalCount,
+            });
 
         return (
           <div
@@ -583,33 +465,40 @@ export default function MapMarkersLayer({
             onPointerDown={handleMarkerPointerDown}
           >
             <button
-              aria-label={t("选择外部节点地区 {name}，{count} 个主机", {
-                name: external.name,
-                count: external.hostCount,
-              })}
+              aria-label={label}
               aria-pressed={pressed}
-              className="pointer-events-auto absolute left-0 top-0 flex h-11 w-11 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-content1 md:h-8 md:w-8"
-              data-globe-external-host-count={external.hostCount}
-              data-globe-external-marker={regionCode}
-              data-globe-external-region={regionCode}
-              data-globe-marker="external"
+              className={`group pointer-events-auto absolute left-0 top-0 flex h-11 w-11 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-content1 md:h-8 md:w-8`}
+              data-globe-button={isManaged ? "region" : undefined}
+              data-globe-external-host-count={view.externalCount}
+              data-globe-external-marker={isManaged ? undefined : regionCode}
+              data-globe-external-region={isManaged ? undefined : regionCode}
+              data-globe-marker={marker.type}
               data-globe-marker-dimmed={dimmed ? "true" : "false"}
-              data-globe-marker-type="external"
+              data-globe-marker-status={status}
+              data-globe-marker-type={marker.type}
+              data-globe-region={isManaged ? regionCode : undefined}
               style={{
                 opacity: dimmed ? 0.35 : 1,
-                transform: `translate(-50%, -50%) scale(${1 / zoom})`,
+                transform: markerButtonTransform(zoom),
               }}
               type="button"
               onClick={(event) => {
                 event.stopPropagation();
-                onSelectionChange(mapMarkerSelection("external", regionCode));
+                onSelectionChange(mapMarkerSelection(regionCode));
               }}
             >
               <span
                 aria-hidden="true"
-                className="pointer-events-none block h-3 w-3 rotate-45 bg-warning ring-2 ring-content1 transition-shadow"
-                data-globe-external-diamond="true"
+                className="map-marker-halo pointer-events-none absolute left-1/2 top-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full"
+                data-globe-marker-halo="true"
+                style={{ backgroundColor: color }}
+              />
+              <span
+                aria-hidden="true"
+                className="pointer-events-none relative block h-2.5 w-2.5 rounded-full ring-2 ring-content1"
+                data-globe-marker-dot="true"
                 style={{
+                  backgroundColor: color,
                   boxShadow: pressed
                     ? "0 0 0 3px var(--content1), 0 0 0 5px var(--primary)"
                     : undefined,

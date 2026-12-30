@@ -35,8 +35,10 @@ func realmIPHash(strategy string) bool { return strings.TrimSpace(strategy) == "
 
 func realmListenAddrs(node *nodeRecord, port int, bindIP string) (tcpListen, udpListen string) {
 	if bindIP = strings.TrimSpace(bindIP); bindIP != "" {
-		addr := forwardListenAddr(bindIP, port)
-		return addr, addr
+		if normalized, err := normalizeListenIP(bindIP); err == nil && normalized != "" {
+			addr := forwardListenAddr(normalized, port)
+			return addr, addr
+		}
 	}
 	tcpHost := "[::]"
 	udpHost := ""
@@ -55,7 +57,7 @@ func realmListenAddrs(node *nodeRecord, port int, bindIP string) (tcpListen, udp
 func boolPtr(v bool) *bool { return &v }
 
 // realmNodeEndpoints lists the realm forwards to run on a node in a single
-// batched pass (tunnels, owners, ports, and per-render DNS cache).
+// batched pass (tunnels, owners and ports).
 func (h *Handler) realmNodeEndpoints(nodeID int64, opts realmRenderOptions) ([]kernel.RealmEndpoint, []map[string]interface{}, error) {
 	node, err := h.getNodeRecord(nodeID)
 	if err != nil {
@@ -91,41 +93,21 @@ func (h *Handler) realmNodeEndpoints(nodeID int64, opts realmRenderOptions) ([]k
 
 	activeIndices := make([]int, 0, len(forwards))
 	activeForwardIDs := make([]int64, 0, len(forwards))
-	userIDSet := make(map[int64]struct{}, len(forwards))
-	userIDs := make([]int64, 0, len(forwards))
 	for i := range forwards {
 		f := &forwards[i]
 		tunnel := tunnels[f.TunnelID]
 		tunnelActive := tunnel != nil && tunnel.Status == 1
-		resuming := f.ResumePending != 0 && f.PauseReason != model.ForwardPauseReasonManual
-		run := (f.Status == 1 || resuming) && f.PausePending == 0 && tunnelActive
+		run := f.Status == 1 && f.PausePending == 0 && tunnelActive
 		if !run {
 			continue
 		}
 		activeIndices = append(activeIndices, i)
 		activeForwardIDs = append(activeForwardIDs, f.ID)
-		if _, ok := userIDSet[f.UserID]; !ok {
-			userIDSet[f.UserID] = struct{}{}
-			userIDs = append(userIDs, f.UserID)
-		}
 	}
 	if len(activeIndices) == 0 {
 		return nil, nil, nil
 	}
 
-	users, err := h.repo.GetUsersByIDs(userIDs)
-	if err != nil {
-		return nil, nil, err
-	}
-	grants, err := h.repo.ListRealmGrantsByNode(nodeID)
-	if err != nil {
-		return nil, nil, err
-	}
-	byOwner := make(map[userTunnelSlotKey]*model.UserTunnel, len(grants))
-	for i := range grants {
-		g := &grants[i]
-		byOwner[userTunnelSlotKey{userID: g.UserID, tunnelID: g.TunnelID}] = g
-	}
 	portsByForward, err := h.repo.ListForwardPortsByForwardIDs(activeForwardIDs)
 	if err != nil {
 		return nil, nil, err
@@ -142,25 +124,11 @@ func (h *Handler) realmNodeEndpoints(nodeID int64, opts realmRenderOptions) ([]k
 		}
 	}
 
-	dns := h.realmDNS.forRender(h.lookupForwardIPs)
 	var endpoints []kernel.RealmEndpoint
 	var ports []map[string]interface{}
-	nowMs := time.Now().UnixMilli()
 	for _, idx := range activeIndices {
 		f := &forwards[idx]
-		owner := users[f.UserID]
-		grant := byOwner[userTunnelSlotKey{userID: f.UserID, tunnelID: f.TunnelID}]
-		if err := checkForwardRuntimeAccess(owner, grant, nowMs); err != nil {
-			if f.ID == opts.requiredForwardID {
-				return nil, nil, err
-			}
-			continue
-		}
-		lookup := dns.lookup
-		if f.ID == opts.requiredForwardID || f.ResumePending != 0 {
-			lookup = dns.fresh
-		}
-		prepared, prepErr := prepareForwardForRuntimeWithOwner(f, owner, lookup)
+		prepared, prepErr := prepareForwardForRuntime(f)
 		if prepErr != nil {
 			if f.ID == opts.requiredForwardID {
 				return nil, nil, prepErr
@@ -170,7 +138,14 @@ func (h *Handler) realmNodeEndpoints(nodeID int64, opts realmRenderOptions) ([]k
 		}
 		fps := portsByForward[prepared.ID]
 		receive, send := repo.NormalizeForwardProxyProtocol(prepared.ProxyProtocol, prepared.ProxyProtocolReceive, prepared.ProxyProtocolSend)
-		remotes := splitRemoteTargets(prepared.RemoteAddr)
+		remotes, targetErr := forwardTargets(prepared.RemoteAddr)
+		if targetErr != nil {
+			if f.ID == opts.requiredForwardID {
+				return nil, nil, forwardRuntimeInvalidError{msg: targetErr.Error()}
+			}
+			log.Printf("realm render skipped invalid forward node_id=%d forward_id=%d", nodeID, f.ID)
+			continue
+		}
 		ipHash := realmIPHash(prepared.Strategy)
 		iface := strings.TrimSpace(node.InterfaceName)
 

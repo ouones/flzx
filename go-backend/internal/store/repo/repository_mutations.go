@@ -19,66 +19,6 @@ var (
 	ErrTunnelNotFound      = errors.New("隧道不存在")
 )
 
-func optionalFlowMiB(values []int64) int64 {
-	if len(values) > 0 {
-		return values[0]
-	}
-	return 0
-}
-
-func (r *Repository) CreateUser(username, pwdHash string, roleID int, expTime, flow, flowResetTime int64, num, status int, now int64, flowMiB ...int64) (int64, error) {
-	if err := r.ensureReady(); err != nil {
-		return 0, err
-	}
-	user := model.User{
-		User:              username,
-		Pwd:               pwdHash,
-		RoleID:            roleID,
-		ExpTime:           expTime,
-		Flow:              flow,
-		FlowMiB:           optionalFlowMiB(flowMiB),
-		InFlow:            0,
-		OutFlow:           0,
-		FlowResetTime:     flowResetTime,
-		FlowResetAt:       now,
-		Num:               num,
-		CreatedTime:       now,
-		UpdatedTime:       sql.NullInt64{Int64: now, Valid: true},
-		Status:            status,
-		PasswordChangedAt: now,
-	}
-	if err := r.db.Create(&user).Error; err != nil {
-		return 0, err
-	}
-	return user.ID, nil
-}
-
-func (r *Repository) ResetForwardFlow(forwardID int64, now int64) error {
-	if err := r.ensureReady(); err != nil {
-		return err
-	}
-	return r.db.Model(&model.Forward{}).
-		Where("id = ?", forwardID).
-		Updates(map[string]interface{}{
-			"in_flow":      0,
-			"out_flow":     0,
-			"raw_in_flow":  0,
-			"raw_out_flow": 0,
-			"updated_time": now,
-		}).Error
-}
-
-func (r *Repository) GetUsernameByID(userID int64) string {
-	if r.ensureReady() != nil {
-		return ""
-	}
-	var user model.User
-	if err := r.db.Select("user").Where("id = ?", userID).First(&user).Error; err != nil {
-		return ""
-	}
-	return user.User
-}
-
 func (r *Repository) CreateNode(name, secret, serverIP string, serverIPV4, serverIPV6, port, interfaceName, version, remark, expiryTime, renewalCycle interface{}, now int64, status int, tcpAddr, udpAddr string, inx int, extraIPs interface{}, countryOverride ...interface{}) error {
 	if err := r.ensureReady(); err != nil {
 		return err
@@ -694,7 +634,7 @@ func (r *Repository) UpdateTunnelOrders(items []TunnelOrderUpdate, now int64) er
 	})
 }
 
-func (r *Repository) UpdateTunnelTx(tx *gorm.DB, tunnelID int64, name string, flow int64, trafficRatio float64, status int, inIP, ipPreference string, now int64) error {
+func (r *Repository) UpdateTunnelTx(tx *gorm.DB, tunnelID int64, name string, status int, inIP, ipPreference string, now int64) error {
 	if tx == nil {
 		return errors.New("database unavailable")
 	}
@@ -703,8 +643,6 @@ func (r *Repository) UpdateTunnelTx(tx *gorm.DB, tunnelID int64, name string, fl
 		Updates(map[string]interface{}{
 			"name":          name,
 			"type":          1,
-			"flow":          flow,
-			"traffic_ratio": trafficRatio,
 			"status":        status,
 			"in_ip":         nullStringFromInterface(inIP),
 			"ip_preference": ipPreference,
@@ -757,8 +695,6 @@ func (r *Repository) RollbackTunnelUpdateWithLinks(oldTunnel *model.Tunnel, oldC
 			tx,
 			oldTunnel.ID,
 			oldTunnel.Name,
-			oldTunnel.Flow,
-			oldTunnel.TrafficRatio,
 			oldTunnel.Status,
 			oldInIP,
 			oldTunnel.IPPreference,
@@ -828,10 +764,7 @@ func (r *Repository) DeleteTunnelCascade(tunnelID int64) error {
 		return err
 	}
 	return r.db.Transaction(func(tx *gorm.DB) error {
-		if err := deleteTunnelForwardsTx(tx, tunnelID, 0); err != nil {
-			return err
-		}
-		if err := tx.Where("tunnel_id = ?", tunnelID).Delete(&model.UserTunnel{}).Error; err != nil {
+		if err := deleteTunnelForwardsTx(tx, tunnelID); err != nil {
 			return err
 		}
 		if err := tx.Where("tunnel_id = ?", tunnelID).Delete(&model.ChainTunnel{}).Error; err != nil {
@@ -954,7 +887,7 @@ func (r *Repository) ReplaceForwardPorts(forwardID int64, entries []struct {
 	})
 }
 
-func (r *Repository) RollbackForwardFields(id, userID int64, userName, name string, tunnelID int64, remoteAddr, strategy string, status int, proxyProtocol int, proxyProtocolReceive int, proxyProtocolSend int, now int64) error {
+func (r *Repository) RollbackForwardFields(id int64, name string, tunnelID int64, remoteAddr, strategy string, status int, proxyProtocol int, proxyProtocolReceive int, proxyProtocolSend int, now int64) error {
 	if err := r.ensureReady(); err != nil {
 		return err
 	}
@@ -962,8 +895,6 @@ func (r *Repository) RollbackForwardFields(id, userID int64, userName, name stri
 	return r.db.Model(&model.Forward{}).
 		Where("id = ?", id).
 		Updates(map[string]interface{}{
-			"user_id":                userID,
-			"user_name":              userName,
 			"name":                   name,
 			"tunnel_id":              tunnelID,
 			"remote_addr":            remoteAddr,
@@ -991,7 +922,7 @@ func (r *Repository) GetUsedPortsOnNodeAsMap(nodeID int64) (map[int]bool, error)
 	return used, nil
 }
 
-func (r *Repository) CreateForwardTx(userID int64, userName, name string, tunnelID int64, remoteAddr, strategy string, now int64, inx int, entryNodeIDs []int64, port int, inIp string, proxyProtocol int, proxyProtocolReceive int, proxyProtocolSend int) (int64, error) {
+func (r *Repository) CreateForwardTx(name string, tunnelID int64, remoteAddr, strategy string, now int64, inx int, entryNodeIDs []int64, port int, inIp string, proxyProtocol int, proxyProtocolReceive int, proxyProtocolSend int) (int64, error) {
 	if err := r.ensureReady(); err != nil {
 		return 0, err
 	}
@@ -999,8 +930,6 @@ func (r *Repository) CreateForwardTx(userID int64, userName, name string, tunnel
 	var forwardID int64
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		fwd := model.Forward{
-			UserID:               userID,
-			UserName:             userName,
 			Name:                 name,
 			TunnelID:             tunnelID,
 			RemoteAddr:           remoteAddr,
@@ -1042,13 +971,11 @@ func (r *Repository) CreateForwardTx(userID int64, userName, name string, tunnel
 	return forwardID, err
 }
 
-func (r *Repository) CreateTunnelTx(tx *gorm.DB, name string, trafficRatio float64, flow int64, now int64, status int, inIP interface{}, inx int, ipPreference string) (int64, error) {
+func (r *Repository) CreateTunnelTx(tx *gorm.DB, name string, now int64, status int, inIP interface{}, inx int, ipPreference string) (int64, error) {
 	inIPVal := nullStringFromInterface(inIP)
 	tunnel := model.Tunnel{
 		Name:         name,
-		TrafficRatio: trafficRatio,
 		Type:         1,
-		Flow:         flow,
 		CreatedTime:  now,
 		UpdatedTime:  now,
 		Status:       status,
@@ -1058,11 +985,6 @@ func (r *Repository) CreateTunnelTx(tx *gorm.DB, name string, trafficRatio float
 	}
 	if err := tx.Create(&tunnel).Error; err != nil {
 		return 0, err
-	}
-	if trafficRatio == 0 {
-		if err := tx.Model(&model.Tunnel{}).Where("id = ?", tunnel.ID).Update("traffic_ratio", 0.0).Error; err != nil {
-			return 0, err
-		}
 	}
 	return tunnel.ID, nil
 }
@@ -1257,8 +1179,9 @@ func (r *Repository) ListTunnelChainNodeIDsTx(tx *gorm.DB, tunnelID int64) ([]in
 	return ids, err
 }
 
-// SetManualForwardStatus pauses or resumes a forward by hand.
-func (r *Repository) SetManualForwardStatus(_ int64, forwardID int64, status int, now int64) error {
+// SetManualForwardStatus pauses or resumes a forward by hand. A paused rule
+// keeps pause_reason=manual until an administrator resumes it.
+func (r *Repository) SetManualForwardStatus(forwardID int64, status int, now int64) error {
 	reason := model.ForwardPauseReasonNone
 	if status == 0 {
 		reason = model.ForwardPauseReasonManual

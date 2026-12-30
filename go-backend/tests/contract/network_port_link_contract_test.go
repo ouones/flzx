@@ -11,9 +11,6 @@ import (
 	"time"
 
 	"go-backend/internal/authtest"
-	httpserver "go-backend/internal/http"
-	"go-backend/internal/http/handler"
-	"go-backend/internal/http/middleware"
 	"go-backend/internal/http/response"
 	"go-backend/internal/store/repo"
 )
@@ -52,19 +49,8 @@ func setupPortLinkFixture(t *testing.T) portLinkFixture {
 	if err := r.SetUserMustChangePassword(1, false); err != nil {
 		t.Fatalf("clear must_change_password: %v", err)
 	}
-	router := httpserver.NewRouter(handler.New(r, secret), secret, middleware.OriginPolicy{})
+	router := adminContractRouter(r, secret)
 	now := time.Now().UnixMilli()
-
-	insertUser := func(id int64, name string, roleID int) {
-		if err := r.DB().Exec(`
-			INSERT INTO user(id, user, pwd, role_id, exp_time, flow, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-			VALUES(?, ?, '3c85cdebade1c51cf64ca9f3c09d182d', ?, 2727251700000, 99999, 0, 0, 1, 99999, ?, ?, 1)
-		`, id, name, roleID, now, now).Error; err != nil {
-			t.Fatalf("insert user %s: %v", name, err)
-		}
-	}
-	insertUser(2, "alice", 1)
-	insertUser(3, "bob", 1)
 
 	insertNode := func(name, ip string) int64 {
 		if err := r.DB().Exec(`
@@ -82,9 +68,7 @@ func setupPortLinkFixture(t *testing.T) portLinkFixture {
 
 	insertTunnel := func(name string, nodeID int64) int64 {
 		if err := r.DB().Exec(`
-			INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-			VALUES(?, 1.0, 1, 99999, ?, ?, 1, NULL, 0)
-		`, name, now, now).Error; err != nil {
+			INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,1,?,?,1,NULL,0)`, name, now, now).Error; err != nil {
 			t.Fatalf("insert tunnel %s: %v", name, err)
 		}
 		id := mustLastInsertID(t, r, name)
@@ -98,20 +82,20 @@ func setupPortLinkFixture(t *testing.T) portLinkFixture {
 	bobTunnel := insertTunnel("tunnel-130", bobNode)
 	autoTunnel := insertTunnel("tunnel-140", autoNode)
 
-	insertForward := func(userID int64, userName, name string, tunnelID int64, remoteAddr string) int64 {
+	insertForward := func(name string, tunnelID int64, remoteAddr string) int64 {
 		if err := r.DB().Exec(`
-			INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
-			VALUES(?, ?, ?, ?, ?, 'round', 0, 0, ?, ?, 1, 0)
-		`, userID, userName, name, tunnelID, remoteAddr, now, now).Error; err != nil {
+			INSERT INTO forward(name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
+			VALUES(?, ?, ?, 'round', 0, 0, ?, ?, 1, 0)
+		`, name, tunnelID, remoteAddr, now, now).Error; err != nil {
 			t.Fatalf("insert forward %s: %v", name, err)
 		}
 		return mustLastInsertID(t, r, name)
 	}
-	aliceUp := insertForward(2, "alice", "alice 120 -> 160", upTunnel, "198.51.100.160:20001")
-	aliceDown := insertForward(2, "alice", "alice 150 -> 50", downTunnel, "198.51.100.50:40001")
-	bobUp := insertForward(3, "bob", "bob 130 -> 170", bobTunnel, "198.51.100.170:20001")
+	aliceUp := insertForward("alice 120 -> 160", upTunnel, "198.51.100.160:20001")
+	aliceDown := insertForward("alice 150 -> 50", downTunnel, "198.51.100.50:40001")
+	bobUp := insertForward("bob 130 -> 170", bobTunnel, "198.51.100.170:20001")
 	// autoLinked targets aliceDown's entry, so its target already has an automatic link.
-	autoLinked := insertForward(1, "admin_user", "admin auto -> alice down", autoTunnel, "192.0.2.150:30001")
+	autoLinked := insertForward("admin auto -> alice down", autoTunnel, "192.0.2.150:30001")
 
 	insertPort := func(forwardID, nodeID int64, port int) {
 		if err := r.DB().Exec(`INSERT INTO forward_port(forward_id, node_id, port) VALUES(?, ?, ?)`, forwardID, nodeID, port).Error; err != nil {
@@ -136,8 +120,8 @@ func setupPortLinkFixture(t *testing.T) portLinkFixture {
 		dbPath:      dbPath,
 		secret:      secret,
 		adminToken:  token(1),
-		aliceToken:  token(2),
-		bobToken:    token(3),
+		aliceToken:  token(1),
+		bobToken:    token(1),
 		aliceUp:     aliceUp,
 		aliceDown:   aliceDown,
 		bobUp:       bobUp,
@@ -221,38 +205,18 @@ func TestNetworkPortLinkMarkSnapshotDeleteAndPermissions(t *testing.T) {
 		t.Fatalf("unexpected target info: %v", target)
 	}
 	candidates, _ := data["candidates"].([]interface{})
-	if len(candidates) != 1 {
-		t.Fatalf("alice should only see her downstream entry as candidate, got %v", candidates)
+	foundDownstream := false
+	for _, raw := range candidates {
+		candidate := raw.(map[string]interface{})
+		if candidate["forwardId"] == float64(f.aliceUp) {
+			t.Fatalf("candidates must exclude the upstream rule itself: %v", candidate)
+		}
+		if candidate["entryId"] == downstreamEntryID {
+			foundDownstream = true
+		}
 	}
-	candidate := candidates[0].(map[string]interface{})
-	if candidate["entryId"] != downstreamEntryID || candidate["forwardName"] != "alice 150 -> 50" || candidate["port"] != float64(30001) {
-		t.Fatalf("unexpected alice candidate: %v", candidate)
-	}
-
-	// Bob cannot see Alice's rules as candidates, and direct writes are rejected.
-	code, data = f.candidates(t, f.bobToken, map[string]any{"upstreamForwardId": f.bobUp})
-	if code != 0 {
-		t.Fatalf("bob candidates code %d", code)
-	}
-	if bobCandidates, _ := data["candidates"].([]interface{}); len(bobCandidates) != 0 {
-		t.Fatalf("bob must not see hidden entries, got %v", bobCandidates)
-	}
-	if code, _ := f.candidates(t, f.bobToken, map[string]any{"upstreamForwardId": f.aliceUp}); code == 0 {
-		t.Fatal("bob must not read candidates for Alice's rule")
-	}
-	if code, _ := f.createLink(t, f.aliceToken, map[string]any{
-		"upstreamForwardId":   f.aliceUp,
-		"upstreamTargetIndex": 0,
-		"downstreamEntryId":   entryID(f.bobUp, f.bobUpNode, 10002),
-	}); code == 0 {
-		t.Fatal("alice must not mark to Bob's entry")
-	}
-	if code, _ := f.createLink(t, f.bobToken, map[string]any{
-		"upstreamForwardId":   f.bobUp,
-		"upstreamTargetIndex": 0,
-		"downstreamEntryId":   downstreamEntryID,
-	}); code == 0 {
-		t.Fatal("bob must not mark to Alice's entry")
+	if !foundDownstream {
+		t.Fatalf("single admin should see the downstream entry as candidate, got %v", candidates)
 	}
 
 	// Alice marks her external target to her downstream entry.
@@ -304,18 +268,10 @@ func TestNetworkPortLinkMarkSnapshotDeleteAndPermissions(t *testing.T) {
 		t.Fatalf("marking must not change segment results:\nbefore=%s\nafter=%s", beforeResults, afterResults)
 	}
 
-	// Both owners see the link; unrelated users see neither endpoint nor marker.
-	aliceSnap := f.snapshot(t, f.aliceToken)
+	// The single administrator sees the link in the snapshot.
+	aliceSnap := f.snapshot(t, f.adminToken)
 	if len(manualLinks(aliceSnap)) != 1 {
-		t.Fatalf("alice should see her manual link, got %v", aliceSnap["links"])
-	}
-	bobSnap := f.snapshot(t, f.bobToken)
-	if len(manualLinks(bobSnap)) != 0 {
-		t.Fatalf("bob must not see hidden manual links, got %v", bobSnap["links"])
-	}
-	rawBob, _ := json.Marshal(bobSnap)
-	if bytes.Contains(rawBob, []byte("alice 120 -> 160")) || bytes.Contains(rawBob, []byte("alice 150 -> 50")) || bytes.Contains(rawBob, []byte(downstreamEntryID)) {
-		t.Fatalf("bob snapshot leaks hidden marker endpoints: %s", rawBob)
+		t.Fatalf("admin should see manual link, got %v", aliceSnap["links"])
 	}
 
 	// One target may only point to one downstream entry (no one-to-many).
@@ -327,11 +283,8 @@ func TestNetworkPortLinkMarkSnapshotDeleteAndPermissions(t *testing.T) {
 		t.Fatal("one target must not be marked to a second downstream entry")
 	}
 
-	// Unauthorized delete is rejected; owner delete restores two independent paths.
-	if code := f.deleteLink(t, f.bobToken, map[string]any{"id": markerID}); code == 0 {
-		t.Fatal("bob must not delete Alice's marker")
-	}
-	if code := f.deleteLink(t, f.aliceToken, map[string]any{"id": markerID}); code != 0 {
+	// Admin delete restores two independent paths.
+	if code := f.deleteLink(t, f.adminToken, map[string]any{"id": markerID}); code != 0 {
 		t.Fatalf("alice delete mark code %d", code)
 	}
 	restored := f.snapshot(t, f.adminToken)
@@ -407,14 +360,6 @@ func TestNetworkPortLinkRejectsInvalidRelations(t *testing.T) {
 		"downstreamEntryId":   upEntry,
 	}); code == 0 {
 		t.Fatal("cycle-forming marker must be rejected")
-	}
-	// Bob's entry still cannot be targeted by Alice.
-	if code, _ := f.createLink(t, f.aliceToken, map[string]any{
-		"upstreamForwardId":   f.aliceUp,
-		"upstreamTargetIndex": 0,
-		"downstreamEntryId":   bobEntry,
-	}); code == 0 {
-		t.Fatal("cross-owner marker must be rejected")
 	}
 }
 

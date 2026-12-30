@@ -1,11 +1,64 @@
 package repo
 
 import (
+	"net/netip"
 	"strings"
 
 	"go-backend/internal/portrange"
 	"go-backend/internal/store/model"
 )
+
+// normalizeEntryIP returns a canonical IPv4 or IPv6 literal, rejecting
+// domains, ports, zones and unspecified addresses. Rule entries only come
+// from managed entry server addresses.
+func normalizeEntryIP(raw string) (string, bool) {
+	text := strings.TrimSpace(raw)
+	if strings.HasPrefix(text, "[") && strings.HasSuffix(text, "]") {
+		text = text[1 : len(text)-1]
+	}
+	addr, err := netip.ParseAddr(text)
+	if err != nil || addr.Zone() != "" || addr.IsUnspecified() {
+		return "", false
+	}
+	return addr.Unmap().String(), true
+}
+
+func splitEntryIPs(raw string) []string {
+	out := make([]string, 0)
+	seen := map[string]bool{}
+	for _, part := range strings.Split(strings.ReplaceAll(raw, "\n", ","), ",") {
+		if ip, ok := normalizeEntryIP(part); ok && !seen[ip] {
+			seen[ip] = true
+			out = append(out, ip)
+		}
+	}
+	return out
+}
+
+func nodeEntryIPs(serverIP, serverIPV4, serverIPV6, extraIPs, preference string) []string {
+	v4 := splitEntryIPs(serverIPV4)
+	v6 := splitEntryIPs(serverIPV6)
+	if len(v4) == 0 && len(v6) == 0 {
+		if ip, ok := normalizeEntryIP(serverIP); ok {
+			if parsed, _ := netip.ParseAddr(ip); parsed.Is6() {
+				v6 = []string{ip}
+			} else {
+				v4 = []string{ip}
+			}
+		}
+	}
+	extra := splitEntryIPs(extraIPs)
+	out := make([]string, 0)
+	if strings.TrimSpace(preference) == "v6" {
+		out = append(out, v6...)
+		out = append(out, v4...)
+	} else {
+		out = append(out, v4...)
+		out = append(out, v6...)
+	}
+	out = append(out, extra...)
+	return out
+}
 
 // TunnelListenOption is what a forward on a tunnel may listen on: the
 // addresses of its entry servers (or the tunnel's own entry address when they
@@ -49,30 +102,13 @@ func (r *Repository) TunnelListenOptions(tunnelIDs []int64) (map[int64]TunnelLis
 			nodes[n.ID] = n
 		}
 	}
-	type tunnelRow struct {
-		ID   int64
-		InIP *string
-	}
-	var tunnels []tunnelRow
-	if err := r.db.Model(&model.Tunnel{}).Select("id, in_ip").Where("id IN ?", tunnelIDs).Find(&tunnels).Error; err != nil {
+	preference := map[int64]string{}
+	var tunnels []model.Tunnel
+	if err := r.db.Select("id, ip_preference").Where("id IN ?", tunnelIDs).Find(&tunnels).Error; err != nil {
 		return nil, err
 	}
-	tunnelInIP := map[int64]string{}
 	for _, t := range tunnels {
-		if t.InIP != nil {
-			tunnelInIP[t.ID] = *t.InIP
-		}
-	}
-
-	collect := func(dst *[]string, seen map[string]bool, values ...string) {
-		for _, v := range values {
-			for _, part := range strings.Split(v, ",") {
-				if p := strings.TrimSpace(part); p != "" && !seen[p] {
-					seen[p] = true
-					*dst = append(*dst, p)
-				}
-			}
-		}
+		preference[t.ID] = t.IPPreference
 	}
 	seen := map[int64]map[string]bool{}
 	for _, id := range tunnelIDs {
@@ -83,34 +119,23 @@ func (r *Repository) TunnelListenOptions(tunnelIDs []int64) (map[int64]TunnelLis
 		opt := out[e.TunnelID]
 		opt.EntryCount++
 		if n, ok := nodes[e.NodeID]; ok {
-			collect(&opt.IPs, seen[e.TunnelID], n.ServerIPV4.String, n.ServerIPV6.String, n.ServerIP, n.ExtraIPs.String)
+			for _, ip := range nodeEntryIPs(n.ServerIP, n.ServerIPV4.String, n.ServerIPV6.String, n.ExtraIPs.String, preference[e.TunnelID]) {
+				if !seen[e.TunnelID][ip] {
+					seen[e.TunnelID][ip] = true
+					opt.IPs = append(opt.IPs, ip)
+				}
+			}
 		}
 		out[e.TunnelID] = opt
-	}
-	// Only when the entry servers have no address: the tunnel's own entry
-	// address may be a NAT public address or a domain no server can bind.
-	for id, opt := range out {
-		if len(opt.IPs) == 0 {
-			collect(&opt.IPs, seen[id], tunnelInIP[id])
-			out[id] = opt
-		}
 	}
 	return out, nil
 }
 
 func (r *Repository) ListEnabledTunnelSummaries() ([]map[string]interface{}, error) {
-	return r.ListEnabledTunnelSummariesForUser(0)
-}
-
-func (r *Repository) ListEnabledTunnelSummariesForUser(userID int64) ([]map[string]interface{}, error) {
 	if err := r.ensureReady(); err != nil {
 		return nil, err
 	}
 	query := r.db.Model(&model.Tunnel{}).Where("tunnel.status = 1")
-	if userID != 0 {
-		query = query.Joins("INNER JOIN user_tunnel ut ON ut.tunnel_id = tunnel.id").
-			Where("ut.user_id = ? AND ut.status = 1", userID)
-	}
 	var rows []struct {
 		ID     int64
 		Name   string
@@ -170,21 +195,35 @@ func (r *Repository) ListTunnels() ([]map[string]interface{}, error) {
 	for _, t := range tunnels {
 		tunnelMap[t.ID] = map[string]interface{}{
 			"id": t.ID, "inx": t.Inx, "name": t.Name,
-			"type": 1, "flow": t.Flow, "trafficRatio": t.TrafficRatio,
+			"type":   1,
 			"status": t.Status, "createdTime": t.CreatedTime,
 			"inIp":         nullableString(t.InIP),
 			"ipPreference": t.IPPreference,
+			"inFlow":       t.InFlow,
+			"outFlow":      t.OutFlow,
 			"inNodeId":     make([]map[string]interface{}, 0),
 		}
 		orderedIDs = append(orderedIDs, t.ID)
 	}
 
-	// Build node IP map
+	// Build node IP map from managed IPv4/IPv6 fields only (never domains).
 	nodeIPMap := map[int64]string{}
+	nodeIPV6Map := map[int64]string{}
 	var nodeList []model.Node
-	if err := r.db.Select("id, server_ip").Find(&nodeList).Error; err == nil {
+	if err := r.db.Select("id, server_ip, server_ip_v4, server_ip_v6").Find(&nodeList).Error; err == nil {
 		for _, n := range nodeList {
-			nodeIPMap[n.ID] = n.ServerIP
+			ip := ""
+			if v4, ok := normalizeEntryIP(n.ServerIPV4.String); ok {
+				ip = v4
+			} else if v6, ok := normalizeEntryIP(n.ServerIPV6.String); ok {
+				ip = v6
+			} else if generic, ok := normalizeEntryIP(n.ServerIP); ok {
+				ip = generic
+			}
+			nodeIPMap[n.ID] = ip
+			if v6, ok := normalizeEntryIP(n.ServerIPV6.String); ok {
+				nodeIPV6Map[n.ID] = v6
+			}
 		}
 	}
 
@@ -217,7 +256,11 @@ func (r *Repository) ListTunnels() ([]map[string]interface{}, error) {
 		}
 
 		t["inNodeId"] = append(t["inNodeId"].([]map[string]interface{}), nodeObj)
-		if ip, ok := nodeIPMap[c.NodeID]; ok && ip != "" {
+		ip := nodeIPMap[c.NodeID]
+		if pref, _ := t["ipPreference"].(string); strings.TrimSpace(pref) == "v6" && nodeIPV6Map[c.NodeID] != "" {
+			ip = nodeIPV6Map[c.NodeID]
+		}
+		if ip != "" {
 			inNodeIPs[c.TunnelID] = append(inNodeIPs[c.TunnelID], ip)
 		}
 	}

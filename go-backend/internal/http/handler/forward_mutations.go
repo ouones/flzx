@@ -112,18 +112,13 @@ func (h *Handler) forwardCreate(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSON(w, response.ErrDefault("请求参数错误"))
 		return
 	}
-	userID, roleID, err := userRoleFromRequest(r)
-	if err != nil {
+	if _, err := userIDFromRequest(r); err != nil {
 		response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
 		return
 	}
 	tunnelID := asInt64(req["tunnelId"], 0)
 	if tunnelID <= 0 {
 		response.WriteJSON(w, response.ErrDefault("隧道ID不能为空"))
-		return
-	}
-	if err := h.checkUserForwardQuotaForCreate(userID, roleID, tunnelID); err != nil {
-		writeForwardError(w, "forward.create.quota", err)
 		return
 	}
 	tunnel, err := h.getTunnelRecord(tunnelID)
@@ -145,11 +140,13 @@ func (h *Handler) forwardCreate(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSON(w, response.ErrDefault(err.Error()))
 		return
 	}
-	if err := validateForwardRemoteAddrBounds(remoteAddr); err != nil {
+	normalizedRemoteAddr, err := normalizeForwardRemoteAddr(remoteAddr)
+	if err != nil {
 		response.WriteJSON(w, response.ErrDefault(err.Error()))
 		return
 	}
-	if _, err := h.prepareForwardForRuntime(&forwardRecord{UserID: userID, RemoteAddr: remoteAddr}); err != nil {
+	remoteAddr = normalizedRemoteAddr
+	if _, err := prepareForwardForRuntime(&forwardRecord{RemoteAddr: remoteAddr}); err != nil {
 		writeForwardError(w, "forward.create.target", err)
 		return
 	}
@@ -158,16 +155,14 @@ func (h *Handler) forwardCreate(w http.ResponseWriter, r *http.Request) {
 		writeForwardError(w, "forward.create.entries", err)
 		return
 	}
-	inIp := strings.TrimSpace(asString(req["inIp"]))
-	if err := validateListenIP(inIp); err != nil {
+	inIp, err := normalizeListenIP(asString(req["inIp"]))
+	if err != nil {
 		response.WriteJSON(w, response.ErrDefault(err.Error()))
 		return
 	}
-	if roleID != 0 {
-		if err := h.validateUserListenIP(tunnelID, inIp, nil); err != nil {
-			writeForwardError(w, "forward.create.address", err)
-			return
-		}
+	if err := h.validateEntryListenIP(tunnelID, inIp, nil); err != nil {
+		writeForwardError(w, "forward.create.address", err)
+		return
 	}
 	if inIp != "" && len(entryNodes) > 1 {
 		response.WriteJSON(w, response.ErrDefault("多入口隧道的转发不支持自定义监听IP"))
@@ -215,11 +210,6 @@ func (h *Handler) forwardCreate(w http.ResponseWriter, r *http.Request) {
 			validation = newForwardActionDeniedError("隧道不存在或已禁用")
 			return
 		}
-		if err := h.checkUserForwardQuotaForCreate(userID, roleID, tunnelID); err != nil {
-			validation = err
-			return
-		}
-
 		port := requestedPort
 		if port <= 0 {
 			port = h.pickTunnelPort(tunnelID)
@@ -234,13 +224,9 @@ func (h *Handler) forwardCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		now := time.Now().UnixMilli()
 		inx := h.repo.NextIndex("forward")
-		userName := h.repo.GetUsernameByID(userID)
-		if userName == "" {
-			userName = "user"
-		}
 		// Publish the in-flight flag before the new row becomes visible.
 		createErr = h.repo.Transaction(func(tx *repo.Repository) error {
-			id, err := tx.CreateForwardTx(userID, userName, name, tunnelID, remoteAddr, strategy, now, inx, entryNodes, port, inIp, proxyProtocol, proxyProtocolReceive, proxyProtocolSend)
+			id, err := tx.CreateForwardTx(name, tunnelID, remoteAddr, strategy, now, inx, entryNodes, port, inIp, proxyProtocol, proxyProtocolReceive, proxyProtocolSend)
 			if err != nil {
 				return err
 			}
@@ -289,7 +275,7 @@ func (h *Handler) forwardDelete(w http.ResponseWriter, r *http.Request) {
 	if id <= 0 {
 		return
 	}
-	forward, _, _, err := h.resolveForwardAccess(r, id)
+	forward, err := h.resolveForwardAccess(r, id)
 	if err != nil {
 		if errors.Is(err, errForwardNotFound) {
 			response.WriteJSON(w, response.ErrDefault("转发不存在"))
@@ -310,7 +296,7 @@ func (h *Handler) forwardForceDelete(w http.ResponseWriter, r *http.Request) {
 	if id <= 0 {
 		return
 	}
-	if _, _, _, err := h.resolveForwardAccess(r, id); err != nil {
+	if _, err := h.resolveForwardAccess(r, id); err != nil {
 		if errors.Is(err, errForwardNotFound) {
 			response.WriteJSON(w, response.ErrDefault("转发不存在"))
 			return
@@ -339,14 +325,11 @@ func (h *Handler) forwardPause(w http.ResponseWriter, r *http.Request) {
 	if id <= 0 {
 		return
 	}
-	actorUserID, actorRole, err := userRoleFromRequest(r)
-	if err != nil {
+	if _, err := userIDFromRequest(r); err != nil {
 		response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
 		return
 	}
-	h.quotaControlMu.Lock()
-	defer h.quotaControlMu.Unlock()
-	forward, err := h.ensureForwardAccessByActor(actorUserID, actorRole, id)
+	forward, err := h.getForwardRecord(id)
 	if err != nil {
 		if errors.Is(err, errForwardNotFound) {
 			response.WriteJSON(w, response.ErrDefault("转发不存在"))
@@ -367,7 +350,7 @@ func (h *Handler) forwardResetFlow(w http.ResponseWriter, r *http.Request) {
 	if id <= 0 {
 		return
 	}
-	if _, _, _, err := h.resolveForwardAccess(r, id); err != nil {
+	if _, err := h.resolveForwardAccess(r, id); err != nil {
 		if errors.Is(err, errForwardNotFound) {
 			response.WriteJSON(w, response.ErrDefault("转发不存在"))
 			return
@@ -387,14 +370,11 @@ func (h *Handler) forwardResume(w http.ResponseWriter, r *http.Request) {
 	if id <= 0 {
 		return
 	}
-	actorUserID, actorRole, err := userRoleFromRequest(r)
-	if err != nil {
+	if _, err := userIDFromRequest(r); err != nil {
 		response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
 		return
 	}
-	h.quotaControlMu.Lock()
-	defer h.quotaControlMu.Unlock()
-	forward, err := h.ensureForwardAccessByActor(actorUserID, actorRole, id)
+	forward, err := h.getForwardRecord(id)
 	if err != nil {
 		if errors.Is(err, errForwardNotFound) {
 			response.WriteJSON(w, response.ErrDefault("转发不存在"))
@@ -410,10 +390,6 @@ func (h *Handler) forwardResume(w http.ResponseWriter, r *http.Request) {
 	}
 	if tunnel.Status != 1 {
 		response.WriteJSON(w, response.ErrDefault("隧道已禁用，无法恢复转发"))
-		return
-	}
-	if err := h.checkUserForwardQuotaForResume(forward.UserID, actorRole, forward.TunnelID); err != nil {
-		response.WriteJSON(w, response.ErrDefault(err.Error()))
 		return
 	}
 	now := time.Now().UnixMilli()
@@ -459,16 +435,16 @@ func (h *Handler) forwardUpdateOrder(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSON(w, response.ErrDefault(fmt.Sprintf("单次排序最多支持 %d 项", maxOrderItems)))
 		return
 	}
-	userID, role, err := userRoleFromRequest(r)
-	if err != nil {
+	if _, err := userIDFromRequest(r); err != nil {
 		response.WriteJSON(w, response.Err(401, "无效的token或token已过期"))
 		return
 	}
 	now := time.Now().UnixMilli()
+	var err error
 	if req.Move != nil {
-		err = h.repo.MoveForwardsForActor(req.Move, userID, role, now)
+		err = h.repo.MoveForwards(req.Move, now)
 	} else {
-		err = h.repo.UpdateForwardOrdersForActor(req.Forwards, userID, role, now)
+		err = h.repo.UpdateForwardOrders(req.Forwards, now)
 	}
 	switch {
 	case err == nil:
@@ -674,20 +650,19 @@ func checkForwardPortAvailability(r *repo.Repository, node *nodeRecord, port int
 	return nil
 }
 
-// validateUserListenIP lets a normal user pick only a listen IP the tunnel's
-// entry server has (what the forward form offers), so a forward cannot be
-// set to an address no server can bind. The forward's current listen IP,
-// which an admin may have set, is kept as is.
-func (h *Handler) validateUserListenIP(tunnelID int64, inIp string, current []forwardPortRecord) error {
-	inIp = strings.TrimSpace(inIp)
-	if err := validateListenIP(inIp); err != nil {
+// validateEntryListenIP accepts only addresses the tunnel's entry servers own.
+// An existing rule's current listen IP stays accepted when editing.
+func (h *Handler) validateEntryListenIP(tunnelID int64, inIp string, current []forwardPortRecord) error {
+	normalized, err := normalizeListenIP(inIp)
+	if err != nil {
 		return err
 	}
+	inIp = normalized
 	if inIp == "" {
 		return nil
 	}
 	for _, fp := range current {
-		if strings.TrimSpace(fp.InIP) == inIp {
+		if cur, err := normalizeListenIP(fp.InIP); err == nil && cur == inIp {
 			return nil
 		}
 	}
@@ -696,7 +671,7 @@ func (h *Handler) validateUserListenIP(tunnelID int64, inIp string, current []fo
 		return err
 	}
 	for _, ip := range opts[tunnelID].IPs {
-		if ip == inIp {
+		if normalized, err := normalizeListenIP(ip); err == nil && normalized == inIp {
 			return nil
 		}
 	}

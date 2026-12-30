@@ -6,10 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"math"
 	"math/big"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -21,65 +19,6 @@ import (
 	"gorm.io/gorm"
 )
 
-const (
-	tunnelFlowSingleDirection = 1
-	tunnelFlowBothDirections  = 2
-	maxTunnelTrafficRatio     = 100.0
-)
-
-func parseTunnelFlowBilling(req map[string]interface{}, defaultFlow int64, defaultRatio float64) (int64, float64, error) {
-	flow := defaultFlow
-	if flow != tunnelFlowSingleDirection && flow != tunnelFlowBothDirections {
-		flow = tunnelFlowSingleDirection
-	}
-	if rawFlow, exists := req["flow"]; exists && rawFlow != nil {
-		parsed := asInt64(rawFlow, -1)
-		if parsed != tunnelFlowSingleDirection && parsed != tunnelFlowBothDirections {
-			return 0, 0, errors.New("流量计算方式只能是单向(1)或双向(2)")
-		}
-		flow = parsed
-	}
-
-	ratio := defaultRatio
-	if math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio < 0 || ratio > maxTunnelTrafficRatio {
-		ratio = 1.0
-	}
-	if rawRatio, exists := req["trafficRatio"]; exists && rawRatio != nil {
-		parsed, ok := parseFloatValue(rawRatio)
-		if !ok || math.IsNaN(parsed) || math.IsInf(parsed, 0) || parsed < 0 || parsed > maxTunnelTrafficRatio {
-			return 0, 0, errors.New("流量倍率必须在 0–100 之间")
-		}
-		ratio = parsed
-	}
-
-	return flow, ratio, nil
-}
-
-func parseFloatValue(v interface{}) (float64, bool) {
-	switch t := v.(type) {
-	case float64:
-		return t, true
-	case float32:
-		return float64(t), true
-	case int:
-		return float64(t), true
-	case int64:
-		return float64(t), true
-	case string:
-		s := strings.TrimSpace(t)
-		if s == "" {
-			return 0, false
-		}
-		f, err := strconv.ParseFloat(s, 64)
-		if err != nil {
-			return 0, false
-		}
-		return f, true
-	default:
-		return 0, false
-	}
-}
-
 func (h *Handler) tunnelCreate(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		response.WriteJSON(w, response.ErrDefault("请求失败"))
@@ -88,11 +27,6 @@ func (h *Handler) tunnelCreate(w http.ResponseWriter, r *http.Request) {
 	var req map[string]interface{}
 	if err := decodeJSON(r.Body, &req); err != nil {
 		response.WriteJSON(w, response.ErrDefault("请求参数错误"))
-		return
-	}
-	flow, trafficRatio, err := parseTunnelFlowBilling(req, tunnelFlowSingleDirection, 1.0)
-	if err != nil {
-		response.WriteJSON(w, response.ErrDefault(err.Error()))
 		return
 	}
 	name := asString(req["name"])
@@ -116,7 +50,11 @@ func (h *Handler) tunnelCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status := asInt(req["status"], 1)
-	inIP := asString(req["inIp"])
+	inIP, err := normalizeTunnelInIP(asString(req["inIp"]))
+	if err != nil {
+		response.WriteJSON(w, response.ErrDefault(err.Error()))
+		return
+	}
 	ipPreference := asString(req["ipPreference"])
 	now := time.Now().UnixMilli()
 	inx := h.repo.NextIndex("tunnel")
@@ -138,7 +76,7 @@ func (h *Handler) tunnelCreate(w http.ResponseWriter, r *http.Request) {
 		inIP = buildTunnelInIP(runtimeState.InNodes, runtimeState.Nodes, ipPreference)
 	}
 
-	tunnelID, err := h.repo.CreateTunnelTx(tx, name, trafficRatio, flow, now, status, nullableText(inIP), inx, ipPreference)
+	tunnelID, err := h.repo.CreateTunnelTx(tx, name, now, status, nullableText(inIP), inx, ipPreference)
 	if err != nil {
 		response.WriteJSON(w, response.Err(-2, err.Error()))
 		return
@@ -196,6 +134,10 @@ func (h *Handler) tunnelUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ipPreference := asString(req["ipPreference"])
+	if _, err := normalizeTunnelInIP(asString(req["inIp"])); err != nil {
+		response.WriteJSON(w, response.ErrDefault(err.Error()))
+		return
+	}
 	oldEntryNodeIDs, err := h.tunnelEntryNodeIDs(id)
 	if err != nil {
 		response.WriteJSON(w, response.ErrDefault(err.Error()))
@@ -206,12 +148,7 @@ func (h *Handler) tunnelUpdate(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSON(w, response.ErrDefault("隧道不存在"))
 		return
 	}
-	flow, trafficRatio, err := parseTunnelFlowBilling(req, oldTunnel.Flow, oldTunnel.TrafficRatio)
-	if err != nil {
-		response.WriteJSON(w, response.ErrDefault(err.Error()))
-		return
-	}
-
+	newTunnelStatus := asInt(req["status"], 1)
 	now := time.Now().UnixMilli()
 
 	// Check the complete request and known database constraints before changing
@@ -244,7 +181,7 @@ func (h *Handler) tunnelUpdate(w http.ResponseWriter, r *http.Request) {
 	inIp := buildTunnelInIP(runtimeState.InNodes, runtimeState.Nodes, ipPreference)
 
 	if err := h.repo.UpdateTunnelTx(validationTx, id, asString(req["name"]),
-		flow, trafficRatio, asInt(req["status"], 1),
+		newTunnelStatus,
 		inIp, ipPreference, now); err != nil {
 		response.WriteJSON(w, response.Err(-2, err.Error()))
 		return
@@ -366,9 +303,7 @@ func (h *Handler) tunnelUpdate(w http.ResponseWriter, r *http.Request) {
 			tx,
 			id,
 			asString(req["name"]),
-			flow,
-			trafficRatio,
-			asInt(req["status"], 1),
+			newTunnelStatus,
 			inIp,
 			ipPreference,
 			now,
@@ -429,6 +364,15 @@ func (h *Handler) tunnelUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		response.WriteJSON(w, response.ErrDefault(err.Error()))
 		return
+	}
+	if oldTunnel.Status != 0 && newTunnelStatus == 0 {
+		forwards, err := h.listForwardsByTunnel(id)
+		if err != nil {
+			response.WriteJSON(w, response.Err(-2, err.Error()))
+			return
+		}
+		reason := model.ForwardPauseReasonDisabled
+		h.reconcilePauseForwardsLocked(forwards, &reason, false)
 	}
 	if len(warnings) > 0 {
 		response.WriteJSON(w, response.OK(map[string]interface{}{"warnings": warnings}))
@@ -851,6 +795,28 @@ func (h *Handler) deleteTunnelByID(id int64, version string) error {
 	}
 	h.retryForwardCleanups()
 	return nil
+}
+
+func normalizeTunnelInIP(raw string) (string, error) {
+	raw = strings.ReplaceAll(raw, "\r", ",")
+	raw = strings.ReplaceAll(raw, "\n", ",")
+	out := make([]string, 0)
+	seen := make(map[string]bool)
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		ip, err := normalizeListenIP(part)
+		if err != nil || ip == "" {
+			return "", fmt.Errorf("隧道入口IP %q 必须是 IPv4 或 IPv6 地址，不支持域名", part)
+		}
+		if !seen[ip] {
+			seen[ip] = true
+			out = append(out, ip)
+		}
+	}
+	return strings.Join(out, ","), nil
 }
 
 func (h *Handler) tunnelEntryNodeIDs(tunnelID int64) ([]int64, error) {

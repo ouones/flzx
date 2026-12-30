@@ -46,7 +46,7 @@ func tgAPI(t *testing.T, h *Handler, action string, body any, role int) tgResult
 	b, _ := json.Marshal(body)
 	r := httptest.NewRequest("POST", "https://panel.test/api/v1/notification/telegram/"+action, bytes.NewReader(b))
 	if role >= 0 {
-		r = r.WithContext(context.WithValue(r.Context(), middleware.ClaimsContextKey, auth.Claims{RoleID: role, Sub: "1", SessionHash: "x"}))
+		r = r.WithContext(context.WithValue(r.Context(), middleware.ClaimsContextKey, auth.Claims{Sub: "1", SessionHash: "x"}))
 	}
 	w := httptest.NewRecorder()
 	h.telegramSettings(w, r)
@@ -62,7 +62,7 @@ func tgAPI(t *testing.T, h *Handler, action string, body any, role int) tgResult
 func TestTelegramSettingsIsolationAndRestart(t *testing.T) {
 	h := loginFixture(t)
 	for _, action := range []string{"get", "save", "test"} {
-		for _, role := range []int{-1, 1} {
+		for _, role := range []int{-1} {
 			if tgAPI(t, h, action, mockConfig(), role).Code != 403 {
 				t.Fatal("unauthorized", role, action)
 			}
@@ -192,7 +192,7 @@ func TestTelegramDeliveryErrorsAreSafe(t *testing.T) {
 func TestTelegramAggregatesAndSkipsDisabledAccounts(t *testing.T) {
 	h := loginFixture(t)
 	a := h.newLoginAttempt(httptest.NewRequest("POST", "/", nil), "password")
-	a.identify(1, 0, "audit-admin")
+	a.identify(1, "audit-admin")
 	a.result("success", "session")
 	h.enqueueLogin(a, "")
 	if len(h.telegram.queue) != 0 {
@@ -201,16 +201,10 @@ func TestTelegramAggregatesAndSkipsDisabledAccounts(t *testing.T) {
 	if tgAPI(t, h, "save", mockConfig(), 0).Code != 0 {
 		t.Fatal("setup")
 	}
-	a.adminName = ""
-	a.identify(2, 1, "normal")
-	h.enqueueLogin(a, "")
-	if len(h.telegram.queue) != 0 {
-		t.Fatal("non-admin notification")
-	}
 	groups := make(failureGroups)
 	cfg := h.telegram.active.Load()
 	for i := 0; i < 5; i++ {
-		e := model.LoginEvent{At: int64(i+1) * 1000, UserID: 1, IP: "192.0.2.2"}
+		e := model.LoginEvent{At: int64(i+1) * 1000, IP: "192.0.2.2"}
 		if groups.trigger(e, cfg) != (i == 4) {
 			t.Fatal("threshold", i)
 		}
@@ -221,12 +215,12 @@ func TestTelegramAggregatesAndSkipsDisabledAccounts(t *testing.T) {
 		}
 	}
 	for i := 0; i < 6; i++ {
-		if groups.trigger(model.LoginEvent{At: 6000, UserID: 1, IP: "192.0.2.2"}, cfg) {
+		if groups.trigger(model.LoginEvent{At: 6000, IP: "192.0.2.2"}, cfg) {
 			t.Fatal("cooldown")
 		}
 	}
 	for i := 0; i < 5; i++ {
-		if groups.trigger(model.LoginEvent{At: 910000, UserID: 1, IP: "192.0.2.2"}, cfg) != (i == 4) {
+		if groups.trigger(model.LoginEvent{At: 910000, IP: "192.0.2.2"}, cfg) != (i == 4) {
 			t.Fatal("did not rearm")
 		}
 	}
@@ -239,7 +233,7 @@ func TestTelegramOnlyAfterRealLoginAndAsynchronous(t *testing.T) {
 	if tgAPI(t, h, "save", cfg, 0).Code != 0 {
 		t.Fatal("setup")
 	}
-	setLoginFactor(t, h)
+	setLoginFactor(t, h, 1)
 	ch := postLoginTest(t, h.login, "192.0.2.8:23", map[string]string{"username": "audit-admin", "password": "test-password"}, -1).Data.Challenge
 	if ch == "" || len(h.telegram.queue) != 0 {
 		t.Fatal("notified before second step")

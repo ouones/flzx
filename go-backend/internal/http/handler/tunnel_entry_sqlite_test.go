@@ -36,9 +36,7 @@ func TestValidateTunnelEntryPortConflictsForNewEntriesDoesNotBlockOnSQLiteTx(t *
 	}
 
 	if err := r.DB().Exec(`
-		INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, inx, ip_preference)
-		VALUES('sqlite-tunnel', 1, 1, 1, ?, ?, 1, 1, '')
-	`, now, now).Error; err != nil {
+		INSERT INTO tunnel(name,type,created_time,updated_time,status,inx,ip_preference) VALUES ('sqlite-tunnel',1,?,?,1,1,'')`, now, now).Error; err != nil {
 		t.Fatalf("insert tunnel: %v", err)
 	}
 	var tunnelID int64
@@ -54,8 +52,8 @@ func TestValidateTunnelEntryPortConflictsForNewEntriesDoesNotBlockOnSQLiteTx(t *
 	}
 
 	if err := r.DB().Exec(`
-		INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, created_time, updated_time, status, inx)
-		VALUES(1, 'tester', 'forward-a', ?, '127.0.0.1:8080', 'fifo', ?, ?, 1, 1)
+		INSERT INTO forward(name, tunnel_id, remote_addr, strategy, created_time, updated_time, status, inx)
+		VALUES('forward-a', ?, '127.0.0.1:8080', 'fifo', ?, ?, 1, 1)
 	`, tunnelID, now, now).Error; err != nil {
 		t.Fatalf("insert forward: %v", err)
 	}

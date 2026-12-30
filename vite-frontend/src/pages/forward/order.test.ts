@@ -9,10 +9,10 @@ import {
 
 test("swapping filtered items in compact mode preserves hidden items and full order after clearing filter", () => {
   const initialForwards = [
-    { id: 1, userId: 1, inx: 0 },
-    { id: 2, userId: 1, inx: 1 },
-    { id: 3, userId: 1, inx: 2 },
-    { id: 4, userId: 1, inx: 3 },
+    { id: 1, inx: 0 },
+    { id: 2, inx: 1 },
+    { id: 3, inx: 2 },
+    { id: 4, inx: 3 },
   ];
   const fullOrderedIds = sortForwardsWithFallbackOrder(initialForwards).map(
     (f) => f.id,
@@ -43,10 +43,10 @@ test("swapping filtered items in compact mode preserves hidden items and full or
 
 test("swapping filtered items starting from all-zero initial DB indices still produces conflict-free full order", () => {
   const initialZeroInx = [
-    { id: 1, userId: 1, inx: 0 },
-    { id: 2, userId: 1, inx: 0 },
-    { id: 3, userId: 1, inx: 0 },
-    { id: 4, userId: 1, inx: 0 },
+    { id: 1, inx: 0 },
+    { id: 2, inx: 0 },
+    { id: 3, inx: 0 },
+    { id: 4, inx: 0 },
   ];
   const fullOrderedIds = sortForwardsWithFallbackOrder(
     initialZeroInx,
@@ -97,12 +97,12 @@ test("reorderForwardsPreservingHiddenSlots handles multi-item shifts and rejects
 
 test("a filtered drag only submits changed rules with their actual previous indices", () => {
   const items = [
-    { id: 21, userId: 2, inx: -8 },
-    { id: 22, userId: 2, inx: -5 },
-    { id: 23, userId: 1, inx: 7 },
-    { id: 25, userId: 1, inx: 10 },
-    { id: 24, userId: 1, inx: 30 },
-    { id: 26, userId: 1, inx: 50 },
+    { id: 21, inx: -8 },
+    { id: 22, inx: -5 },
+    { id: 23, inx: 7 },
+    { id: 25, inx: 10 },
+    { id: 24, inx: 30 },
+    { id: 26, inx: 50 },
   ];
 
   assert.deepEqual(planForwardMove(items, [23, 24, 26], 23, 24), {
@@ -118,7 +118,6 @@ test("a filtered drag only submits changed rules with their actual previous indi
 test("a list above the direct-write limit still sends just the affected pair", () => {
   const items = Array.from({ length: 2001 }, (_, i) => ({
     id: i + 1,
-    userId: i < 1999 ? 2 : 1,
     inx: 0,
   }));
 
@@ -128,18 +127,14 @@ test("a list above the direct-write limit still sends just the affected pair", (
   ]);
 });
 
-test("first drag preserves a cached all-zero order without including other owners", () => {
-  const rows = [1, 2, 3, 4, 5].map((id) => ({
-    id,
-    userId: id === 1 ? 2 : 1,
-    inx: 0,
-  }));
+test("first drag preserves a cached all-zero order across the full list", () => {
+  const rows = [1, 2, 3, 4, 5].map((id) => ({ id, inx: 0 }));
   const ordered = sortForwardsWithFallbackOrder(rows, [4, 2, 3, 5]);
   const plan = planForwardMove(ordered, [2, 5], 5, 2);
 
   assert.deepEqual(plan?.order, [4, 5, 3, 2, 1]);
   assert.deepEqual(
-    plan?.move.map((item) => item.id),
-    [4, 5, 3, 2],
+    [...plan!.move].map((item) => item.id).sort((a, b) => a - b),
+    [1, 2, 4, 5],
   );
 });

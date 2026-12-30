@@ -108,14 +108,14 @@ func initialAdminCredentialsFilePath(dbPath string) string {
 	return filepath.Join(filepath.Dir(trimmed), "initial-admin-credentials.txt")
 }
 
+// FlowUploadCounterDelta carries real upload/download bytes measured at the
+// entry port. No billing ratio or direction multiplier is applied.
 type FlowUploadCounterDelta struct {
-	ForwardID    int64
-	UserID       int64
-	UserTunnelID int64
-	InFlow       int64
-	OutFlow      int64
-	RawInFlow    int64
-	RawOutFlow   int64
+	ForwardID int64
+	NodeID    int64
+	TunnelID  int64
+	InFlow    int64
+	OutFlow   int64
 }
 
 func (r *Repository) DB() *gorm.DB {
@@ -236,8 +236,7 @@ func (r *Repository) seedData(db *gorm.DB) error {
 		}
 		adminUser := model.User{
 			ID: 1, User: adminUsername, Pwd: adminPwd,
-			RoleID: 0, ExpTime: 2727251700000, Flow: 99999, InFlow: 0, OutFlow: 0,
-			FlowResetTime: 1, Num: 99999, CreatedTime: 1748914865000,
+			CreatedTime:        1748914865000,
 			UpdatedTime:        sql.NullInt64{Int64: 1754011744252, Valid: true},
 			Status:             1,
 			PasswordChangedAt:  1748914865000,

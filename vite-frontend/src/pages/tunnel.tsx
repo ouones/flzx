@@ -29,20 +29,8 @@ import { GripVertical, LayoutGrid, List, Table2 } from "lucide-react";
 import { validTunnelPreview, validTunnelPreviews } from "@/api/batches";
 import { BatchActionResultModal } from "@/components/batch-action-result-modal";
 import { GeoAttribution } from "@/components/country";
-import { NetworkGlobe } from "@/components/globe/network-globe";
-import {
-  buildGlobeModel,
-  selectionMatchesTunnelIds,
-} from "@/components/globe/model";
-import { useGlobeSelection } from "@/components/globe/use-globe-selection";
-import { useNetworkSnapshot } from "@/hooks/use-network-snapshot";
-import {
-  snapshotNeedsSyncForAnyTunnel,
-  snapshotReferencesTunnel,
-} from "@/utils/network-snapshot-sync";
 import { useVisiblePolling } from "@/hooks/use-visible-polling";
 import { Checkbox } from "@/shadcn-bridge/heroui/checkbox";
-import { Chip } from "@/shadcn-bridge/heroui/chip";
 import { Alert } from "@/shadcn-bridge/heroui/alert";
 import { Progress } from "@/shadcn-bridge/heroui/progress";
 import {
@@ -53,6 +41,7 @@ import {
   deleteTunnelWithForwards,
   getNodeList,
   diagnoseTunnel,
+  resetTunnelFlow,
   updateTunnelOrder,
   batchRedeployTunnels,
   previewBatchTunnelDelete,
@@ -66,6 +55,12 @@ import {
   useCachedState,
 } from "@/hooks/use-cached-state";
 import { ActionSheet } from "@/components/action-sheet";
+import {
+  ResetTrafficModal,
+  TrafficAmounts,
+  TrafficHistoryPanel,
+  resetTrafficFeedback,
+} from "@/components/traffic-history";
 import {
   EmptyHint,
   FilterPills,
@@ -134,8 +129,6 @@ export default function TunnelPage() {
   const { t: tr } = useI18n();
   const location = useLocation();
   const navigate = useNavigate();
-  const { snapshot: networkSnapshot, reload: reloadNetworkSnapshot } =
-    useNetworkSnapshot();
   const [loading, setLoading] = useState(true);
   const [tunnels, setTunnels] = useCachedState<Tunnel[]>(PAGE, "tunnels", []);
   const [tunnelOrder, setTunnelOrder] = useCachedState<number[]>(
@@ -159,6 +152,10 @@ export default function TunnelPage() {
   const [statusFilter, setStatusFilter] = useState<TunnelStatusFilter>("all");
   const [isGroupCollapsed, toggleGroupCollapsed] = useCollapsed();
   const [sheetTunnelId, setSheetTunnelId] = useState<number | null>(null);
+  const [tunnelToResetFlow, setTunnelToResetFlow] = useState<Tunnel | null>(
+    null,
+  );
+  const [resetFlowLoading, setResetFlowLoading] = useState(false);
 
   useEffect(() => {
     const state = location.state as { query?: string } | null;
@@ -168,32 +165,6 @@ export default function TunnelPage() {
       navigate(location.pathname, { replace: true });
     }
   }, [location.pathname, location.state, navigate, setSearchKeyword]);
-
-  const globeModel = useMemo(
-    () =>
-      buildGlobeModel({
-        servers: (networkSnapshot?.nodes ?? []).map((node) => ({
-          id: node.id,
-          name: node.name,
-          status: node.status,
-          countryCode: node.countryCode,
-          countrySource: node.countrySource,
-        })),
-        externalNodes: networkSnapshot?.externalNodes ?? [],
-        segments: networkSnapshot?.segments ?? [],
-        results: networkSnapshot?.results ?? {},
-      }),
-    [networkSnapshot],
-  );
-  const { globeSelection: activeGlobeSelection, setGlobeSelection } =
-    useGlobeSelection(globeModel, Boolean(networkSnapshot));
-  const globeTunnelIds = useMemo(
-    () =>
-      activeGlobeSelection
-        ? selectionMatchesTunnelIds(globeModel, activeGlobeSelection)
-        : null,
-    [activeGlobeSelection, globeModel],
-  );
 
   // 模态框状态
   const [modalOpen, setModalOpen] = useState(false);
@@ -441,8 +412,6 @@ export default function TunnelPage() {
       name: tunnel.name,
       type: 1,
       inNodeId: tunnel.inNodeId || [],
-      flow: tunnel.flow,
-      trafficRatio: tunnel.trafficRatio,
       inIp: tunnel.inIp
         ? tunnel.inIp
             .split(",")
@@ -517,10 +486,6 @@ export default function TunnelPage() {
     setDeleteLoading(true);
     try {
       const deletingTunnelId = tunnelToDelete.id;
-      const shouldSyncSnapshot = snapshotReferencesTunnel(
-        networkSnapshot,
-        deletingTunnelId,
-      );
       const response = await deleteTunnelWithForwards({
         id: deletingTunnelId,
         previewVersion: tunnelDeletePreview.previewVersion,
@@ -563,7 +528,6 @@ export default function TunnelPage() {
           return next;
         });
         resetDeleteState();
-        if (shouldSyncSnapshot) void reloadNetworkSnapshot();
       } else if (response.code === 409) {
         toast.error(response.msg);
         setDeleteModalOpen(false);
@@ -638,10 +602,6 @@ export default function TunnelPage() {
         type: 1,
         inIp: inIpString,
       };
-      const editedTunnelId = isEdit ? form.id : undefined;
-      const shouldSyncSnapshot =
-        editedTunnelId !== undefined &&
-        snapshotReferencesTunnel(networkSnapshot, editedTunnelId);
       const response = isEdit
         ? await updateTunnel(data)
         : await createTunnel(data);
@@ -650,7 +610,6 @@ export default function TunnelPage() {
         toast.success(isEdit ? "更新成功" : "创建成功");
         setModalOpen(false);
         await refreshTunnelList(false);
-        if (shouldSyncSnapshot) void reloadNetworkSnapshot();
       } else {
         toast.error(response.msg || (isEdit ? "更新失败" : "创建失败"));
       }
@@ -965,10 +924,6 @@ export default function TunnelPage() {
       percent: 30,
     });
     const deletingTunnelIds = [...selectedTunnelIdList];
-    const shouldSyncSnapshot = snapshotNeedsSyncForAnyTunnel(
-      networkSnapshot,
-      deletingTunnelIds,
-    );
 
     try {
       const res = await batchDeleteTunnelsWithForwards({
@@ -989,7 +944,6 @@ export default function TunnelPage() {
       });
 
       if (res.code === 0) {
-        if (shouldSyncSnapshot) void reloadNetworkSnapshot();
         const result = res.data;
         const warningCount = result?.warnings?.length ?? 0;
 
@@ -1049,10 +1003,6 @@ export default function TunnelPage() {
   const handleBatchRedeploy = async () => {
     if (selectedIds.size === 0) return;
     const redeployingIds = Array.from(selectedIds);
-    const shouldSyncSnapshot = snapshotNeedsSyncForAnyTunnel(
-      networkSnapshot,
-      redeployingIds,
-    );
 
     setBatchLoading(true);
     setBatchProgress({
@@ -1064,7 +1014,6 @@ export default function TunnelPage() {
       const res = await batchRedeployTunnels(redeployingIds);
 
       if (res.code === 0) {
-        if (shouldSyncSnapshot) void reloadNetworkSnapshot();
         const result = res.data;
         const pending = result.pendingCount ?? 0;
         const summary = `成功 ${result.successCount} 项，待同步 ${pending} 项，失败 ${result.failCount} 项`;
@@ -1125,20 +1074,12 @@ export default function TunnelPage() {
     }),
   );
 
-  const globeFilteredTunnels = useMemo(
-    () =>
-      globeTunnelIds
-        ? tunnels.filter((tunnel) => globeTunnelIds.has(tunnel.id))
-        : tunnels,
-    [globeTunnelIds, tunnels],
-  );
-
   // 根据排序顺序获取隧道列表
   const sortedTunnels = useMemo((): Tunnel[] => {
     if (!tunnels || tunnels.length === 0) return [];
 
     const nameLookup = new Map(nodes.map((n) => [n.id, n.name] as const));
-    let filteredTunnels = globeFilteredTunnels;
+    let filteredTunnels = tunnels;
 
     if (statusFilter !== "all") {
       filteredTunnels = filteredTunnels.filter((t) =>
@@ -1192,14 +1133,7 @@ export default function TunnelPage() {
     }
 
     return sortedByDb;
-  }, [
-    tunnels,
-    tunnelOrder,
-    searchKeyword,
-    statusFilter,
-    nodes,
-    globeFilteredTunnels,
-  ]);
+  }, [tunnels, tunnelOrder, searchKeyword, statusFilter, nodes]);
 
   const sortableTunnelIds = useMemo(
     () => sortedTunnels.map((t) => t.id),
@@ -1417,15 +1351,35 @@ export default function TunnelPage() {
   const isSearching =
     searchKeyword.trim() !== "" ||
     statusFilter !== "all" ||
-    groupMode !== "none" ||
-    activeGlobeSelection !== null;
+    groupMode !== "none";
   const addAction = { key: "add", label: tr("新建隧道"), onPress: handleAdd };
   const sheetTunnel = tunnels.find((t) => t.id === sheetTunnelId) ?? null;
 
+  const confirmResetTunnelFlow = async () => {
+    if (!tunnelToResetFlow) return;
+    setResetFlowLoading(true);
+    try {
+      const res = await resetTunnelFlow(tunnelToResetFlow.id);
+
+      if (
+        resetTrafficFeedback(res.code, res.msg, "隧道流量已重置", (msg) =>
+          toast.error(msg),
+        )
+      ) {
+        setTunnelToResetFlow(null);
+        await refreshTunnelList(false);
+      }
+    } catch {
+      toast.error("流量重置失败");
+    } finally {
+      setResetFlowLoading(false);
+    }
+  };
+
   const statusCounts = {
-    all: globeFilteredTunnels.length,
-    ok: globeFilteredTunnels.filter((t) => t.status === 1).length,
-    bad: globeFilteredTunnels.filter((t) => t.status !== 1).length,
+    all: tunnels.length,
+    ok: tunnels.filter((t) => t.status === 1).length,
+    bad: tunnels.filter((t) => t.status !== 1).length,
   };
 
   const effectiveGroupMode: TunnelGroupMode =
@@ -1439,19 +1393,6 @@ export default function TunnelPage() {
           (t) => describeNodes(t.inNodeId),
           (_key, first) => describeNodes(first.inNodeId),
         );
-
-  const renderTunnelBadges = (tunnel: Tunnel) => (
-    <>
-      <Chip
-        className="shrink-0 whitespace-nowrap"
-        color="default"
-        size="sm"
-        variant="flat"
-      >
-        {`${tunnel.flow === 2 ? tr("双向") : tr("单向")} · ${tunnel.trafficRatio ?? 1}x`}
-      </Chip>
-    </>
-  );
 
   const renderTunnelCard = (tunnel: Tunnel, listeners?: any) => {
     const selected = selectMode && selectedIds.has(tunnel.id);
@@ -1525,10 +1466,14 @@ export default function TunnelPage() {
               {describeNodes(tunnel.inNodeId)}
             </span>
           </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1 border-t border-divider/70 pt-2">
-          {renderTunnelBadges(tunnel)}
+          <div className="flex items-center justify-between gap-2 text-xs text-muted-data">
+            <span>{tr("累计流量")}</span>
+            <TrafficAmounts
+              className="text-default-700"
+              inFlow={tunnel.inFlow}
+              outFlow={tunnel.outFlow}
+            />
+          </div>
         </div>
       </div>
     );
@@ -1536,7 +1481,6 @@ export default function TunnelPage() {
 
   const renderTunnelRow = (tunnel: Tunnel, listeners?: any) => (
     <ListRow
-      badges={renderTunnelBadges(tunnel)}
       meta={describeRoute(tunnel)}
       right={
         !isSearching &&
@@ -1678,14 +1622,6 @@ export default function TunnelPage() {
         />
       )}
 
-      <NetworkGlobe
-        className="mb-3"
-        model={globeModel}
-        pageKey="tunnel"
-        scope={networkSnapshot?.scope}
-        selection={activeGlobeSelection}
-        onSelectionChange={setGlobeSelection}
-      />
       <GeoAttribution className="mt-1" />
 
       {batchProgress.active && (
@@ -1714,23 +1650,15 @@ export default function TunnelPage() {
         />
       ) : sortedTunnels.length === 0 ? (
         <EmptyHint
-          action={
-            activeGlobeSelection
-              ? {
-                  key: "clear-globe",
-                  label: tr("清除地图条件"),
-                  onPress: () => setGlobeSelection(null),
-                }
-              : {
-                  key: "reset",
-                  label: tr("清空条件"),
-                  onPress: () => {
-                    setSearchKeyword("");
-                    setStatusFilter("all");
-                    setGroupMode("none");
-                  },
-                }
-          }
+          action={{
+            key: "reset",
+            label: tr("清空条件"),
+            onPress: () => {
+              setSearchKeyword("");
+              setStatusFilter("all");
+              setGroupMode("none");
+            },
+          }}
           text={tr("没有匹配的隧道")}
         />
       ) : viewMode === "table" ? (
@@ -1741,7 +1669,7 @@ export default function TunnelPage() {
                 {selectMode && <th className="w-9 px-3 py-2.5" />}
                 <th className="px-3 py-2.5 font-medium">{tr("隧道名称")}</th>
                 <th className="px-3 py-2.5 font-medium">{tr("入口服务器")}</th>
-                <th className="px-3 py-2.5 font-medium">{tr("流量计费")}</th>
+                <th className="px-3 py-2.5 font-medium">{tr("累计流量")}</th>
                 <th className="px-3 py-2.5 text-right font-medium">
                   {tr("状态")}
                 </th>
@@ -1794,10 +1722,11 @@ export default function TunnelPage() {
                     <td className="max-w-[20rem] truncate px-3 py-2.5 text-default-600">
                       {describeRoute(tunnel)}
                     </td>
-                    <td className="px-3 py-2.5">
-                      <div className="flex flex-wrap gap-1">
-                        {renderTunnelBadges(tunnel)}
-                      </div>
+                    <td className="whitespace-nowrap px-3 py-2.5 tabular-nums text-default-600">
+                      <TrafficAmounts
+                        inFlow={tunnel.inFlow}
+                        outFlow={tunnel.outFlow}
+                      />
                     </td>
                     <td className="whitespace-nowrap px-3 py-2.5 text-right text-default-500">
                       {tunnel.status === 1 ? tr("正常") : tr("不可用")}
@@ -1889,6 +1818,11 @@ export default function TunnelPage() {
                   onPress: () => handleDiagnose(sheetTunnel),
                 },
                 {
+                  key: "reset-flow",
+                  label: tr("重置流量"),
+                  onPress: () => setTunnelToResetFlow(sheetTunnel),
+                },
+                {
                   key: "delete",
                   label: tr("删除"),
                   color: "danger" as const,
@@ -1908,13 +1842,9 @@ export default function TunnelPage() {
         {sheetTunnel && (
           <div className="space-y-2 text-sm">
             {(
-              [
-                ["入口", listNodes(sheetTunnel.inNodeId)],
-                [
-                  "流量计费",
-                  `${sheetTunnel.flow === 2 ? tr("双向") : tr("单向")} · ${sheetTunnel.trafficRatio ?? 1}x`,
-                ],
-              ] as Array<[string, string]>
+              [["入口", listNodes(sheetTunnel.inNodeId)]] as Array<
+                [string, string]
+              >
             ).map(([k, v]) => (
               <div key={k} className="flex justify-between gap-3">
                 <span className="shrink-0 text-default-500">{k}</span>
@@ -1923,9 +1853,34 @@ export default function TunnelPage() {
                 </span>
               </div>
             ))}
+            <div className="flex justify-between gap-3">
+              <span className="shrink-0 text-default-500">
+                {tr("上传 / 下载")}
+              </span>
+              <TrafficAmounts
+                inFlow={sheetTunnel.inFlow}
+                outFlow={sheetTunnel.outFlow}
+              />
+            </div>
+            <TrafficHistoryPanel
+              active={Boolean(sheetTunnel)}
+              objectId={sheetTunnel.id}
+              scope="tunnel"
+            />
           </div>
         )}
       </ActionSheet>
+      <ResetTrafficModal
+        isOpen={Boolean(tunnelToResetFlow)}
+        loading={resetFlowLoading}
+        name={tunnelToResetFlow?.name ?? ""}
+        title="隧道"
+        onClose={() => {
+          if (!resetFlowLoading) setTunnelToResetFlow(null);
+        }}
+        onConfirm={() => void confirmResetTunnelFlow()}
+      />
+
       {/* 新增/编辑模态框 */}
       <TunnelFormModal
         errors={errors}

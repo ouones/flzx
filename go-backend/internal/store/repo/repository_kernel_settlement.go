@@ -18,15 +18,14 @@ func (r *Repository) NodeAccountingMetas(nodeID int64, ids []int64) (map[int64]F
 	}
 	for _, chunk := range chunkFlowUploadForwardIDs(ids) {
 		var old []model.PendingForwardCleanup
-		if err := r.db.Where("node_id = ? AND previous_user_id > 0 AND forward_id IN ?", nodeID, chunk).
-			Where("EXISTS (SELECT 1 FROM user WHERE user.id = pending_forward_cleanup.previous_user_id)").
+		if err := r.db.Where("node_id = ? AND previous_tunnel_id > 0 AND forward_id IN ?", nodeID, chunk).
+			Where("EXISTS (SELECT 1 FROM tunnel WHERE tunnel.id = pending_forward_cleanup.previous_tunnel_id)").
 			Order("id DESC").Find(&old).Error; err != nil {
 			return nil, err
 		}
 		for _, row := range old {
 			metas[row.ForwardID] = FlowUploadForwardMeta{
-				ForwardID: row.ForwardID, UserID: row.PreviousUserID, UserTunnelID: row.PreviousUserTunnelID,
-				TunnelID: row.PreviousTunnelID, TrafficRatio: row.PreviousTrafficRatio, TunnelFlow: row.PreviousTunnelFlow,
+				ForwardID: row.ForwardID, TunnelID: row.PreviousTunnelID,
 			}
 		}
 	}
@@ -40,7 +39,7 @@ func (r *Repository) PendingMigrationBound(nodeID int64) (int64, error) {
 		return 0, err
 	}
 	var id int64
-	err := r.db.Model(&model.PendingForwardCleanup{}).Select("COALESCE(MAX(id), 0)").Where("node_id = ? AND previous_user_id > 0", nodeID).Scan(&id).Error
+	err := r.db.Model(&model.PendingForwardCleanup{}).Select("COALESCE(MAX(id), 0)").Where("node_id = ? AND previous_tunnel_id > 0", nodeID).Scan(&id).Error
 	return id, err
 }
 
@@ -52,12 +51,12 @@ func (r *Repository) SettleMigrations(nodeID, throughID int64, snapshotWarning s
 		return nil
 	}
 	if err := r.db.Model(&model.PendingForwardCleanup{}).
-		Where("node_id = ? AND id <= ? AND previous_user_id > 0", nodeID, throughID).
-		Update("previous_user_id", 0).Error; err != nil {
+		Where("node_id = ? AND id <= ? AND previous_tunnel_id > 0", nodeID, throughID).
+		Update("previous_tunnel_id", 0).Error; err != nil {
 		return err
 	}
 	// A newer migration or an unrelated agent error must survive this receipt.
-	pending := r.db.Model(&model.PendingForwardCleanup{}).Select("1").Where("node_id = ? AND previous_user_id > 0", nodeID)
+	pending := r.db.Model(&model.PendingForwardCleanup{}).Select("1").Where("node_id = ? AND previous_tunnel_id > 0", nodeID)
 	return r.db.Model(&model.Node{}).Where("id = ? AND nft_error = ?", nodeID, snapshotWarning).
 		Where("NOT EXISTS (?)", pending).Update("nft_error", "").Error
 }

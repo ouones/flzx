@@ -15,19 +15,8 @@ import (
 
 func TestNetworkSnapshotContractsCrossAccountAndSharedMerge(t *testing.T) {
 	secret := "contract-jwt-secret"
-	router, r := setupContractRouter(t, secret)
+	router, r := setupAdminContractRouter(t, secret)
 	now := time.Now().UnixMilli()
-
-	insertUser := func(id int64, name string, roleID int) {
-		if err := r.DB().Exec(`
-			INSERT INTO user(id, user, pwd, role_id, exp_time, flow, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-			VALUES(?, ?, '3c85cdebade1c51cf64ca9f3c09d182d', ?, 2727251700000, 99999, 0, 0, 1, 99999, ?, ?, 1)
-		`, id, name, roleID, now, now).Error; err != nil {
-			t.Fatalf("insert user %s: %v", name, err)
-		}
-	}
-	insertUser(2, "alice", 1)
-	insertUser(3, "bob", 1)
 
 	insertNode := func(name, ip string) int64 {
 		if err := r.DB().Exec(`
@@ -45,9 +34,7 @@ func TestNetworkSnapshotContractsCrossAccountAndSharedMerge(t *testing.T) {
 
 	insertTunnel := func(name string, entryNodeID int64) int64 {
 		if err := r.DB().Exec(`
-			INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-			VALUES(?, 1.0, 1, 99999, ?, ?, 1, NULL, 0)
-		`, name, now, now).Error; err != nil {
+			INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,1,?,?,1,NULL,0)`, name, now, now).Error; err != nil {
 			t.Fatalf("insert tunnel %s: %v", name, err)
 		}
 		id := mustLastInsertID(t, r, name)
@@ -60,18 +47,18 @@ func TestNetworkSnapshotContractsCrossAccountAndSharedMerge(t *testing.T) {
 	tBob := insertTunnel("bob-hk", hkB)
 	tAdmin := insertTunnel("admin-jp", jp)
 
-	insertForward := func(userID int64, userName, name string, tunnelID int64, remoteAddr string) int64 {
+	insertForward := func(name string, tunnelID int64, remoteAddr string) int64 {
 		if err := r.DB().Exec(`
-			INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
-			VALUES(?, ?, ?, ?, ?, 'round', 0, 0, ?, ?, 1, 0)
-		`, userID, userName, name, tunnelID, remoteAddr, now, now).Error; err != nil {
+			INSERT INTO forward(name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
+			VALUES(?, ?, ?, 'round', 0, 0, ?, ?, 1, 0)
+		`, name, tunnelID, remoteAddr, now, now).Error; err != nil {
 			t.Fatalf("insert forward %s: %v", name, err)
 		}
 		return mustLastInsertID(t, r, name)
 	}
-	aliceForward := insertForward(2, "alice", "alice hk -> jp", tAlice, "198.51.100.20:22001")
-	bobForward := insertForward(3, "bob", "bob hk -> jp", tBob, "198.51.100.20:22001")
-	adminForward := insertForward(1, "admin_user", "shared jp -> us", tAdmin, "203.0.113.30:443")
+	aliceForward := insertForward("alice hk -> jp", tAlice, "198.51.100.20:22001")
+	bobForward := insertForward("bob hk -> jp", tBob, "198.51.100.20:22001")
+	adminForward := insertForward("shared jp -> us", tAdmin, "203.0.113.30:443")
 
 	insertPort := func(forwardID, nodeID int64, port int) {
 		if err := r.DB().Exec(`INSERT INTO forward_port(forward_id, node_id, port) VALUES(?, ?, ?)`, forwardID, nodeID, port).Error; err != nil {
@@ -86,14 +73,6 @@ func TestNetworkSnapshotContractsCrossAccountAndSharedMerge(t *testing.T) {
 	adminToken, err := authtest.Session(r, 1, secret)
 	if err != nil {
 		t.Fatalf("admin session: %v", err)
-	}
-	aliceToken, err := authtest.Session(r, 2, secret)
-	if err != nil {
-		t.Fatalf("alice session: %v", err)
-	}
-	bobToken, err := authtest.Session(r, 3, secret)
-	if err != nil {
-		t.Fatalf("bob session: %v", err)
 	}
 
 	snapshot := func(t *testing.T, token string) response.R {
@@ -128,47 +107,23 @@ func TestNetworkSnapshotContractsCrossAccountAndSharedMerge(t *testing.T) {
 		}
 	})
 
-	t.Run("normal users only see their own visible path without hidden nodes or links", func(t *testing.T) {
-		for _, tc := range []struct {
-			name      string
-			token     string
-			forwardID int64
-			entryNode int64
-			label     string
-		}{
-			{"alice", aliceToken, aliceForward, hkA, "alice hk -> jp"},
-			{"bob", bobToken, bobForward, hkB, "bob hk -> jp"},
-		} {
-			out := snapshot(t, tc.token)
-			if out.Code != 0 {
-				t.Fatalf("%s: code %d (%s)", tc.name, out.Code, out.Msg)
-			}
-			data := out.Data.(map[string]interface{})
-			if data["scope"] != "visible" {
-				t.Fatalf("%s: expected visible scope, got %v", tc.name, data["scope"])
-			}
-			segments := data["segments"].([]interface{})
-			links := data["links"].([]interface{})
-			if len(segments) != 1 || len(links) != 0 {
-				t.Fatalf("%s: expected one visible segment and no hidden link, got seg=%d links=%d", tc.name, len(segments), len(links))
-			}
-			seg := segments[0].(map[string]interface{})
-			if contractValueAsInt64(seg["forwardId"]) != tc.forwardID || seg["forwardName"] != tc.label {
-				t.Fatalf("%s: leaked or wrong segment: %v", tc.name, seg)
-			}
-			target := seg["target"].(map[string]interface{})
-			if target["nodeId"] != nil {
-				t.Fatalf("%s: target must not expose hidden managed node id: %v", tc.name, target)
-			}
-			nodes := data["nodes"].([]interface{})
-			if len(nodes) != 1 || contractValueAsInt64(nodes[0].(map[string]interface{})["id"]) != tc.entryNode {
-				t.Fatalf("%s: expected only own entry node, got %v", tc.name, nodes)
-			}
-			// No hidden admin rule or node name in serialized response.
-			raw, _ := json.Marshal(data)
-			if bytes.Contains(raw, []byte("shared jp -> us")) || bytes.Contains(raw, []byte("admin-jp")) || bytes.Contains(raw, []byte("hk-b")) && tc.name == "alice" {
-				t.Fatalf("%s: response leaks hidden config: %s", tc.name, raw)
-			}
+	t.Run("single admin sees all rules, links and nodes", func(t *testing.T) {
+		out := snapshot(t, adminToken)
+		if out.Code != 0 {
+			t.Fatalf("code %d (%s)", out.Code, out.Msg)
+		}
+		data := out.Data.(map[string]interface{})
+		if data["scope"] != "full" {
+			t.Fatalf("expected full scope, got %v", data["scope"])
+		}
+		if segments := data["segments"].([]interface{}); len(segments) != 3 {
+			t.Fatalf("expected three segments, got %d", len(segments))
+		}
+		if links := data["links"].([]interface{}); len(links) != 2 {
+			t.Fatalf("expected two links, got %d", len(links))
+		}
+		if nodes := data["nodes"].([]interface{}); len(nodes) != 4 {
+			t.Fatalf("expected all four nodes, got %d", len(nodes))
 		}
 	})
 
@@ -185,7 +140,7 @@ func TestNetworkSnapshotContractsCrossAccountAndSharedMerge(t *testing.T) {
 			t.Fatalf("revision must change after target update")
 		}
 		if links := second["links"].([]interface{}); len(links) != 1 {
-			t.Fatalf("expected only bob link to remain, got %v", links)
+			t.Fatalf("expected only one link to remain, got %v", links)
 		}
 	})
 }
@@ -208,7 +163,7 @@ func TestNetworkSnapshotMultiEntryRuleMatchesOnlySecondPort(t *testing.T) {
 	hkB := insertNode("hk-b2", "192.0.2.42")
 	upstream := insertNode("up", "203.0.113.41")
 
-	if err := r.DB().Exec(`INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx) VALUES('multi-entry', 1.0, 1, 99999, ?, ?, 1, NULL, 0)`, now, now).Error; err != nil {
+	if err := r.DB().Exec(`INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES ('multi-entry',1,?,?,1,NULL,0)`, now, now).Error; err != nil {
 		t.Fatal(err)
 	}
 	tunnelID := mustLastInsertID(t, r, "multi-entry")
@@ -217,7 +172,7 @@ func TestNetworkSnapshotMultiEntryRuleMatchesOnlySecondPort(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := r.DB().Exec(`INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx) VALUES('up-tunnel', 1.0, 1, 99999, ?, ?, 1, NULL, 0)`, now, now).Error; err != nil {
+	if err := r.DB().Exec(`INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES ('up-tunnel',1,?,?,1,NULL,0)`, now, now).Error; err != nil {
 		t.Fatal(err)
 	}
 	upTunnel := mustLastInsertID(t, r, "up-tunnel")
@@ -225,11 +180,11 @@ func TestNetworkSnapshotMultiEntryRuleMatchesOnlySecondPort(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := r.DB().Exec(`INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx) VALUES(1, 'admin_user', 'two entries', ?, '203.0.113.41:443', 'round', 0, 0, ?, ?, 1, 0)`, tunnelID, now, now).Error; err != nil {
+	if err := r.DB().Exec(`INSERT INTO forward(name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx) VALUES('two entries', ?, '203.0.113.41:443', 'round', 0, 0, ?, ?, 1, 0)`, tunnelID, now, now).Error; err != nil {
 		t.Fatal(err)
 	}
 	twoEntries := mustLastInsertID(t, r, "two entries")
-	if err := r.DB().Exec(`INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx) VALUES(1, 'admin_user', 'upstream only second', ?, '192.0.2.42:31002', 'round', 0, 0, ?, ?, 1, 0)`, upTunnel, now, now).Error; err != nil {
+	if err := r.DB().Exec(`INSERT INTO forward(name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx) VALUES('upstream only second', ?, '192.0.2.42:31002', 'round', 0, 0, ?, ?, 1, 0)`, upTunnel, now, now).Error; err != nil {
 		t.Fatal(err)
 	}
 	upForward := mustLastInsertID(t, r, "upstream only second")

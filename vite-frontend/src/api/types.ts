@@ -15,6 +15,8 @@ export interface NodeApiItem {
   renewalCycle?: string;
   expiryReminderDismissed?: number;
   syncError?: string;
+  inFlow?: number;
+  outFlow?: number;
   [key: string]: unknown;
 }
 
@@ -23,13 +25,13 @@ export interface TunnelApiItem {
   name: string;
   type: number;
   status: number;
-  flow?: number;
-  trafficRatio?: number;
   inIp?: string;
   ipPreference?: string;
   inNodeId?: TunnelChainNodePayload[];
   entryNodeId: number;
   inx?: number;
+  inFlow?: number;
+  outFlow?: number;
   [key: string]: unknown;
 }
 
@@ -38,7 +40,6 @@ export interface ForwardApiItem {
   name: string;
   status: number;
   tunnelName?: string;
-  tunnelTrafficRatio?: number;
   inIp?: string;
   listenIp?: string;
   savePending?: boolean;
@@ -48,9 +49,6 @@ export interface ForwardApiItem {
   addressGeo?: Record<string, GeoLocation>;
   inFlow?: number;
   outFlow?: number;
-  rawInFlow?: number;
-  rawOutFlow?: number;
-  userId?: number;
   tunnelId?: number;
   proxyProtocol?: number;
   proxyProtocolReceive?: number;
@@ -65,66 +63,11 @@ export interface PortRange {
   max: number;
 }
 
-export interface UserTunnelApiItem {
-  portRanges?: PortRange[];
-  portRangeMin?: number;
-  portRangeMax?: number;
-  id: number;
-  name: string;
-  tunnelId?: number;
-  tunnelName?: string;
-  inNodePortSta?: number;
-  inNodePortEnd?: number;
-  [key: string]: unknown;
-}
-
-export interface UserTunnelPermissionApiItem {
-  id: number;
-  userId: number;
-  tunnelId: number;
-  tunnelName: string;
-  status: number;
-  flow: number;
-  flowMiB?: number;
-  flowLimitBytes?: number;
-  num: number;
-  forwardCount?: number;
-  expTime: number;
-  flowResetTime: number;
-  inFlow: number;
-  outFlow: number;
-  tunnelFlow?: number;
-  overQuota?: boolean;
-  expired?: boolean;
-  [key: string]: unknown;
-}
-
-export interface UserTunnelAssignPayload {
-  userId: number;
-  tunnelId: number;
-  flow: number;
-  flowMiB: number;
-  num: number;
-  expTime: number;
-  flowResetTime: number;
-  status?: number;
-}
-
-export interface UserTunnelUpdatePayload {
-  id: number;
-  flow: number;
-  flowMiB: number;
-  num: number;
-  expTime: number;
-  flowResetTime: number;
-  status?: number;
-}
-
 export interface StatisticsFlowApiItem {
-  id: number;
-  userId: number;
+  id?: number;
   flow: number;
-  totalFlow: number;
+  inFlow?: number;
+  outFlow?: number;
   time: string;
   timestamp?: number;
   [key: string]: unknown;
@@ -185,8 +128,6 @@ export interface BatchOperationFailure {
 export interface TunnelDeletePreviewForwardApiItem {
   id: number;
   name: string;
-  userId: number;
-  userName: string;
   inPort: number;
   [key: string]: unknown;
 }
@@ -262,8 +203,6 @@ export interface TunnelMutationPayload {
   name?: string;
   type?: number;
   status?: number;
-  flow?: number;
-  trafficRatio?: number;
   inIp?: string;
   ipPreference?: string;
   inNodeId?: TunnelChainNodePayload[];
@@ -331,14 +270,13 @@ export interface NetworkTargetApiItem {
   raw: string;
   ip: string;
   port: number;
-  kind: "ip" | "domain";
+  kind: "ip";
   nodeId?: number | null;
   managed?: boolean;
   externalNodeId?: string;
   countryCode?: string;
   countrySource?: string;
   countryName?: string;
-  resolutionSource?: string;
   ixEntry?: boolean;
 }
 
@@ -348,8 +286,6 @@ export interface NetworkSegmentApiItem {
   forwardName: string;
   tunnelId: number;
   tunnelName: string;
-  userId?: number;
-  userName?: string;
   strategy: string;
   status: number;
   paused: boolean;
@@ -357,7 +293,6 @@ export interface NetworkSegmentApiItem {
   entry: NetworkEntryApiItem;
   target: NetworkTargetApiItem;
   linkState: "linked" | "terminal" | "ambiguous" | "unresolved";
-  resolvedCount: number;
   protocols: string[];
   tcpSupported: boolean;
 }

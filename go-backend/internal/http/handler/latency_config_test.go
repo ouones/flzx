@@ -56,20 +56,6 @@ func TestLatencyConfigDefaultsValidationAndPersistence(t *testing.T) {
 			assertHandlerConfigValue(t, resp, name, want)
 		}
 
-		if _, err := r.CreateUser("latency_normal", "hashed", 1, 0, 100, 1, 10, 1, 1); err != nil {
-			t.Fatalf("create ordinary user: %v", err)
-		}
-		user, err := r.GetUserByUsername("latency_normal")
-		if err != nil || user == nil {
-			t.Fatalf("lookup ordinary user: %v", err)
-		}
-		userToken := mustConfigSession(t, r, user.ID)
-		req = httptest.NewRequest(http.MethodPost, "/api/v1/config/get", bytes.NewBufferString(`{"name":"latency_check_interval_seconds"}`))
-		req.Header.Set("Content-Type", "application/json")
-		authtest.Browser(req, userToken)
-		resp = httptest.NewRecorder()
-		router.ServeHTTP(resp, req)
-		assertHandlerCodeMsg(t, resp, 403, "禁止访问敏感配置")
 	})
 
 	t.Run("single update validates range and integer format", func(t *testing.T) {

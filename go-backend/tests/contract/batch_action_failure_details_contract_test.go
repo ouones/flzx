@@ -159,32 +159,14 @@ func assertBatchFailureNameAndReason(t *testing.T, result map[string]interface{}
 func seedForwardForBatchAction(t *testing.T, repo *repo.Repository, opts batchForwardSeedOptions) int64 {
 	t.Helper()
 	if err := repo.DB().Exec(`
-		INSERT INTO user(id, user, pwd, role_id, exp_time, flow, in_flow, out_flow, flow_reset_time, num, created_time, updated_time, status)
-		VALUES(2, 'batch_action_user', '3c85cdebade1c51cf64ca9f3c09d182d', 1, 2727251700000, 99999, 0, 0, 1, 99999, ?, ?, 1)
-	`, opts.Now, opts.Now).Error; err != nil {
-		t.Fatalf("insert user: %v", err)
-	}
-
-	if err := repo.DB().Exec(`
-		INSERT INTO tunnel(name, traffic_ratio, type, flow, created_time, updated_time, status, in_ip, inx)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, opts.TunnelName, 1.0, 1, 1, opts.Now, opts.Now, 1, nil, 0).Error; err != nil {
+		INSERT INTO tunnel(name,type,created_time,updated_time,status,in_ip,inx) VALUES (?,?,?,?,?,?,?)`, opts.TunnelName, 1, opts.Now, opts.Now, 1, nil, 0).Error; err != nil {
 		t.Fatalf("insert tunnel: %v", err)
 	}
 	tunnelID := mustLastInsertID(t, repo, opts.TunnelName)
 
-	if opts.CreateUserTunnel {
-		if err := repo.DB().Exec(`
-			INSERT INTO user_tunnel(id, user_id, tunnel_id, num, flow, in_flow, out_flow, flow_reset_time, exp_time, status)
-			VALUES(20, 2, ?, 999, 99999, 0, 0, 1, 2727251700000, ?)
-		`, tunnelID, opts.UserTunnelStatus).Error; err != nil {
-			t.Fatalf("insert user_tunnel: %v", err)
-		}
-	}
-
 	if err := repo.DB().Exec(`
-		INSERT INTO forward(user_id, user_name, name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
-		VALUES(2, 'batch_action_user', ?, ?, '1.1.1.1:443', 'fifo', 0, 0, ?, ?, 1, 0)
+		INSERT INTO forward(name, tunnel_id, remote_addr, strategy, in_flow, out_flow, created_time, updated_time, status, inx)
+		VALUES(?, ?, '1.1.1.1:443', 'fifo', 0, 0, ?, ?, 1, 0)
 	`, opts.ForwardName, tunnelID, opts.Now, opts.Now).Error; err != nil {
 		t.Fatalf("insert forward: %v", err)
 	}
