@@ -54,7 +54,10 @@ import {
   pickDiagnosisLabel,
 } from "@/utils/diagnosis";
 import { saveOrder } from "@/utils/order-storage";
-import { buildTunnelEntryIPOptions } from "@/pages/forward/entry-options";
+import {
+  addCurrentListenIPOption,
+  buildTunnelEntryIPOptions,
+} from "@/pages/forward/entry-options";
 import { normalizeListenIPLiteral } from "@/pages/forward/target-format";
 
 const EMPTY_FORWARD_FORM: ForwardForm = {
@@ -130,8 +133,8 @@ export function useForwardCrud({
   const [errors, setErrors] = useState<{ [key: string]: string }>({});
 
   const tunnelInIpOptionMap = useMemo(
-    () => buildTunnelEntryIPOptions(allTunnels, tunnels, nodes),
-    [allTunnels, tunnels, nodes],
+    () => buildTunnelEntryIPOptions(allTunnels, nodes),
+    [allTunnels, nodes],
   );
 
   const findFormTunnel = useCallback(
@@ -142,12 +145,18 @@ export function useForwardCrud({
   );
 
   const currentTunnelIpOptions = useMemo(() => {
-    if (!form.tunnelId) {
-      return [];
-    }
+    const options = form.tunnelId
+      ? tunnelInIpOptionMap.get(form.tunnelId) || []
+      : [];
+    const original =
+      isEdit && form.id !== undefined
+        ? forwards.find((forward) => forward.id === form.id)
+        : undefined;
 
-    return tunnelInIpOptionMap.get(form.tunnelId) || [];
-  }, [form.tunnelId, tunnelInIpOptionMap]);
+    return original?.tunnelId === form.tunnelId
+      ? addCurrentListenIPOption(options, original.inIp)
+      : options;
+  }, [forwards, form.id, form.tunnelId, isEdit, tunnelInIpOptionMap]);
 
   const isCurrentTunnelMultiEntrance = useMemo(() => {
     if (!form.tunnelId) {

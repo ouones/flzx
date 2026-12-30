@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Isolated Realm + real panel/agent reporting and billing acceptance.
+"""Historical pre-personal-version Realm + panel billing acceptance.
 
-Run through tests/acceptance/run_panel_billing.sh (it creates an outer rootless
+This script only covers the retired multi-user/billing API. It is archived and
+does not validate the current FLZX personal version. Run through
+tests/acceptance/history/run_panel_billing_legacy.sh (it creates an outer rootless
 user+network namespace, builds the panel and the overlay agent helper, and
 passes the paths). The script creates two nested network namespaces so each
 simulated node has its own nftables table, connects them to the panel through a
@@ -116,7 +118,7 @@ def main():
     parser.add_argument("--output", default="")
     args = parser.parse_args()
     if os.environ.get("FLZX_ACCEPTANCE_NS") != "1":
-        raise SystemExit("run through tests/acceptance/run_panel_billing.sh (rootless network namespace)")
+        raise SystemExit("run through tests/acceptance/history/run_panel_billing_legacy.sh (rootless network namespace)")
 
     work = Path(tempfile.mkdtemp(prefix="flzx-accept-"))
     parent_log = open(work / "panel.log", "w")

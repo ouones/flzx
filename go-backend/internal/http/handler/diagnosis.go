@@ -572,11 +572,3 @@ func (h *Handler) tcpPingViaNodeCount(ctx context.Context, nodeID int64, ip stri
 func splitRemoteTargets(remoteAddr string) []string {
 	return network.SplitTargets(remoteAddr)
 }
-
-func parseTargetAddress(addr string) (string, int, error) {
-	parsed, err := network.ParseTargetAddress(addr)
-	if err != nil {
-		return "", 0, err
-	}
-	return parsed.Host, parsed.Port, nil
-}

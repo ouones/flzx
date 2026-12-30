@@ -484,7 +484,7 @@ export default function MapMarkersLayer({
               type="button"
               onClick={(event) => {
                 event.stopPropagation();
-                onSelectionChange(mapMarkerSelection(marker.type, regionCode));
+                onSelectionChange(mapMarkerSelection(regionCode));
               }}
             >
               <span

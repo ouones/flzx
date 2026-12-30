@@ -271,7 +271,7 @@ export function normalizeListenIPLiteral(
     }
     const inner = trimmed.slice(1, -1);
 
-    if (inner.includes(":") && !inner.includes(".")) {
+    if (inner.includes(":")) {
       const canonical = normalizeIPv6(inner);
 
       if (!canonical || !canonical.includes(":")) {
@@ -290,16 +290,16 @@ export function normalizeListenIPLiteral(
     return { ok: false, error: "监听 IP 不支持区域标识" };
   }
   if (trimmed.includes(":")) {
-    if (
-      trimmed.includes(".") &&
-      trimmed.lastIndexOf(":") > 0 &&
-      /^[\d.:a-f]+$/i.test(trimmed)
-    ) {
-      return { ok: false, error: "监听 IP 不能包含端口" };
-    }
     const canonical = normalizeIPv6(trimmed);
 
     if (!canonical || !canonical.includes(":")) {
+      if (
+        trimmed.includes(".") &&
+        trimmed.lastIndexOf(":") > 0 &&
+        /^[\d.:a-f]+$/i.test(trimmed)
+      ) {
+        return { ok: false, error: "监听 IP 不能包含端口" };
+      }
       return { ok: false, error: "不是有效的 IPv4 或 IPv6 地址" };
     }
     if (canonical === "::") {

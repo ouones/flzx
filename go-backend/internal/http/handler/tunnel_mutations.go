@@ -148,6 +148,7 @@ func (h *Handler) tunnelUpdate(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSON(w, response.ErrDefault("隧道不存在"))
 		return
 	}
+	newTunnelStatus := asInt(req["status"], 1)
 	now := time.Now().UnixMilli()
 
 	// Check the complete request and known database constraints before changing
@@ -180,7 +181,7 @@ func (h *Handler) tunnelUpdate(w http.ResponseWriter, r *http.Request) {
 	inIp := buildTunnelInIP(runtimeState.InNodes, runtimeState.Nodes, ipPreference)
 
 	if err := h.repo.UpdateTunnelTx(validationTx, id, asString(req["name"]),
-		asInt(req["status"], 1),
+		newTunnelStatus,
 		inIp, ipPreference, now); err != nil {
 		response.WriteJSON(w, response.Err(-2, err.Error()))
 		return
@@ -302,7 +303,7 @@ func (h *Handler) tunnelUpdate(w http.ResponseWriter, r *http.Request) {
 			tx,
 			id,
 			asString(req["name"]),
-			asInt(req["status"], 1),
+			newTunnelStatus,
 			inIp,
 			ipPreference,
 			now,
@@ -363,6 +364,15 @@ func (h *Handler) tunnelUpdate(w http.ResponseWriter, r *http.Request) {
 		}
 		response.WriteJSON(w, response.ErrDefault(err.Error()))
 		return
+	}
+	if oldTunnel.Status != 0 && newTunnelStatus == 0 {
+		forwards, err := h.listForwardsByTunnel(id)
+		if err != nil {
+			response.WriteJSON(w, response.Err(-2, err.Error()))
+			return
+		}
+		reason := model.ForwardPauseReasonDisabled
+		h.reconcilePauseForwardsLocked(forwards, &reason, false)
 	}
 	if len(warnings) > 0 {
 		response.WriteJSON(w, response.OK(map[string]interface{}{"warnings": warnings}))

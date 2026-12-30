@@ -10,8 +10,6 @@ interface EntryNodeLike {
 
 interface TunnelLike {
   id: number;
-  inIp?: string;
-  inIps?: string[];
   inNodeId?: Array<{ nodeId: number }>;
 }
 
@@ -40,14 +38,13 @@ export const parseNodeEntryIPs = (node?: EntryNodeLike): string[] => {
 
 /** Entry IP choices per tunnel: only managed entry-server IPv4/IPv6 literals. */
 export const buildTunnelEntryIPOptions = (
-  allTunnels: TunnelLike[],
   tunnels: TunnelLike[],
   nodes: EntryNodeLike[],
 ): Map<number, string[]> => {
   const map = new Map<number, string[]>();
   const nodeMap = new Map(nodes.map((node) => [node.id, node]));
 
-  for (const tunnel of allTunnels) {
+  for (const tunnel of tunnels) {
     const collected: string[] = [];
     const seen = new Set<string>();
 
@@ -59,34 +56,19 @@ export const buildTunnelEntryIPOptions = (
         }
       }
     }
-    if (collected.length === 0) {
-      for (const raw of `${tunnel.inIp || ""}`.split(",")) {
-        const ip = normalizeListenIP(raw);
-
-        if (ip && !seen.has(ip)) {
-          seen.add(ip);
-          collected.push(ip);
-        }
-      }
-    }
-    map.set(tunnel.id, collected);
-  }
-
-  for (const tunnel of tunnels) {
-    if (map.has(tunnel.id)) continue;
-    const collected: string[] = [];
-    const seen = new Set<string>();
-
-    for (const raw of tunnel.inIps || []) {
-      const ip = normalizeListenIP(raw);
-
-      if (ip && !seen.has(ip)) {
-        seen.add(ip);
-        collected.push(ip);
-      }
-    }
     map.set(tunnel.id, collected);
   }
 
   return map;
+};
+
+/** Keep the current rule's valid listener selectable while editing that tunnel. */
+export const addCurrentListenIPOption = (
+  options: string[],
+  currentInIP?: string,
+): string[] => {
+  const currentIP = normalizeListenIP(currentInIP || "");
+
+  if (!currentIP || options.includes(currentIP)) return options;
+  return [...options, currentIP];
 };

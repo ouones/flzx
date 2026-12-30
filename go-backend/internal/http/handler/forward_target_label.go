@@ -40,7 +40,7 @@ func (h *Handler) forwardTargetLabelSet(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	spec := network.TargetSpec{Index: 0, Raw: parsed.Normalized, Host: parsed.Host, Port: parsed.Port}
-	host := normalizeForwardTargetHost(parsed.Host)
+	host := network.NormalizeTargetHost(parsed.Host)
 
 	if _, allowed, accessErr := portLinkForwardAccess(h.repo, req.ForwardID); accessErr != nil {
 		writeInternalError(w, "forward.target-label.access", accessErr)
@@ -61,7 +61,7 @@ func (h *Handler) forwardTargetLabelSet(w http.ResponseWriter, r *http.Request) 
 			}
 			configured := false
 			for _, item := range network.ParseTargetSpecs(forward.RemoteAddr) {
-				if item.Port > 0 && normalizeForwardTargetHost(item.Host) == host && item.Port == spec.Port {
+				if item.Port > 0 && network.NormalizeTargetHost(item.Host) == host && item.Port == spec.Port {
 					configured = true
 					break
 				}
@@ -97,7 +97,7 @@ func (h *Handler) forwardTargetLabelSet(w http.ResponseWriter, r *http.Request) 
 	}
 	response.WriteJSON(w, response.OK(map[string]interface{}{
 		"forwardId": req.ForwardID,
-		"target":    formatForwardHostPort(host, spec.Port),
+		"target":    network.FormatHostPort(host, spec.Port),
 		"host":      host,
 		"port":      spec.Port,
 		"ixEntry":   *req.IXEntry,

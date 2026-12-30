@@ -7,7 +7,6 @@ import {
 } from "@/pages/forward/types";
 
 /** Grouping, ordering and display helpers for the forward page (no React state). */
-export const UNKNOWN_FORWARD_USER_NAME = "未知用户";
 export const UNCATEGORIZED_FORWARD_TUNNEL_NAME = "未分类";
 export const FORWARD_COMPACT_MODE_CONFIG_KEY = "forward_compact_mode";
 export const FORWARD_COMPACT_MODE_EVENT = "forwardCompactModeChanged";
@@ -17,19 +16,6 @@ export const FORWARD_GROUP_ORDER_LOCAL_STORAGE_PREFIX = "forward-group-order";
 export const FORWARD_GROUP_COLLAPSED_LOCAL_STORAGE_PREFIX =
   "forward-group-collapsed";
 export const FORWARD_TUNNEL_GROUP_SORTABLE_PREFIX = "forward-tunnel-group";
-export const normalizeForwardUserName = (userName?: string): string => {
-  const normalized = (userName || UNKNOWN_FORWARD_USER_NAME).trim();
-
-  return normalized || UNKNOWN_FORWARD_USER_NAME;
-};
-
-export const compareForwardUserNameAsc = (a: string, b: string): number => {
-  return a.localeCompare(b, "en", {
-    sensitivity: "base",
-    numeric: true,
-  });
-};
-
 export const normalizeForwardTunnelName = (tunnelName?: string): string => {
   const normalized = (tunnelName || "").trim();
 
@@ -106,7 +92,7 @@ export const parseGroupOrderMap = (
 
   const result: ForwardGroupOrderMap = {};
 
-  Object.entries(parsed).forEach(([userId, value]) => {
+  Object.entries(parsed).forEach(([groupKey, value]) => {
     if (!Array.isArray(value)) {
       return;
     }
@@ -116,7 +102,7 @@ export const parseGroupOrderMap = (
       .filter((item) => item !== "");
 
     if (keys.length > 0) {
-      result[userId] = Array.from(new Set(keys));
+      result[groupKey] = Array.from(new Set(keys));
     }
   });
 

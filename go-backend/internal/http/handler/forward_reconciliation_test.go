@@ -66,7 +66,7 @@ func TestDisabledTunnelPauseConfirmsAfterOfflineEntryRemoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	reason := model.ForwardPauseReasonDisabled
-	forwards, err := h.repo.ListActiveForwards()
+	forwards, err := h.listForwardsByTunnel(10)
 	if err != nil {
 		t.Fatal(err)
 	}

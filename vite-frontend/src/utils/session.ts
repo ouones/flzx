@@ -3,7 +3,6 @@ import { clearPageCache } from "../hooks/use-cached-state.ts";
 
 export interface LoginSessionPayload {
   userId: number;
-  role_id?: number;
   name: string;
   expiresAt: number;
   requirePasswordChange?: boolean;

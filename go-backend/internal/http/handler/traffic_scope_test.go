@@ -96,6 +96,9 @@ func TestTrafficScopesExposedByListsAndStatisticsAPI(t *testing.T) {
 		var in, out int64
 		for _, raw := range points {
 			pt := raw.(map[string]interface{})
+			if _, exists := pt["totalFlow"]; exists {
+				t.Fatalf("flow statistics exposes stale totalFlow field: %+v", pt)
+			}
 			in += int64(pt["inFlow"].(float64))
 			out += int64(pt["outFlow"].(float64))
 			if int64(pt["flow"].(float64)) != int64(pt["inFlow"].(float64)+pt["outFlow"].(float64)) {

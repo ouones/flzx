@@ -53,23 +53,17 @@ function buildDemoStatisticsFlows(totals?: {
     return 280 + 960 * wave + ((idx * 137) % 190);
   });
   const weightSum = waves.reduce((sum, weight) => sum + weight, 0);
-  let runningIn = 0;
-  let runningOut = 0;
 
   return waves.map((weight, idx) => {
     const slot = new Date(currentHour.getTime() - (23 - idx) * 3600_000);
     const inFlow = Math.round((targetIn * weight) / weightSum);
     const outFlow = Math.round((targetOut * weight) / weightSum);
 
-    runningIn += inFlow;
-    runningOut += outFlow;
-
     return {
       id: idx + 1,
       flow: inFlow + outFlow,
       inFlow,
       outFlow,
-      totalFlow: runningIn + runningOut,
       time: `${String(slot.getHours()).padStart(2, "0")}:00`,
       timestamp: slot.getTime(),
     };

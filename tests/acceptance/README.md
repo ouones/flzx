@@ -2,23 +2,23 @@
 
 本目录保存验收脚本与结果文件；正式结论、环境、指标和限制见 [`doc/guide/acceptance.md`](../../doc/guide/acceptance.md)。依赖只写入临时目录，不改项目模块。除特别说明外，在仓库根目录执行。
 
-> 最新个人自用版候选（产品代码 `fe73d6b`，文档提交后续）见 [`doc/guide/acceptance.md`](../../doc/guide/acceptance.md#个人自用版综合验收-24--31)：后端全量/契约、`go-agent` 基线、前端 `tsc`/`eslint`、CI 同范围 Node 单测 195/195、生产构建、演示构建和文档构建已通过；本地浏览器、演示 `check.mjs`、Playwright E2E、隔离 Realm 真实转发和手机真机**未执行/未验证**。`86a0f23` 的远程补验与 130/130 单测为 PR #32 历史记录，不作为本版通过依据。下面命令是复跑入口，不代表本次已执行或全部通过。
+> 最新个人自用版候选（产品代码 `fe73d6b`，文档提交后续）见 [`doc/guide/acceptance.md`](../../doc/guide/acceptance.md#个人自用版综合验收-24--31)：后端全量/契约、`go-agent` 基线、前端 `tsc`/`eslint`、CI 同范围 Node 单测 195/195、生产构建、演示构建和文档构建已通过；本地浏览器、演示 `check.mjs`、Playwright E2E、隔离 Realm 真实转发和手机真机**未执行/未验证**。`86a0f23` 的远程补验与 130/130 单测为 PR #32 历史记录，不作为本版通过依据。当前没有可验证个人版真实转发与计量的 Realm 脚本。
 
-> **个人自用版注意**：`panel_billing.py` 及 `run_upgrade_1.1.0.sh` 仍保留 1.1.1 前的普通用户、套餐计费/倍率/配额、`rawInFlow` 和结构 12 升级场景，尚未按单管理员、纯 IP 与真实流量口径改写；在具备 Realm 2.9.6 与 netns 权限的环境复跑前请先更新脚本和断言。当前环境缺少经校验的 realm 二进制，未运行本目录的隔离脚本；`tests/acceptance/results/*.json` 均为历史基线。
+> **历史脚本提示**：旧 `panel_billing.py`、1.1.0 升级脚本及运行器已移入 `tests/acceptance/history/`。它们验证的是个人版之前的多用户/计费或旧库升级行为，不兼容当前接口，也不能作为个人版通过证据。当前环境没有已校验 Realm 2.9.6 二进制；`tests/acceptance/results/*.json` 均为历史基线。
 
-## 1. 隔离 Realm 与面板实际上报结算
+## 历史：隔离 Realm 与面板计费验收（不代表个人版）
 
 需要 Linux user+network namespace、`unshare`、`ip`、`nftables`、Go、Python 3，以及经 SHA-256 校验的 Realm 2.9.6：
 
 - 压缩包 `realm-x86_64-unknown-linux-musl.tar.gz`：`b1cc335547bea8bb2a88178bef12ec7f2363e36200e7ea1d4e1e67627929bf65`
 - 解压后 `realm`：`6a1733bfc51e3d19743757ca08f4c81f36afe7972eab0607bef264fc99064208`
 
-### 1.1 当前 Agent
+### 1.1 旧版当前 Agent
 
 ```bash
 REALM=/path/to/realm \
 GEO_DB=/path/to/country.mmdb \
-tests/acceptance/run_panel_billing.sh tests/acceptance/results/panel-billing.json
+tests/acceptance/history/run_panel_billing_legacy.sh tests/acceptance/results/panel-billing-legacy.json
 ```
 
 脚本构建当前 `paneld` 和 Go overlay 节点助手（复用 Agent 的真实上报与 `kernel.Manager`），为两个节点各建独立 netns 和 nftables 表，经 Linux bridge 连接面板。覆盖普通倍率、零倍率、单向、双向、两个上游汇入同一共享下游、PROXY v1、落地下游关闭（上游成功 + 下游失败）、配额耗尽暂停和手动刷新限流，并在真实流量与 nftables 计数上比较创建/解除端口互联标记前后的规则、探测结果、流量、计费与落地连接数。结果文件应满足 `ok: true`、`failures: []`、`port_link.ok: true`，且 `rate_limit_codes` 前 30 项为 0、第 31 项为 429。
@@ -37,7 +37,7 @@ printf '{"Replace":{"%s/go-agent/internal/agent/acceptance_node_test.go":"%s/tes
 (cd "$OLD_AGENT_DIR/go-agent" && go test -c -overlay="$OLD_AGENT_ROOT/overlay.json" ./internal/agent -o "$OLD_AGENT_ROOT/node.test")
 (cd go-backend && go build -o "$OLD_AGENT_ROOT/paneld" ./cmd/paneld)
 unshare --user --net --map-root-user --fork env FLZX_ACCEPTANCE_NS=1 \
-  python3 tests/acceptance/panel_billing.py \
+  python3 tests/acceptance/history/panel_billing_legacy.py \
   --paneld "$OLD_AGENT_ROOT/paneld" --node-bin "$OLD_AGENT_ROOT/node.test" \
   --realm "$REALM" --geo-db "${GEO_DB:-}" \
   --output tests/acceptance/results/panel-billing-old-agent-1.1.0.json
@@ -57,7 +57,7 @@ printf '{"Replace":{"%s/go-agent/internal/agent/acceptance_node_test.go":"%s/tes
 (cd "$OLD_AGENT_DIR/go-agent" && go test -c -overlay="$OLD_AGENT_ROOT/overlay.json" ./internal/agent -o "$OLD_AGENT_ROOT/node.test")
 (cd go-backend && go build -o "$OLD_AGENT_ROOT/paneld" ./cmd/paneld)
 unshare --user --net --map-root-user --fork env FLZX_ACCEPTANCE_NS=1 \
-  python3 tests/acceptance/panel_billing.py \
+  python3 tests/acceptance/history/panel_billing_legacy.py \
   --paneld "$OLD_AGENT_ROOT/paneld" --node-bin "$OLD_AGENT_ROOT/node.test" \
   --realm "$REALM" --geo-db "${GEO_DB:-}" \
   --output tests/acceptance/results/panel-billing-old-agent-1.0.6.json
@@ -80,12 +80,12 @@ rm -rf "$OLD_AGENT_ROOT"
 
 跨月流量重置只在单元测试中使用可控时钟验证，没有等待真实自然月切换。
 
-### 2.1 从真实 1.1.0 标签持久升级与主控重启
+### 2.1 历史：从真实 1.1.0 标签持久升级与主控重启
 
-脚本用 `git archive 1.1.0` 构建真实 1.1.0 面板，通过其接口创建节点（自动/手动归属地）、隧道、用户、两条完整 IX 规则、浏览器会话、流量计费数据和延迟设置，停止后用当前面板在同一 SQLite 文件上启动并重复重启。验证原有表行和会话保留、升级后无需重存规则即显示四个地区/两台服务器/两个外部节点、普通用户不可见隐藏配置、对角色的候选/写权限限制、端口互联在重启和改名后保留、解除后路径分开且规则/探测结果/流量/计费不变。默认使用仓库自带四地区样例 MMDB，不需要真实节点或网络命名空间，也不接触生产数据：
+此测试记录的是旧版持久升级行为，已移入历史目录；当前个人版拒绝不兼容旧库，因此不应运行或引用它证明当前升级行为：
 
 ```bash
-tests/acceptance/run_upgrade_1.1.0.sh \
+tests/acceptance/history/run_upgrade_1.1.0_legacy.sh \
   tests/acceptance/results/upgrade-from-1.1.0.json
 ```
 

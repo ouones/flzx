@@ -4,8 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
-	"net/url"
 	"strings"
 	"time"
 
@@ -299,60 +297,4 @@ func isNodeTimeoutError(err error) bool {
 // is unreachable (offline or timed out).
 func isNodeOfflineOrTimeoutError(err error) bool {
 	return isNodeOfflineError(err) || isNodeTimeoutError(err)
-}
-
-func processServerAddress(serverAddr string) string {
-	serverAddr = normalizeServerAddressInput(serverAddr)
-	if serverAddr == "" {
-		return serverAddr
-	}
-	if strings.HasPrefix(serverAddr, "[") {
-		return serverAddr
-	}
-	// If the input is a bare IPv6 host (no port), bracket it.
-	// IPv6-with-port must be provided in bracket form: [::1]:443.
-	if looksLikeIPv6(serverAddr) {
-		if ip := net.ParseIP(serverAddr); ip != nil && ip.To4() == nil {
-			return "[" + serverAddr + "]"
-		}
-	}
-
-	idx := strings.LastIndex(serverAddr, ":")
-	if idx < 0 {
-		return serverAddr
-	}
-	host := strings.TrimSpace(serverAddr[:idx])
-	port := strings.TrimSpace(serverAddr[idx+1:])
-	if host == "" || port == "" {
-		return serverAddr
-	}
-	if looksLikeIPv6(host) {
-		return "[" + host + "]:" + port
-	}
-	return serverAddr
-}
-
-func normalizeServerAddressInput(serverAddr string) string {
-	serverAddr = strings.TrimSpace(serverAddr)
-	if serverAddr == "" {
-		return serverAddr
-	}
-
-	if idx := strings.Index(serverAddr, "://"); idx > 0 {
-		if parsed, err := url.Parse(serverAddr); err == nil {
-			if host := strings.TrimSpace(parsed.Host); host != "" {
-				return host
-			}
-		}
-		serverAddr = serverAddr[idx+3:]
-	}
-
-	if idx := strings.IndexAny(serverAddr, "/?#"); idx >= 0 {
-		serverAddr = serverAddr[:idx]
-	}
-	return strings.TrimSpace(serverAddr)
-}
-
-func looksLikeIPv6(address string) bool {
-	return strings.Count(address, ":") >= 2
 }

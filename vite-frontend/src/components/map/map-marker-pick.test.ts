@@ -172,7 +172,7 @@ test("list selection stays exact for overlapping regions", () => {
   const layout = computeMapMarkerLayout(model);
 
   for (const marker of layout.markers) {
-    const exact = mapMarkerSelection(marker.type, marker.regionCode);
+    const exact = mapMarkerSelection(marker.regionCode);
 
     assert.deepEqual(exact, {
       kind: "region",

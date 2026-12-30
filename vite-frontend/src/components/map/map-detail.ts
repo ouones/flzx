@@ -117,14 +117,3 @@ export function externalHostCount(nodes: GlobeExternalNode[]): number {
 
   return addresses.size;
 }
-
-/** Unique external addresses with all IP endpoints and ports preserved. */
-export function externalHostSummaries(
-  nodes: GlobeExternalNode[],
-): ExternalHostSummary[] {
-  return externalHostGroups(nodes).map(({ host, ips, endpoints }) => ({
-    host,
-    ips,
-    endpoints,
-  }));
-}

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -19,52 +18,6 @@ import (
 	"go-backend/internal/store/model"
 	"go-backend/internal/store/repo"
 )
-
-func TestIsPublicForwardIPRejectsIPv6AndSpecialRanges(t *testing.T) {
-	blocked := []string{
-		"64:ff9b::127.0.0.1",
-		"64:ff9b::169.254.169.254",
-		"64:ff9b:1::1",
-		"::127.0.0.1",
-		"::ffff:0:127.0.0.1",
-		"2002:7f00:1::1",
-		"2001:0:4136:e378::1",
-		"2001:2::1",
-		"100::1",
-		"fec0::1",
-		"198.18.0.1",
-		"192.0.0.1",
-		"100.64.0.1",
-		"0.0.0.1",
-		"240.0.0.1",
-	}
-	for _, raw := range blocked {
-		ip := net.ParseIP(raw)
-		if ip == nil {
-			t.Fatalf("failed to parse IP %q", raw)
-		}
-		if isPublicForwardIP(ip) {
-			t.Fatalf("expected special/SSRF IP %q to be rejected", raw)
-		}
-	}
-
-	allowed := []string{
-		"8.8.8.8",
-		"1.1.1.1",
-		"2606:4700:4700::1111",
-		"192.0.2.20",
-		"2001:db8::20",
-	}
-	for _, raw := range allowed {
-		ip := net.ParseIP(raw)
-		if ip == nil {
-			t.Fatalf("failed to parse IP %q", raw)
-		}
-		if !isPublicForwardIP(ip) {
-			t.Fatalf("expected public IP %q to be allowed", raw)
-		}
-	}
-}
 
 func TestValidateForwardNameAndProxyProtocolAndRemoteBounds(t *testing.T) {
 	for _, bad := range []string{"", "   ", "bad|name", "line1\nline2", "line1\rline2", "ctrl\x00name", strings.Repeat("a", maxForwardNameRunes+1)} {

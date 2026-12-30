@@ -9,8 +9,6 @@ import { REGION_COORDINATES } from "../globe/region-coordinates.ts";
 import {
   computeMapMarkerLayout,
   mapMarkerSelection,
-  markerKey,
-  markerPoint,
 } from "./map-marker-layout.ts";
 import { buildMapRoutes } from "./map-route-geometry.ts";
 import { MAP_MARKER_TYPE_COLOR } from "./map-status.ts";
@@ -190,8 +188,8 @@ test("a region with managed servers and external nodes renders one managed marke
 
   assert.ok(us);
   assert.equal(us.type, "managed");
-  assert.equal(us.key, markerKey("US"));
-  assert.deepEqual(markerPoint(layout, "US"), projectRegionCode("US"));
+  assert.equal(us.key, "US");
+  assert.deepEqual(layout.points["US"], projectRegionCode("US"));
   assert.equal(Object.keys(layout.points).length, 2);
   assert.equal("external:US" in layout.points, false);
 });
@@ -263,12 +261,12 @@ test("marker colors distinguish only managed vs external type", () => {
   });
 });
 
-test("marker selection targets the whole region regardless of marker type", () => {
-  assert.deepEqual(mapMarkerSelection("managed", "US"), {
+test("marker selection targets the whole region", () => {
+  assert.deepEqual(mapMarkerSelection("US"), {
     kind: "region",
     regionCode: "US",
   });
-  assert.deepEqual(mapMarkerSelection("external", "JP"), {
+  assert.deepEqual(mapMarkerSelection("JP"), {
     kind: "region",
     regionCode: "JP",
   });
@@ -289,7 +287,7 @@ test("S1 projections outside the map never create markers or routes", () => {
     false,
   );
   assert.deepEqual(layout.markers.map((marker) => marker.key).sort(), ["HK"]);
-  assert.equal(markerPoint(layout, "AQ"), undefined);
+  assert.equal(layout.points["AQ"], undefined);
   assert.deepEqual(
     buildMapRoutes(model).map((route) => route.key),
     [],
@@ -330,7 +328,7 @@ test("dense multi-region markers stay anchored inside the map at one point per r
     assert.ok(marker.point.x >= 0 && marker.point.x <= MAP_WIDTH);
     assert.ok(marker.point.y >= 0 && marker.point.y <= MAP_HEIGHT);
     assert.equal(marker.type, "managed");
-    assert.deepEqual(markerPoint(layout, marker.regionCode), marker.point);
+    assert.deepEqual(layout.points[marker.regionCode], marker.point);
   }
 });
 
