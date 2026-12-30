@@ -175,21 +175,27 @@ test("route status groups effective detection states without guessing failures",
     ]),
     "failure",
   );
-  for (const status of [
-    "untested",
-    "expired",
-    "offline",
-    "busy",
-    "unsupported",
-  ]) {
+  for (const status of ["untested", "expired", "busy"]) {
     assert.equal(mapRouteStatus([member({ status })]), "idle", status);
   }
+  assert.equal(mapRouteStatus([member({ status: "offline" })]), "offline");
+  assert.equal(
+    mapRouteStatus([member({ status: "unsupported" })]),
+    "unsupported",
+  );
   assert.equal(
     mapRouteStatus([
       member({ status: "ok", offline: true }),
       member({ status: "offline", offline: true }),
     ]),
-    "idle",
+    "offline",
+  );
+  assert.equal(
+    mapRouteStatus([
+      member({ status: "unsupported" }),
+      member({ status: "offline", offline: true }),
+    ]),
+    "mixed",
   );
   assert.equal(
     mapRouteStatus([
@@ -228,5 +234,7 @@ test("route status groups effective detection states without guessing failures",
   assert.equal(MAP_ROUTE_STATUS_LABEL.failure, "失败");
   assert.equal(MAP_ROUTE_STATUS_LABEL.idle, "无有效结果");
   assert.equal(MAP_ROUTE_STATUS_LABEL.paused, "暂停");
+  assert.equal(MAP_ROUTE_STATUS_LABEL.offline, "离线");
+  assert.equal(MAP_ROUTE_STATUS_LABEL.unsupported, "不支持检测");
   assert.equal(MAP_ROUTE_STATUS_LABEL.mixed, "混合");
 });

@@ -186,7 +186,7 @@ function MapRouteBadges({
   }, [visibleRoutes]);
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-20 hidden md:block">
+    <div className="pointer-events-none absolute inset-0 z-20">
       {badgeLeaders.length > 0 && (
         <svg
           aria-hidden="true"
@@ -258,7 +258,7 @@ function MapRouteBadges({
               },
             )}
             aria-pressed={pressed}
-            className={`pointer-events-auto absolute inline-flex h-5 max-w-[13rem] -translate-x-1/2 -translate-y-1/2 items-center gap-0.5 whitespace-nowrap rounded-md border px-1.5 text-[0.6rem] tabular-nums shadow-sm transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+            className={`pointer-events-auto absolute inline-flex h-5 max-w-[13rem] touch-manipulation -translate-x-1/2 -translate-y-1/2 items-center gap-0.5 whitespace-nowrap rounded-md border px-1.5 text-[0.6rem] tabular-nums shadow-sm transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
               pressed
                 ? "border-primary bg-primary/15 font-medium text-foreground"
                 : "border-divider bg-content1/90 text-default-700"
