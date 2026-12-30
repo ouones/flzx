@@ -2,7 +2,7 @@
 
 本目录保存验收脚本与结果文件；正式结论、环境、指标和限制见 [`doc/guide/acceptance.md`](../../doc/guide/acceptance.md)。依赖只写入临时目录，不改项目模块。除特别说明外，在仓库根目录执行。
 
-> 最新个人自用版候选（产品代码 `fe73d6b`，文档提交后续）见 [`doc/guide/acceptance.md`](../../doc/guide/acceptance.md#个人自用版综合验收-24--31)：后端全量/契约、`go-agent` 基线、前端 `tsc`/`eslint`、CI 同范围 Node 单测 195/195、生产构建、演示构建和文档构建已通过；本地浏览器、演示 `check.mjs`、Playwright E2E、隔离 Realm 真实转发和手机真机**未执行/未验证**。`86a0f23` 的远程补验与 130/130 单测为 PR #32 历史记录，不作为本版通过依据。当前没有可验证个人版真实转发与计量的 Realm 脚本。
+> 复核修复候选（代码合并 `06463ae`，后续 `e35cc32` 只改 lint 空行）见 [`doc/guide/acceptance.md`](../../doc/guide/acceptance.md)：后端、Agent、前端 196 项 Node 单测、类型检查、lint、生产/演示构建和文档构建已通过；本地浏览器、演示 `check.mjs`、Playwright E2E、隔离 Realm 真实转发和手机真机**未执行/未验证**。旧 `fe73d6b` 及 `86a0f23` 的结果仅作为各自历史证据。当前没有可验证个人版真实转发与计量的 Realm 脚本。
 
 > **历史脚本提示**：旧 `panel_billing.py`、1.1.0 升级脚本及运行器已移入 `tests/acceptance/history/`。它们验证的是个人版之前的多用户/计费或旧库升级行为，不兼容当前接口，也不能作为个人版通过证据。当前环境没有已校验 Realm 2.9.6 二进制；`tests/acceptance/results/*.json` 均为历史基线。
 
