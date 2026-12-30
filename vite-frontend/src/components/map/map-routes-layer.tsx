@@ -1,7 +1,7 @@
 import type { GlobeModel, GlobeSelection } from "../globe/model.ts";
 import type { MapRouteGeometry } from "./map-route-geometry.ts";
 
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useMemo } from "react";
 
 import {
   formatGlobeLineSummary,
@@ -28,6 +28,8 @@ export interface MapRoutesLayerProps {
   onSelectionChange: (next: GlobeSelection | null) => void;
   showAllRoutes?: boolean;
   routes: MapRouteGeometry[];
+  hoveredKey: string | null;
+  onHoverKeyChange: (key: string | null) => void;
 }
 
 function forwardNamesForLine(
@@ -43,7 +45,7 @@ function forwardNamesForLine(
   );
 }
 
-function RouteTooltip({
+export function RouteTooltip({
   line,
   route,
   selection,
@@ -110,17 +112,13 @@ function MapRoutesLayer({
   onSelectionChange,
   showAllRoutes = false,
   routes,
+  hoveredKey,
+  onHoverKeyChange,
 }: MapRoutesLayerProps) {
-  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const linesByKey = useMemo(
     () => new Map(model.lines.map((line) => [line.key, line])),
     [model.lines],
   );
-
-  useEffect(() => {
-    setHoveredKey(null);
-  }, [selection, showAllRoutes]);
-
   const visibleRoutes = useMemo(
     () =>
       routes.filter((route) => {
@@ -132,10 +130,6 @@ function MapRoutesLayer({
       }),
     [routes, linesByKey, selection, showAllRoutes],
   );
-  const hoveredRoute = visibleRoutes.find((route) => route.key === hoveredKey);
-  const hoveredLine = hoveredRoute
-    ? linesByKey.get(hoveredRoute.key)
-    : undefined;
 
   return (
     <g data-map-layer="routes">
@@ -212,24 +206,17 @@ function MapRoutesLayer({
               }}
               onPointerLeave={(event) => {
                 if (event.pointerType !== "mouse") return;
-                setHoveredKey((current) =>
-                  current === route.key ? null : current,
-                );
+                if (hoveredKey === route.key) onHoverKeyChange(null);
               }}
               onPointerMove={(event) => {
-                if (event.pointerType === "mouse") setHoveredKey(route.key);
+                if (event.pointerType === "mouse") {
+                  onHoverKeyChange(route.key);
+                }
               }}
             />
           </g>
         );
       })}
-      {hoveredRoute && hoveredLine && (
-        <RouteTooltip
-          line={hoveredLine}
-          route={hoveredRoute}
-          selection={selection}
-        />
-      )}
     </g>
   );
 }

@@ -9,8 +9,11 @@ import assert from "node:assert/strict";
 import {
   buildForwardPathImpact,
   buildLinearPath,
+  buildMergedPath,
   buildPathModel,
   canRenderLinearPathWide,
+  canRenderMergedPathWide,
+  flowNodeKind,
   formatHostPort,
   formatLatencyText,
   limitPathModel,
@@ -198,6 +201,167 @@ test("two entries merging into one shared downstream render one shared rule grou
   );
 
   assert.ok(sharedLevel > 0);
+});
+
+test("two entries merging into one shared downstream project to a compact merged flow", () => {
+  const model = buildPathModel(mergedSnapshot());
+  const component = model.components[0];
+  const layout = buildMergedPath(component);
+
+  assert.equal(buildLinearPath(component), null);
+  assert.ok(layout);
+  assert.equal(layout.sources.length, 2);
+  assert.deepEqual(
+    layout.sources.map((source) => source.member.forwardName),
+    ["HK A -> JP", "HK B -> JP"],
+  );
+  assert.equal(layout.shared.forwardName, "JP -> US shared");
+  assert.deepEqual(
+    layout.tailItems.map((item) => item.kind),
+    ["node", "segment", "node"],
+  );
+  const sharedEntry = layout.tailItems[0];
+
+  assert.equal(sharedEntry.kind, "node");
+  if (sharedEntry.kind === "node") {
+    assert.equal(sharedEntry.node.entryId, "f103-n3-p22001");
+    assert.equal(sharedEntry.node.nodeName, "JP-01");
+  }
+  assert.equal(canRenderMergedPathWide(layout, 760), true);
+  assert.equal(canRenderMergedPathWide(layout, 390), false);
+});
+
+test("manual links into one shared downstream keep each source's target and marker", () => {
+  const a = segment({
+    forwardId: 201,
+    forwardName: "入口 A",
+    id: "f201-n1-p16060-t0-ip:203.0.113.11:36000",
+    entry: {
+      id: "f201-n1-p16060",
+      forwardId: 201,
+      nodeId: 1,
+      nodeName: "共享下游入口 A",
+      ip: "192.0.2.60",
+      addresses: ["192.0.2.60"],
+      port: 16060,
+      bindIp: "",
+      wildcard: true,
+      protocols: ["tcp", "udp"],
+      tcpSupported: true,
+    },
+    target: {
+      index: 0,
+      count: 1,
+      host: "203.0.113.11",
+      raw: "203.0.113.11:36000",
+      ip: "203.0.113.11",
+      port: 36000,
+      kind: "ip",
+      nodeId: null,
+    },
+    linkState: "terminal",
+  });
+  const b = segment({
+    forwardId: 202,
+    forwardName: "入口 B",
+    id: "f202-n2-p16061-t0-ip:203.0.113.12:36000",
+    entry: {
+      id: "f202-n2-p16061",
+      forwardId: 202,
+      nodeId: 2,
+      nodeName: "共享下游入口 B",
+      ip: "192.0.2.61",
+      addresses: ["192.0.2.61"],
+      port: 16061,
+      bindIp: "",
+      wildcard: true,
+      protocols: ["tcp", "udp"],
+      tcpSupported: true,
+    },
+    target: {
+      index: 0,
+      count: 1,
+      host: "203.0.113.12",
+      raw: "203.0.113.12:36000",
+      ip: "203.0.113.12",
+      port: 36000,
+      kind: "ip",
+      nodeId: null,
+    },
+    linkState: "terminal",
+  });
+  const shared = segment({
+    forwardId: 203,
+    forwardName: "东京共享下游",
+    id: "f203-n3-p36443-t0-ip:198.51.100.70:36444",
+    entry: {
+      id: "f203-n3-p36443",
+      forwardId: 203,
+      nodeId: 3,
+      nodeName: "东京共享下游入口",
+      ip: "203.0.113.12",
+      addresses: ["203.0.113.12"],
+      port: 36443,
+      bindIp: "",
+      wildcard: true,
+      protocols: ["tcp", "udp"],
+      tcpSupported: true,
+    },
+    target: {
+      index: 0,
+      count: 1,
+      host: "198.51.100.70",
+      raw: "198.51.100.70:36444",
+      ip: "198.51.100.70",
+      port: 36444,
+      kind: "ip",
+      nodeId: null,
+    },
+    linkState: "terminal",
+  });
+  const links: NetworkSnapshotApiData["links"] = [
+    {
+      upstreamSegmentId: a.id,
+      entryId: shared.entry.id,
+      forwardId: shared.forwardId,
+      source: "manual",
+      markerId: 11,
+      upstreamForwardId: a.forwardId,
+      upstreamTargetIndex: 0,
+      upstreamTarget: "203.0.113.11:36000",
+    },
+    {
+      upstreamSegmentId: b.id,
+      entryId: shared.entry.id,
+      forwardId: shared.forwardId,
+      source: "manual",
+      markerId: 12,
+      upstreamForwardId: b.forwardId,
+      upstreamTargetIndex: 0,
+      upstreamTarget: "203.0.113.12:36000",
+    },
+  ];
+  const model = buildPathModel(snapshot([a, b, shared], links));
+  const layout = buildMergedPath(model.components[0]);
+
+  assert.ok(layout);
+  assert.deepEqual(
+    layout.sources.map((source) => source.branch.markerId),
+    [11, 12],
+  );
+  assert.deepEqual(
+    layout.sources.map((source) => source.branch.upstreamTarget),
+    ["203.0.113.11:36000", "203.0.113.12:36000"],
+  );
+  assert.equal(
+    layout.sources.every((source) => source.branch.manual),
+    true,
+  );
+  assert.equal(layout.shared.forwardName, "东京共享下游");
+  assert.equal(layout.tailItems[0].kind, "node");
+  if (layout.tailItems[0].kind === "node") {
+    assert.equal(layout.tailItems[0].node.address, "203.0.113.12:36443");
+  }
 });
 
 test("action impact reports the snapshot's visible upstream entries", () => {
@@ -1547,4 +1711,147 @@ test("stale links to revoked visible segments keep the path model valid", () => 
   assert.equal(members[0].branches[0].downstreamEntryId, undefined);
   assert.deepEqual(traceDownstream(data, upstream.entry.id).entryIds, []);
   assert.deepEqual(traceUpstream(data, upstream.entry.id).entryIds, []);
+});
+
+test("flowNodeKind distinguishes server entries and targets from external targets", () => {
+  const serverSegment = segment({
+    forwardId: 401,
+    target: {
+      index: 0,
+      count: 1,
+      host: "192.0.2.50",
+      raw: "192.0.2.50:31001",
+      ip: "192.0.2.50",
+      port: 31001,
+      kind: "ip",
+      nodeId: 2,
+    },
+  });
+  const externalSegment = segment({
+    forwardId: 402,
+    target: {
+      index: 0,
+      count: 1,
+      host: "203.0.113.50",
+      raw: "203.0.113.50:443",
+      ip: "203.0.113.50",
+      port: 443,
+      kind: "ip",
+      nodeId: null,
+    },
+  });
+  const model = buildPathModel(snapshot([serverSegment, externalSegment]));
+  const groups = model.components.flatMap((component) =>
+    component.levels.flatMap((level) => level.groups),
+  );
+  const serverMember = groups.find((group) => group.forwardIds.includes(401))!
+    .members[0];
+  const externalMember = groups.find((group) => group.forwardIds.includes(402))!
+    .members[0];
+
+  assert.equal(
+    flowNodeKind({ nodeName: "HK-01", address: "", member: serverMember }),
+    "server",
+  );
+  assert.equal(
+    flowNodeKind({
+      nodeName: "服务器目标",
+      address: "",
+      branch: serverMember.branches[0],
+    }),
+    "server",
+  );
+  assert.equal(
+    flowNodeKind({
+      nodeName: "外部目标",
+      address: "",
+      branch: externalMember.branches[0],
+    }),
+    "external",
+  );
+  assert.equal(flowNodeKind({ nodeName: "默认", address: "" }), "server");
+});
+
+test("three or more entries merging into one shared downstream project as one merged flow", () => {
+  const sharedEntry = {
+    id: "f600-n3-p22001",
+    forwardId: 600,
+    nodeId: 3,
+    nodeName: "JP-01",
+    ip: "198.51.100.8",
+    addresses: ["198.51.100.8"],
+    port: 22001,
+    bindIp: "",
+    wildcard: true,
+    protocols: ["tcp", "udp"],
+    tcpSupported: true,
+  };
+  const sources = [1, 2, 3, 4].map((index) => {
+    const entryId = `f${500 + index}-n1-p${32000 + index}`;
+
+    return segment({
+      forwardId: 500 + index,
+      forwardName: `upstream ${index}`,
+      id: `${entryId}-t0-ip:198.51.100.8:22001`,
+      entry: {
+        id: entryId,
+        forwardId: 500 + index,
+        nodeId: 1,
+        nodeName: "HK-01",
+        ip: "192.0.2.1",
+        addresses: ["192.0.2.1"],
+        port: 32000 + index,
+        bindIp: "",
+        wildcard: true,
+        protocols: ["tcp", "udp"],
+        tcpSupported: true,
+      },
+      target: {
+        index: 0,
+        count: 1,
+        host: "198.51.100.8",
+        raw: "198.51.100.8:22001",
+        ip: "198.51.100.8",
+        port: 22001,
+        kind: "ip",
+        nodeId: 3,
+      },
+      linkState: "linked",
+    });
+  });
+  const shared = segment({
+    forwardId: 600,
+    forwardName: "shared",
+    id: "f600-n3-p22001-t0-ip:203.0.113.9:443",
+    entry: sharedEntry,
+    target: {
+      index: 0,
+      count: 1,
+      host: "203.0.113.9",
+      raw: "203.0.113.9:443",
+      ip: "203.0.113.9",
+      port: 443,
+      kind: "ip",
+      nodeId: 4,
+    },
+    linkState: "terminal",
+  });
+  const links = sources.map((source) => ({
+    upstreamSegmentId: source.id,
+    entryId: sharedEntry.id,
+    forwardId: 600,
+  }));
+  const model = buildPathModel(snapshot([...sources, shared], links));
+
+  assert.equal(model.components.length, 1);
+  const layout = buildMergedPath(model.components[0]);
+
+  assert.ok(layout);
+  assert.equal(layout.sources.length, 4);
+  assert.deepEqual(
+    layout.sources.map((source) => source.member.forwardName),
+    ["upstream 1", "upstream 2", "upstream 3", "upstream 4"],
+  );
+  assert.equal(layout.shared.forwardId, 600);
+  assert.equal(buildLinearPath(model.components[0]), null);
 });

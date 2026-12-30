@@ -3,7 +3,8 @@ import type {
   NetworkSnapshotApiData,
 } from "@/api/types";
 import type {
-  LinearPathLayout,
+  MergedPathLayout,
+  MergedPathSource,
   PathBranch,
   PathFlowItem,
   PathFlowNode,
@@ -12,15 +13,18 @@ import type {
 } from "@/pages/forward/path-view";
 import type { PortLinkMarkerInfo } from "@/pages/forward/port-link";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link2 } from "lucide-react";
 
 import { CountryFlag } from "@/components/country";
 import { useI18n } from "@/i18n";
 import {
   buildLinearPath,
+  buildMergedPath,
   buildPathModel,
   canRenderLinearPathWide,
+  canRenderMergedPathWide,
+  flowNodeKind,
   formatHostPort,
   limitPathModel,
   traceDownstream,
@@ -31,6 +35,8 @@ import { MAX_RENDERED_SEGMENTS } from "@/lib/render-limit";
 import { SegmentLatencyControl } from "@/pages/forward/segment-latency-view";
 import { Chip } from "@/shadcn-bridge/heroui/chip";
 import { copyWithToast } from "@/utils/clipboard";
+
+const MAX_MERGED_SOURCES = 4;
 
 interface NetworkPathViewProps {
   snapshot: NetworkSnapshotApiData;
@@ -53,6 +59,7 @@ interface ManualLinkIndicatorProps {
   downstreamAddress: string;
   onUnmark?: (marker: PortLinkMarkerInfo) => void;
   compact?: boolean;
+  inline?: boolean;
   orientation?: "horizontal" | "vertical";
 }
 
@@ -62,11 +69,67 @@ function ManualLinkIndicator({
   downstreamAddress,
   onUnmark,
   compact = false,
+  inline = false,
   orientation = "horizontal",
 }: ManualLinkIndicatorProps) {
   const [open, setOpen] = useState(false);
   const vertical = orientation === "vertical";
   const direction = `${upstreamAddress || marker?.upstreamTarget || "-"} → ${downstreamAddress || marker?.downstreamAddress || "-"}`;
+  const control = (
+    <button
+      aria-expanded={open}
+      aria-label={`端口已互联 ${direction}`}
+      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-transparent bg-transparent px-1 py-0.5 text-[0.7rem] font-normal text-muted-data transition-colors hover:bg-default-100 hover:text-default-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      data-testid="network-manual-link"
+      type="button"
+      onClick={(event) => {
+        event.stopPropagation();
+        setOpen((current) => !current);
+      }}
+    >
+      <Link2 aria-hidden="true" className="h-3 w-3" />
+      <span>端口已互联</span>
+    </button>
+  );
+  const detail = open && (
+    <div
+      aria-label="端口互联详情"
+      className="mt-1.5 w-full min-w-0 rounded-lg border border-dashed border-primary/40 bg-primary/5 px-2.5 py-2 text-[0.7rem] text-default-700"
+      data-testid="network-manual-link-detail"
+      role="region"
+    >
+      <div className="font-medium text-foreground">端口已互联</div>
+      <div className="mt-0.5 break-all font-mono text-[0.6875rem]">
+        {direction}
+      </div>
+      <div className="mt-0.5 text-muted-data">
+        此段转发由外部服务提供，已手动标记。
+      </div>
+      {onUnmark && marker && (
+        <button
+          className="mt-1.5 rounded-md border border-danger/40 px-2 py-0.5 text-[0.6875rem] text-danger hover:bg-danger/5"
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            onUnmark(marker);
+          }}
+        >
+          解除标记
+        </button>
+      )}
+    </div>
+  );
+
+  if (inline) {
+    return (
+      <div className="w-full min-w-0" data-testid="network-manual-connector">
+        <div className="flex min-w-0 items-center justify-center text-[0.7rem] text-muted-data">
+          {control}
+        </div>
+        {detail}
+      </div>
+    );
+  }
 
   return (
     <div
@@ -74,38 +137,25 @@ function ManualLinkIndicator({
       data-testid="network-manual-connector"
     >
       <div
-        className={`relative flex ${vertical ? "h-12" : "h-8"} w-full min-w-0 items-center justify-center text-[0.7rem] text-primary/60 ${vertical ? "flex-col" : ""}`}
+        className={`relative flex ${vertical ? "h-12" : "h-8"} w-full min-w-0 items-center justify-center text-[0.7rem] text-muted-data ${vertical ? "flex-col" : ""}`}
       >
         <span
           aria-hidden="true"
           className={
             vertical
-              ? "absolute bottom-0 left-1/2 top-0 -translate-x-1/2 border-l border-dashed border-primary/60"
-              : "absolute inset-x-0 top-1/2 -translate-y-1/2 border-t border-dashed border-primary/60"
+              ? "absolute bottom-0 left-1/2 top-0 -translate-x-1/2 border-l border-dashed border-muted-data/60"
+              : "absolute inset-x-0 top-1/2 -translate-y-1/2 border-t border-dashed border-muted-data/60"
           }
         />
         <span className="relative z-10 rounded-md bg-content1 p-0.5">
-          <button
-            aria-expanded={open}
-            aria-label={`端口已互联 ${direction}`}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-dashed border-primary/60 bg-primary/5 px-1.5 py-0.5 text-[0.7rem] font-medium text-primary transition-colors hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            data-testid="network-manual-link"
-            type="button"
-            onClick={(event) => {
-              event.stopPropagation();
-              setOpen((current) => !current);
-            }}
-          >
-            <Link2 aria-hidden="true" className="h-3.5 w-3.5" />
-            <span>端口已互联</span>
-          </button>
+          {control}
         </span>
         <svg
           aria-hidden="true"
           className={
             vertical
-              ? "absolute bottom-0 left-1/2 h-2 w-2 -translate-x-1/2 text-primary/60"
-              : "absolute right-0 top-1/2 h-2 w-2 -translate-y-1/2 text-primary/60"
+              ? "absolute bottom-0 left-1/2 h-2 w-2 -translate-x-1/2 text-muted-data/60"
+              : "absolute right-0 top-1/2 h-2 w-2 -translate-y-1/2 text-muted-data/60"
           }
           fill="none"
           viewBox="0 0 8 8"
@@ -119,34 +169,7 @@ function ManualLinkIndicator({
           />
         </svg>
       </div>
-      {open && (
-        <div
-          aria-label="端口互联详情"
-          className="mt-1.5 w-full min-w-0 rounded-lg border border-dashed border-primary/40 bg-primary/5 px-2.5 py-2 text-[0.7rem] text-default-700"
-          data-testid="network-manual-link-detail"
-          role="region"
-        >
-          <div className="font-medium text-foreground">端口已互联</div>
-          <div className="mt-0.5 break-all font-mono text-[0.6875rem]">
-            {direction}
-          </div>
-          <div className="mt-0.5 text-muted-data">
-            此段转发由外部服务提供，已手动标记。
-          </div>
-          {onUnmark && marker && (
-            <button
-              className="mt-1.5 rounded-md border border-danger/40 px-2 py-0.5 text-[0.6875rem] text-danger hover:bg-danger/5"
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                onUnmark(marker);
-              }}
-            >
-              解除标记
-            </button>
-          )}
-        </div>
-      )}
+      {detail}
     </div>
   );
 }
@@ -200,9 +223,13 @@ export function NetworkPathView({
     if (!element) return;
 
     const measure = () => {
-      const component = element.querySelector<HTMLElement>(
-        '[data-testid="network-path-component"]',
-      );
+      const component =
+        element.querySelector<HTMLElement>(
+          '[data-testid="network-path-body"]',
+        ) ??
+        element.querySelector<HTMLElement>(
+          '[data-testid="network-path-component"]',
+        );
 
       if (!component) {
         setContainerWidth(0);
@@ -768,12 +795,16 @@ export function NetworkPathView({
     const isDownstreamRelated = Boolean(
       node.entryId && downstreamEntryIds.has(node.entryId),
     );
+    const kind = flowNodeKind(node);
     const nodeClass = [
-      "min-w-0 rounded-xl border bg-content1 px-2.5 py-2 transition-shadow",
+      "min-w-0 rounded-lg border px-2.5 py-2 transition-shadow",
+      kind === "server" ? "bg-content1 shadow-sm" : "bg-default-50",
       member?.offline || branch?.offline
         ? "border-danger/40"
-        : "border-divider",
-      member?.paused || branch?.dashed ? "border-dashed" : "",
+        : "border-default-300",
+      member?.paused || branch?.dashed || kind === "external"
+        ? "border-dashed"
+        : "",
       selected ? "ring-2 ring-primary" : "",
       !selected && isDownstreamRelated ? "ring-1 ring-primary/50" : "",
       !selected && isUpstreamRelated ? "ring-1 ring-warning/60" : "",
@@ -816,6 +847,11 @@ export function NetworkPathView({
           ) : null}
           {branch && targetTypeLabel(branch.targetManaged)}
           {branch && targetIxEntryLabel(branch.ixEntry)}
+          {node.entryId && (sharedCountByEntry.get(node.entryId) ?? 0) > 1 && (
+            <Chip color="primary" size="sm" variant="flat">
+              {tr("共享规则")}
+            </Chip>
+          )}
         </button>
         <button
           aria-label={`${tr("复制地址")} ${node.address}`}
@@ -994,10 +1030,285 @@ export function NetworkPathView({
     );
   };
 
-  const renderFlowImpactPanel = (layout: LinearPathLayout) => {
+  const renderMergeSource = (
+    source: MergedPathSource,
+    shared: PathRuleEntry,
+    index: number,
+  ) => {
+    const { member, branch, entryNode } = source;
+    const latencyItem = buildSegmentLatencyItem(snapshot, branch.segment);
+    const targetAddress = branch.targetAddress || branch.targetLabel;
+    const sharedInfo = entryInfoById.get(shared.entryId);
+    const upstreamAddress = branch.upstreamTarget || targetAddress;
+    const downstreamAddress =
+      sharedInfo?.address || formatHostPort(shared.entry.ip, shared.entry.port);
+    const marker = branch.manual
+      ? manualMarker(member, shared, branch)
+      : undefined;
+    const udpOnly =
+      !member.branches.some((item) => item.segment.tcpSupported) &&
+      member.branches.some(
+        (item) =>
+          item.segment.protocols.length === 1 &&
+          item.segment.protocols[0] === "udp",
+      );
+
+    return (
+      <div
+        key={member.entryId}
+        className="flex min-w-0 flex-col gap-1.5"
+        data-testid="network-merge-source"
+      >
+        {renderFlowNode(entryNode, index, "vertical")}
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5 px-0.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
+            <button
+              aria-label={`打开规则 ${member.forwardName}`}
+              className="min-w-0 truncate text-left text-xs font-medium hover:underline"
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onOpenSheet(member.forwardId);
+              }}
+            >
+              {member.forwardName}
+            </button>
+            {udpOnly && (
+              <Chip color="warning" size="sm" variant="flat">
+                {tr("仅 UDP")}
+              </Chip>
+            )}
+          </div>
+          <SegmentLatencyControl compact item={latencyItem} />
+        </div>
+        {branch.manual && (
+          <>
+            {targetAddress && (
+              <button
+                aria-label={`复制地址 ${targetAddress}`}
+                className="block max-w-full break-all px-0.5 text-left font-mono text-[0.65rem] text-muted-data hover:text-foreground"
+                data-testid="network-merge-source-target"
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  copyAddress(targetAddress);
+                }}
+              >
+                → {targetAddress}
+              </button>
+            )}
+            <ManualLinkIndicator
+              compact
+              inline
+              downstreamAddress={downstreamAddress}
+              marker={marker}
+              upstreamAddress={upstreamAddress}
+              onUnmark={onUnmarkPortLink}
+            />
+          </>
+        )}
+      </div>
+    );
+  };
+
+  const renderMergedPath = (
+    layout: MergedPathLayout,
+    orientation: "horizontal" | "vertical",
+  ) => {
+    const horizontal = orientation === "horizontal";
+    const visibleSources = layout.sources.slice(0, MAX_MERGED_SOURCES);
+    const hiddenSourceCount = layout.sources.length - visibleSources.length;
+    const displayRowCount =
+      visibleSources.length + (hiddenSourceCount > 0 ? 1 : 0);
+    const allManual = layout.sources.every((source) => source.branch.manual);
+    const flowItems: PathFlowItem[] = [
+      ...layout.sources.map((source) => ({
+        kind: "node" as const,
+        node: source.entryNode,
+      })),
+      ...layout.tailItems,
+    ];
+    const tail = layout.tailItems.map((item, index) =>
+      renderFlowItem(item, index, orientation),
+    );
+    const renderMergeOverflow = (className = "") => (
+      <div
+        className={`flex min-w-0 items-center justify-center rounded-lg border border-dashed border-default-300 bg-default-50 px-2.5 py-2 text-xs text-muted-data ${className}`}
+        data-testid="network-merge-overflow"
+      >
+        <span className="font-medium tabular-nums">
+          {tr("+{count} 个入口", { count: hiddenSourceCount })}
+        </span>
+      </div>
+    );
+    const rowPadding = (index: number) =>
+      index === 0
+        ? "pb-1.5"
+        : index === displayRowCount - 1
+          ? "pt-1.5"
+          : "py-1.5";
+
+    if (!horizontal) {
+      const compactBracket = displayRowCount === 2;
+
+      return (
+        <div className="space-y-2" data-testid="network-merged-path">
+          <div className="grid grid-cols-2 items-stretch gap-2">
+            {visibleSources.map((source, index) =>
+              renderMergeSource(source, layout.shared, index),
+            )}
+            {hiddenSourceCount > 0 && renderMergeOverflow("col-span-2")}
+          </div>
+          {compactBracket ? (
+            <div
+              aria-hidden="true"
+              className="relative mx-auto h-9 w-1/2 text-muted-data/60"
+            >
+              <span
+                className={`absolute inset-x-0 top-0 h-1/2 rounded-b-lg border-x border-b border-current ${allManual ? "border-dashed" : ""}`}
+              />
+              <span
+                className={`absolute left-1/2 top-1/2 h-1/2 -translate-x-1/2 border-l border-current ${allManual ? "border-dashed" : ""}`}
+              />
+              <svg
+                className="absolute bottom-0 left-1/2 h-2 w-2 -translate-x-1/2"
+                fill="none"
+                viewBox="0 0 8 8"
+              >
+                <path
+                  d="M1 1 4 7 7 1"
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="1.2"
+                />
+              </svg>
+            </div>
+          ) : (
+            <div
+              aria-hidden="true"
+              className="relative mx-auto h-9 w-full text-muted-data/60"
+            >
+              <span
+                className={`absolute inset-x-0 top-0 border-t border-current ${allManual ? "border-dashed" : ""}`}
+              />
+              <span
+                className={`absolute bottom-0 left-1/2 top-0 -translate-x-1/2 border-l border-current ${allManual ? "border-dashed" : ""}`}
+              />
+              <svg
+                className="absolute bottom-0 left-1/2 h-2 w-2 -translate-x-1/2"
+                fill="none"
+                viewBox="0 0 8 8"
+              >
+                <path
+                  d="M1 1 4 7 7 1"
+                  stroke="currentColor"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth="1.2"
+                />
+              </svg>
+            </div>
+          )}
+          <div className="flex min-w-0 flex-col items-stretch gap-2">
+            {tail}
+          </div>
+          {renderFlowImpactPanel(flowItems)}
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-2" data-testid="network-merged-path">
+        <div
+          className="grid items-stretch"
+          style={{
+            gridTemplateColumns: "minmax(14rem, 17rem) 2rem minmax(0,1fr)",
+            gridTemplateRows: `repeat(${displayRowCount}, auto)`,
+          }}
+        >
+          {visibleSources.map((source, index) => (
+            <Fragment key={source.member.entryId}>
+              <div
+                className={rowPadding(index)}
+                style={{ gridColumn: 1, gridRow: index + 1 }}
+              >
+                {renderMergeSource(source, layout.shared, index)}
+              </div>
+              <div
+                className="relative flex items-center text-muted-data/60"
+                style={{ gridColumn: 2, gridRow: index + 1 }}
+              >
+                <span
+                  className={`w-full border-t border-current ${source.branch.manual ? "border-dashed" : ""}`}
+                />
+                <span
+                  className={`absolute left-1/2 -translate-x-1/2 border-l border-current ${source.branch.manual ? "border-dashed" : ""}`}
+                  style={{
+                    top: index === 0 ? "50%" : 0,
+                    bottom: index === displayRowCount - 1 ? "50%" : 0,
+                  }}
+                />
+              </div>
+            </Fragment>
+          ))}
+          {hiddenSourceCount > 0 && (
+            <Fragment key="merge-overflow">
+              <div
+                className={rowPadding(visibleSources.length)}
+                style={{ gridColumn: 1, gridRow: displayRowCount }}
+              >
+                {renderMergeOverflow()}
+              </div>
+              <div
+                className="relative flex items-center text-muted-data/60"
+                style={{ gridColumn: 2, gridRow: displayRowCount }}
+              >
+                <span className="w-full border-t border-dashed border-current" />
+                <span
+                  className={`absolute left-1/2 -translate-x-1/2 border-l border-current ${allManual ? "border-dashed" : ""}`}
+                  style={{ top: 0, bottom: "50%" }}
+                />
+              </div>
+            </Fragment>
+          )}
+          <div
+            className="relative flex min-w-0 items-center gap-2 pl-4"
+            style={{
+              gridColumn: 3,
+              gridRow: `1 / span ${displayRowCount}`,
+            }}
+          >
+            <span
+              aria-hidden="true"
+              className={`absolute right-full top-1/2 w-4 border-t border-current text-muted-data/60 ${allManual ? "border-dashed" : ""}`}
+            />
+            <svg
+              aria-hidden="true"
+              className="absolute right-full top-1/2 h-2 w-2 translate-x-full -translate-y-1/2 text-muted-data/60"
+              fill="none"
+              viewBox="0 0 8 8"
+            >
+              <path
+                d="M1 1 7 4 1 7"
+                stroke="currentColor"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth="1.2"
+              />
+            </svg>
+            {tail}
+          </div>
+        </div>
+        {renderFlowImpactPanel(flowItems)}
+      </div>
+    );
+  };
+
+  const renderFlowImpactPanel = (items: PathFlowItem[]) => {
     if (
       !selection ||
-      !layout.items.some(
+      !items.some(
         (item) =>
           item.kind === "node" && item.node.traceEntryId === selection.entryId,
       )
@@ -1107,7 +1418,7 @@ export function NetworkPathView({
   return (
     <div
       ref={pathViewRef}
-      className="space-y-3"
+      className="space-y-5"
       data-testid="network-path-view"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-content1 px-4 py-3 text-[0.8125rem] shadow-panel">
@@ -1158,106 +1469,145 @@ export function NetworkPathView({
         </div>
       )}
 
-      {renderedModel.components.map((component) => {
+      {renderedModel.components.map((component, chainIndex) => {
         const linearPath = buildLinearPath(component, snapshot.scope);
+        const mergedPath = buildMergedPath(component, snapshot.scope);
         const hasFilteredContext = Boolean(
           filterForwardIds &&
-            linearPath?.items.some(
+            (linearPath?.items.some(
               (item) =>
                 item.kind === "segment" &&
                 !filterForwardIds.has(item.member.forwardId),
-            ),
+            ) ||
+              (mergedPath &&
+                (mergedPath.sources.some(
+                  (source) => !filterForwardIds.has(source.member.forwardId),
+                ) ||
+                  mergedPath.tailItems.some(
+                    (item) =>
+                      item.kind === "segment" &&
+                      !filterForwardIds.has(item.member.forwardId),
+                  )))),
         );
         const showLinearPath = Boolean(linearPath && !hasFilteredContext);
+        const showMergedPath = Boolean(mergedPath && !hasFilteredContext);
         const wideLinearPath = Boolean(
           linearPath && canRenderLinearPathWide(linearPath, containerWidth),
         );
+        const wideMergedPath = Boolean(
+          mergedPath && canRenderMergedPathWide(mergedPath, containerWidth),
+        );
+
+        const chainRuleCount = new Set(
+          component.levels.flatMap((level) =>
+            level.groups.flatMap((group) =>
+              group.members.map((member) => member.forwardId),
+            ),
+          ),
+        ).size;
 
         return (
           <section
             key={component.id}
-            className="rounded-xl bg-content1 p-3 shadow-panel"
+            aria-label={tr("链路 {index}", { index: chainIndex + 1 })}
+            className="overflow-hidden rounded-2xl border border-default-200/80 bg-content1 shadow-panel"
+            data-chain-index={chainIndex}
             data-has-cycle={component.hasCycle ? "true" : "false"}
             data-testid="network-path-component"
           >
-            {showLinearPath && linearPath ? (
-              <div className="space-y-2" data-testid="network-linear-path">
-                <div
-                  className={
-                    wideLinearPath
-                      ? "flex flex-row items-center gap-2"
-                      : "flex min-w-0 flex-col items-stretch gap-2"
-                  }
-                  data-layout={wideLinearPath ? "horizontal" : "vertical"}
-                  data-testid="network-linear-path-items"
-                >
-                  {linearPath.items.map((item, index) =>
-                    renderFlowItem(
-                      item,
-                      index,
-                      wideLinearPath ? "horizontal" : "vertical",
-                    ),
-                  )}
+            <header className="flex items-center justify-between gap-2 border-b border-divider bg-default-50/80 px-3 py-2">
+              <span className="inline-flex items-center rounded-md bg-content1 px-2 py-0.5 text-[0.7rem] font-medium text-foreground ring-1 ring-inset ring-default-200">
+                {tr("链路 {index}", { index: chainIndex + 1 })}
+              </span>
+              <span className="shrink-0 text-[0.7rem] tabular-nums text-muted-data">
+                {tr("{count} 条规则", { count: chainRuleCount })}
+              </span>
+            </header>
+            <div className="p-3" data-testid="network-path-body">
+              {showMergedPath && mergedPath ? (
+                renderMergedPath(
+                  mergedPath,
+                  wideMergedPath ? "horizontal" : "vertical",
+                )
+              ) : showLinearPath && linearPath ? (
+                <div className="space-y-2" data-testid="network-linear-path">
+                  <div
+                    className={
+                      wideLinearPath
+                        ? "flex flex-row items-center gap-2"
+                        : "flex min-w-0 flex-col items-stretch gap-2"
+                    }
+                    data-layout={wideLinearPath ? "horizontal" : "vertical"}
+                    data-testid="network-linear-path-items"
+                  >
+                    {linearPath.items.map((item, index) =>
+                      renderFlowItem(
+                        item,
+                        index,
+                        wideLinearPath ? "horizontal" : "vertical",
+                      ),
+                    )}
+                  </div>
+                  {renderFlowImpactPanel(linearPath.items)}
                 </div>
-                {renderFlowImpactPanel(linearPath)}
-              </div>
-            ) : (
-              <div className="flex flex-col gap-3 md:flex-row md:items-start md:overflow-x-auto md:pb-1">
-                {component.levels.map((level, levelIndex) => {
-                  const stage = level.groups[0].stage;
-                  const mixed = level.groups.some(
-                    (group) => group.stage !== stage,
-                  );
+              ) : (
+                <div className="flex flex-col gap-3 md:flex-row md:items-start md:overflow-x-auto md:pb-1">
+                  {component.levels.map((level, levelIndex) => {
+                    const stage = level.groups[0].stage;
+                    const mixed = level.groups.some(
+                      (group) => group.stage !== stage,
+                    );
 
-                  return (
-                    <div
-                      key={`${component.id}-level-${level.index}`}
-                      className="flex min-w-0 flex-1 flex-col gap-2 md:min-w-[15rem]"
-                    >
-                      {(!mixed || levelIndex > 0) && (
-                        <div className="flex items-center gap-1.5 text-[0.7rem] text-muted-data">
-                          {levelIndex > 0 && (
-                            <>
-                              <span
-                                aria-hidden="true"
-                                className="hidden md:inline"
-                              >
-                                →
+                    return (
+                      <div
+                        key={`${component.id}-level-${level.index}`}
+                        className="flex min-w-0 flex-1 flex-col gap-2 md:min-w-[15rem]"
+                      >
+                        {(!mixed || levelIndex > 0) && (
+                          <div className="flex items-center gap-1.5 text-[0.7rem] text-muted-data">
+                            {levelIndex > 0 && (
+                              <>
+                                <span
+                                  aria-hidden="true"
+                                  className="hidden md:inline"
+                                >
+                                  →
+                                </span>
+                                <span aria-hidden="true" className="md:hidden">
+                                  ↓
+                                </span>
+                              </>
+                            )}
+                            {!mixed && (
+                              <span data-testid="network-path-stage">
+                                {stageLabels[stage]}
                               </span>
-                              <span aria-hidden="true" className="md:hidden">
-                                ↓
-                              </span>
-                            </>
-                          )}
-                          {!mixed && (
-                            <span data-testid="network-path-stage">
-                              {stageLabels[stage]}
-                            </span>
+                            )}
+                          </div>
+                        )}
+                        <div className="space-y-2">
+                          {level.groups.map((group) =>
+                            mixed ? (
+                              <div key={group.key} className="space-y-1">
+                                <div
+                                  className="text-[0.7rem] text-muted-data"
+                                  data-testid="network-path-stage"
+                                >
+                                  {stageLabels[group.stage]}
+                                </div>
+                                {renderGroup(group)}
+                              </div>
+                            ) : (
+                              renderGroup(group)
+                            ),
                           )}
                         </div>
-                      )}
-                      <div className="space-y-2">
-                        {level.groups.map((group) =>
-                          mixed ? (
-                            <div key={group.key} className="space-y-1">
-                              <div
-                                className="text-[0.7rem] text-muted-data"
-                                data-testid="network-path-stage"
-                              >
-                                {stageLabels[group.stage]}
-                              </div>
-                              {renderGroup(group)}
-                            </div>
-                          ) : (
-                            renderGroup(group)
-                          ),
-                        )}
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </section>
         );
       })}

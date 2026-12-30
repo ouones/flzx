@@ -704,6 +704,13 @@ export interface PathFlowNode {
   terminalLabel?: string;
 }
 
+export function flowNodeKind(node: PathFlowNode): "server" | "external" {
+  if (node.member) return "server";
+  if (node.branch) return node.branch.targetManaged ? "server" : "external";
+
+  return "server";
+}
+
 export type PathFlowItem =
   | { kind: "node"; node: PathFlowNode }
   | { kind: "segment"; member: PathRuleEntry; branch: PathBranch }
@@ -716,6 +723,20 @@ export type PathFlowItem =
 
 export interface LinearPathLayout {
   items: PathFlowItem[];
+  wideEligible: boolean;
+  requiredWidth: number;
+}
+
+export interface MergedPathSource {
+  member: PathRuleEntry;
+  branch: PathBranch;
+  entryNode: PathFlowNode;
+}
+
+export interface MergedPathLayout {
+  sources: MergedPathSource[];
+  shared: PathRuleEntry;
+  tailItems: PathFlowItem[];
   wideEligible: boolean;
   requiredWidth: number;
 }
@@ -788,38 +809,10 @@ function terminalPathLabel(
   return scope === "visible" ? "可见终点" : "已知终点";
 }
 
-/** Project an unambiguous one-entry-per-level path into ordered nodes and real links. */
-export function buildLinearPath(
-  component: PathComponent,
-  scope: NetworkSnapshotApiData["scope"] = "full",
-): LinearPathLayout | null {
-  if (component.hasCycle || component.levels.length === 0) return null;
-
-  const members: PathRuleEntry[] = [];
-
-  for (const level of component.levels) {
-    if (level.groups.length !== 1) return null;
-    const group = level.groups[0];
-
-    if (group.kind === "cycle" || group.members.length !== 1) return null;
-    const member = group.members[0];
-
-    if (member.isBranching || member.branches.length !== 1) return null;
-    members.push(member);
-  }
-
-  for (let index = 0; index < members.length; index += 1) {
-    const branch = members[index].branches[0];
-    const next = members[index + 1];
-
-    if (next) {
-      if (branch.downstreamEntryId !== next.entryId) return null;
-      if (!branch.manual && !branchMatchesEntry(branch, next)) return null;
-    } else if (branch.downstreamEntryId) {
-      return null;
-    }
-  }
-
+function buildLinearItems(
+  members: PathRuleEntry[],
+  scope: NetworkSnapshotApiData["scope"],
+): PathFlowItem[] {
   const items: PathFlowItem[] = [
     { kind: "node", node: entryFlowNode(members[0]) },
   ];
@@ -857,10 +850,11 @@ export function buildLinearPath(
     });
   });
 
-  const nodes = items.flatMap((item) =>
-    item.kind === "node" ? [item.node] : [],
-  );
-  const estimatedWideWidth = items.reduce(
+  return items;
+}
+
+function estimateFlowWidth(items: PathFlowItem[]): number {
+  return items.reduce(
     (width, item) => {
       if (item.kind === "node") return width + 160;
       if (item.kind === "segment") return width + 112;
@@ -869,18 +863,157 @@ export function buildLinearPath(
     },
     Math.max(0, items.length - 1) * 8,
   );
+}
+
+/** Project an unambiguous one-entry-per-level path into ordered nodes and real links. */
+export function buildLinearPath(
+  component: PathComponent,
+  scope: NetworkSnapshotApiData["scope"] = "full",
+): LinearPathLayout | null {
+  if (component.hasCycle || component.levels.length === 0) return null;
+
+  const members: PathRuleEntry[] = [];
+
+  for (const level of component.levels) {
+    if (level.groups.length !== 1) return null;
+    const group = level.groups[0];
+
+    if (group.kind === "cycle" || group.members.length !== 1) return null;
+    const member = group.members[0];
+
+    if (member.isBranching || member.branches.length !== 1) return null;
+    members.push(member);
+  }
+
+  for (let index = 0; index < members.length; index += 1) {
+    const branch = members[index].branches[0];
+    const next = members[index + 1];
+
+    if (next) {
+      if (branch.downstreamEntryId !== next.entryId) return null;
+      if (!branch.manual && !branchMatchesEntry(branch, next)) return null;
+    } else if (branch.downstreamEntryId) {
+      return null;
+    }
+  }
+
+  const items = buildLinearItems(members, scope);
+  const nodes = items.flatMap((item) =>
+    item.kind === "node" ? [item.node] : [],
+  );
 
   return {
     items,
     wideEligible: nodes.every(
       (node) => node.address.length <= 34 && node.nodeName.length <= 24,
     ),
-    requiredWidth: estimatedWideWidth,
+    requiredWidth: estimateFlowWidth(items),
   };
 }
 
 export function canRenderLinearPathWide(
   layout: LinearPathLayout,
+  containerWidth: number,
+): boolean {
+  return layout.wideEligible && containerWidth >= layout.requiredWidth;
+}
+
+/**
+ * Project multiple source rules converging into one shared downstream rule.
+ * The shared entry is drawn once, followed by the downstream rule's linear tail.
+ */
+export function buildMergedPath(
+  component: PathComponent,
+  scope: NetworkSnapshotApiData["scope"] = "full",
+): MergedPathLayout | null {
+  if (component.hasCycle || component.levels.length < 2) return null;
+
+  const sourceLevel = component.levels[0];
+
+  if (sourceLevel.groups.length < 2) return null;
+  const sources: MergedPathSource[] = [];
+  let sharedEntryId: string | undefined;
+
+  for (const group of sourceLevel.groups) {
+    if (group.kind === "cycle" || group.members.length !== 1) return null;
+    const member = group.members[0];
+
+    if (member.isBranching || member.branches.length !== 1) return null;
+    const branch = member.branches[0];
+
+    if (!branch.downstreamEntryId) return null;
+    if (sharedEntryId && branch.downstreamEntryId !== sharedEntryId)
+      return null;
+    sharedEntryId = branch.downstreamEntryId;
+    sources.push({ member, branch, entryNode: entryFlowNode(member) });
+  }
+  if (!sharedEntryId || sources.length < 2) return null;
+
+  const sharedLevel = component.levels[1];
+
+  if (sharedLevel.groups.length !== 1) return null;
+  const sharedGroup = sharedLevel.groups[0];
+
+  if (sharedGroup.kind === "cycle" || sharedGroup.members.length !== 1) {
+    return null;
+  }
+  const shared = sharedGroup.members[0];
+
+  if (shared.entryId !== sharedEntryId) return null;
+  if (shared.isBranching || shared.branches.length !== 1) return null;
+
+  for (const source of sources) {
+    if (!source.branch.manual && !branchMatchesEntry(source.branch, shared)) {
+      return null;
+    }
+  }
+
+  const tailMembers: PathRuleEntry[] = [shared];
+
+  for (let index = 2; index < component.levels.length; index += 1) {
+    const level = component.levels[index];
+
+    if (level.groups.length !== 1) return null;
+    const group = level.groups[0];
+
+    if (group.kind === "cycle" || group.members.length !== 1) return null;
+    const member = group.members[0];
+
+    if (member.isBranching || member.branches.length !== 1) return null;
+    tailMembers.push(member);
+  }
+
+  for (let index = 0; index < tailMembers.length; index += 1) {
+    const branch = tailMembers[index].branches[0];
+    const next = tailMembers[index + 1];
+
+    if (next) {
+      if (branch.downstreamEntryId !== next.entryId) return null;
+      if (!branch.manual && !branchMatchesEntry(branch, next)) return null;
+    } else if (branch.downstreamEntryId) {
+      return null;
+    }
+  }
+
+  const tailItems = buildLinearItems(tailMembers, scope);
+  const tailNodes = tailItems.flatMap((item) =>
+    item.kind === "node" ? [item.node] : [],
+  );
+  const allNodes = [...sources.map((source) => source.entryNode), ...tailNodes];
+
+  return {
+    sources,
+    shared,
+    tailItems,
+    wideEligible: allNodes.every(
+      (node) => node.address.length <= 34 && node.nodeName.length <= 24,
+    ),
+    requiredWidth: 256 + 32 + 16 + estimateFlowWidth(tailItems),
+  };
+}
+
+export function canRenderMergedPathWide(
+  layout: MergedPathLayout,
   containerWidth: number,
 ): boolean {
   return layout.wideEligible && containerWidth >= layout.requiredWidth;
