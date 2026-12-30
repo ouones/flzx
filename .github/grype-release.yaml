@@ -1,0 +1,10 @@
+# Temporary exemptions for release image scans (2026-12-30).
+# Alpine 3.25 has no fixed packages yet for these vulnerabilities; remove each
+# rule once a fixed busybox / openssl package is available and images are rebuilt.
+ignore:
+  - vulnerability: CVE-2026-157324
+    reason: "busybox httpd is not used by FLZX images; no fixed package in Alpine 3.25"
+  - vulnerability: CVE-2026-157325
+    reason: "busybox wget is only used for local panel health checks without credentials; no fixed package in Alpine 3.25"
+  - vulnerability: CVE-2026-120664
+    reason: "OpenSSL X.509 path validation issue requires an accepting verify callback; no fixed package in Alpine 3.25"

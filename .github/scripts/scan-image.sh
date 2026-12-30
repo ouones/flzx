@@ -25,6 +25,7 @@ case "$target" in
 esac
 
 failed=0
+grype_config="$(dirname "$0")/../grype-release.yaml"
 for platform in "$@"; do
   source=$target
   if [[ $target == registry:* ]]; then
@@ -36,7 +37,7 @@ for platform in "$@"; do
     source="registry:${ref%@*}@$digest"
   fi
   echo "::group::Grype $platform $source"
-  "$work/grype" "$source" --platform "$platform" --fail-on high || failed=1
+  "$work/grype" "$source" --platform "$platform" --config "$grype_config" --fail-on high || failed=1
   echo "::endgroup::"
 done
 exit "$failed"
