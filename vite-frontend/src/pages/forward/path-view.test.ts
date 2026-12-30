@@ -7,7 +7,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  buildForwardPathImpact,
+  buildLinearPath,
   buildPathModel,
+  canRenderLinearPathWide,
+  formatHostPort,
   formatLatencyText,
   limitPathModel,
   resolveSegmentDisplay,
@@ -194,6 +198,32 @@ test("two entries merging into one shared downstream render one shared rule grou
   );
 
   assert.ok(sharedLevel > 0);
+});
+
+test("action impact reports the snapshot's visible upstream entries", () => {
+  const fullImpact = buildForwardPathImpact(mergedSnapshot(), 103);
+
+  assert.equal(fullImpact.scope, "full");
+  assert.equal(fullImpact.entries.length, 1);
+  assert.deepEqual(
+    fullImpact.entries[0].upstreamEntries.map((entry) => entry.entryId),
+    ["f101-n1-p31001", "f102-n2-p31002"],
+  );
+
+  const fullData = mergedSnapshot();
+  const visibleData = {
+    ...fullData,
+    scope: "visible" as const,
+    segments: fullData.segments.filter((item) => item.forwardId !== 102),
+    links: [fullData.links[0]],
+  };
+  const visibleImpact = buildForwardPathImpact(visibleData, 103);
+
+  assert.equal(visibleImpact.scope, "visible");
+  assert.deepEqual(
+    visibleImpact.entries[0].upstreamEntries.map((entry) => entry.entryId),
+    ["f101-n1-p31001"],
+  );
 });
 
 test("multi-target strategy branches count as one rule and preserve candidate branches", () => {
@@ -405,6 +435,7 @@ test("pure cycle and self-loop are folded but keep every member operable", () =>
   );
 
   assert.ok(cycleComponent, "expected A/B cycle component");
+  assert.equal(buildLinearPath(cycleComponent), null);
   const cycleGroup = cycleComponent.levels[0].groups[0];
 
   assert.equal(cycleGroup.kind, "cycle");
@@ -921,6 +952,374 @@ test("manual port link joins two terminal segments into one traceable path", () 
   assert.ok(up.segmentIds.includes(a.id));
   assert.ok(down.entryIds.includes(b.entry.id));
   assert.ok(down.segmentIds.includes(b.id));
+});
+
+test("linear path keeps manual endpoints distinct and associates latency with each real rule segment", () => {
+  const { a, b, data } = manualPathSnapshot();
+  const layout = buildLinearPath(buildPathModel(data).components[0]);
+
+  assert.ok(layout);
+  assert.deepEqual(
+    layout.items.map((item) => item.kind),
+    ["node", "segment", "node", "manual", "node", "segment", "node"],
+  );
+  const ruleSegments = layout.items.filter((item) => item.kind === "segment");
+  const manualLinks = layout.items.filter((item) => item.kind === "manual");
+
+  assert.equal(ruleSegments.length, 2);
+  assert.equal(ruleSegments[0].member.forwardName, a.forwardName);
+  assert.equal(ruleSegments[0].branch.latencyText, "42 ms");
+  assert.equal(ruleSegments[1].member.forwardName, b.forwardName);
+  assert.equal(ruleSegments[1].branch.latencyText, "82 ms");
+  assert.equal(manualLinks.length, 1);
+  assert.equal(manualLinks[0].branch.markerId, 77);
+  assert.equal(manualLinks[0].upstream.entryId, a.entry.id);
+  assert.equal(manualLinks[0].downstream.entryId, b.entry.id);
+
+  const nodes = layout.items.filter((item) => item.kind === "node");
+
+  assert.equal(nodes[1].node.address, a.target.raw);
+  assert.equal(nodes[2].node.entryId, b.entry.id);
+  assert.equal(nodes[2].node.address, formatHostPort(b.entry.ip, b.entry.port));
+});
+
+test("杭州示例投影为四节点路径，手动互联没有合成延迟", () => {
+  const upstream = segment({
+    id: "hangzhou-ix",
+    forwardId: 301,
+    forwardName: "规则一 · 杭州到 IX",
+    entry: {
+      id: "hangzhou-entry",
+      forwardId: 301,
+      nodeId: 1,
+      nodeName: "杭州入口",
+      ip: "192.0.2.10",
+      addresses: ["192.0.2.10"],
+      port: 10450,
+      bindIp: "",
+      wildcard: true,
+      protocols: ["tcp", "udp"],
+      tcpSupported: true,
+    },
+    target: {
+      index: 0,
+      count: 1,
+      host: "198.51.100.20",
+      raw: "198.51.100.20:10450",
+      ip: "198.51.100.20",
+      port: 10450,
+      kind: "ip",
+      nodeId: 2,
+      ixEntry: true,
+    },
+    linkState: "terminal",
+  });
+  const downstream = segment({
+    id: "hongkong-japan",
+    forwardId: 302,
+    forwardName: "规则二 · 香港到日本",
+    entry: {
+      id: "hongkong-entry",
+      forwardId: 302,
+      nodeId: 3,
+      nodeName: "香港下游入口",
+      ip: "198.51.100.30",
+      addresses: ["198.51.100.30"],
+      port: 32443,
+      bindIp: "",
+      wildcard: true,
+      protocols: ["tcp", "udp"],
+      tcpSupported: true,
+    },
+    target: {
+      index: 0,
+      count: 1,
+      host: "203.0.113.40",
+      raw: "203.0.113.40:32443",
+      ip: "203.0.113.40",
+      port: 32443,
+      kind: "ip",
+      nodeId: null,
+    },
+    linkState: "terminal",
+  });
+  const data = snapshot(
+    [upstream, downstream],
+    [
+      {
+        upstreamSegmentId: upstream.id,
+        entryId: downstream.entry.id,
+        forwardId: downstream.forwardId,
+        source: "manual",
+        markerId: 88,
+        upstreamTarget: "198.51.100.20:10450",
+      },
+    ],
+    {
+      [upstream.id]: { status: "ok", latencyMs: 35 },
+      [downstream.id]: { status: "ok", latencyMs: 48 },
+    },
+  );
+  const layout = buildLinearPath(buildPathModel(data).components[0]);
+
+  assert.ok(layout);
+  assert.equal(layout.wideEligible, true);
+  assert.equal(layout.requiredWidth, 1056);
+  assert.equal(canRenderLinearPathWide(layout, 952), false);
+  assert.equal(canRenderLinearPathWide(layout, 1280), true);
+  assert.equal(canRenderLinearPathWide(layout, 1440), true);
+  assert.equal(canRenderLinearPathWide(layout, 375), false);
+  assert.deepEqual(
+    layout.items.map((item) => item.kind),
+    ["node", "segment", "node", "manual", "node", "segment", "node"],
+  );
+  const nodes = layout.items.filter((item) => item.kind === "node");
+  const segments = layout.items.filter((item) => item.kind === "segment");
+  const manual = layout.items.filter((item) => item.kind === "manual");
+
+  assert.deepEqual(
+    nodes.map((item) => item.node.address),
+    [
+      "192.0.2.10:10450",
+      "198.51.100.20:10450",
+      "198.51.100.30:32443",
+      "203.0.113.40:32443",
+    ],
+  );
+  assert.deepEqual(
+    segments.map((item) => [item.member.forwardName, item.branch.latencyText]),
+    [
+      ["规则一 · 杭州到 IX", "35 ms"],
+      ["规则二 · 香港到日本", "48 ms"],
+    ],
+  );
+  assert.equal(manual.length, 1);
+  assert.equal(manual[0].branch.segment.id, upstream.id);
+});
+
+test("linear path merges an automatic continuation only when the endpoint matches", () => {
+  const upstream = segment({
+    id: "auto-upstream",
+    forwardId: 201,
+    forwardName: "杭州到 IX",
+    entry: {
+      id: "auto-entry-a",
+      forwardId: 201,
+      nodeId: 1,
+      nodeName: "杭州入口",
+      ip: "192.0.2.10",
+      addresses: ["192.0.2.10"],
+      port: 10450,
+      bindIp: "",
+      wildcard: true,
+      protocols: ["tcp", "udp"],
+      tcpSupported: true,
+    },
+    target: {
+      index: 0,
+      count: 1,
+      host: "198.51.100.20",
+      raw: "198.51.100.20:10450",
+      ip: "198.51.100.20",
+      port: 10450,
+      kind: "ip",
+      nodeId: 2,
+    },
+    linkState: "linked",
+  });
+  const downstream = segment({
+    id: "auto-downstream",
+    forwardId: 202,
+    forwardName: "IX 到日本",
+    entry: {
+      id: "auto-entry-b",
+      forwardId: 202,
+      nodeId: 2,
+      nodeName: "IX 入口",
+      ip: "198.51.100.21",
+      addresses: ["198.51.100.21", "198.51.100.20"],
+      port: 10450,
+      bindIp: "",
+      wildcard: true,
+      protocols: ["tcp", "udp"],
+      tcpSupported: true,
+    },
+    target: {
+      index: 0,
+      count: 1,
+      host: "203.0.113.40",
+      raw: "203.0.113.40:32443",
+      ip: "203.0.113.40",
+      port: 32443,
+      kind: "ip",
+      nodeId: null,
+    },
+    linkState: "terminal",
+  });
+  const data = snapshot(
+    [upstream, downstream],
+    [
+      {
+        upstreamSegmentId: upstream.id,
+        entryId: downstream.entry.id,
+        forwardId: downstream.forwardId,
+        source: "auto",
+      },
+    ],
+  );
+  const layout = buildLinearPath(buildPathModel(data).components[0]);
+
+  assert.ok(layout);
+  const nodes = layout.items.filter((item) => item.kind === "node");
+
+  assert.equal(nodes.length, 3);
+  assert.equal(nodes[1].node.entryId, downstream.entry.id);
+  assert.equal(nodes[1].node.nodeName, downstream.entry.nodeName);
+  assert.equal(nodes[1].node.address, "198.51.100.20:10450");
+  assert.equal(
+    layout.items.filter((item) => item.kind === "segment").length,
+    2,
+  );
+  assert.equal(
+    layout.items.some((item) => item.kind === "manual"),
+    false,
+  );
+
+  const mismatchedEntry = {
+    ...downstream,
+    entry: { ...downstream.entry, addresses: ["198.51.100.21"] },
+  };
+  const mismatchedData = snapshot(
+    [upstream, mismatchedEntry],
+    [
+      {
+        upstreamSegmentId: upstream.id,
+        entryId: mismatchedEntry.entry.id,
+        forwardId: mismatchedEntry.forwardId,
+        source: "auto",
+      },
+    ],
+  );
+
+  assert.equal(
+    buildLinearPath(buildPathModel(mismatchedData).components[0]),
+    null,
+  );
+});
+
+test("linear path stays compact for one hop and labels visible or unresolved endpoints", () => {
+  const paused = segment({
+    id: "paused-visible-hop",
+    forwardId: 203,
+    forwardName: "单跳转发",
+    paused: true,
+    linkState: "terminal",
+  });
+  const visibleLayout = buildLinearPath(
+    buildPathModel(snapshot([paused])).components[0],
+    "visible",
+  );
+
+  assert.ok(visibleLayout);
+  assert.deepEqual(
+    visibleLayout.items.map((item) => item.kind),
+    ["node", "segment", "node"],
+  );
+  const pausedSegment = visibleLayout.items.find(
+    (item) => item.kind === "segment",
+  );
+  const visibleTarget = visibleLayout.items[visibleLayout.items.length - 1];
+
+  assert.equal(pausedSegment?.kind, "segment");
+  if (pausedSegment?.kind === "segment") {
+    assert.equal(pausedSegment.branch.status, "paused");
+    assert.equal(pausedSegment.branch.dashed, true);
+  }
+  assert.equal(visibleTarget?.kind, "node");
+  if (visibleTarget?.kind === "node") {
+    assert.equal(visibleTarget.node.terminalLabel, "可见终点");
+  }
+
+  const unresolved = segment({
+    id: "unresolved-hop",
+    forwardId: 204,
+    forwardName: "未解析规则",
+    linkState: "unresolved",
+  });
+  const unresolvedLayout = buildLinearPath(
+    buildPathModel(snapshot([unresolved])).components[0],
+  );
+  const unresolvedTarget =
+    unresolvedLayout?.items[unresolvedLayout.items.length - 1];
+
+  assert.equal(unresolvedTarget?.kind, "node");
+  if (unresolvedTarget?.kind === "node") {
+    assert.equal(unresolvedTarget.node.terminalLabel, "地址无效");
+  }
+
+  const ambiguous = segment({
+    id: "ambiguous-hop",
+    forwardId: 207,
+    forwardName: "歧义规则",
+    linkState: "ambiguous",
+  });
+  const ambiguousLayout = buildLinearPath(
+    buildPathModel(snapshot([ambiguous])).components[0],
+  );
+  const ambiguousTarget =
+    ambiguousLayout?.items[ambiguousLayout.items.length - 1];
+
+  assert.equal(ambiguousTarget?.kind, "node");
+  if (ambiguousTarget?.kind === "node") {
+    assert.equal(ambiguousTarget.node.terminalLabel, "匹配多个入口");
+  }
+});
+
+test("linear path projection declines shared, branching, and cyclic components", () => {
+  const shared = buildPathModel(mergedSnapshot()).components[0];
+
+  assert.equal(buildLinearPath(shared), null);
+
+  const branch = segment({
+    forwardId: 205,
+    target: {
+      index: 0,
+      count: 2,
+      host: "198.51.100.1",
+      raw: "198.51.100.1:22001",
+      ip: "198.51.100.1",
+      port: 22001,
+      kind: "ip",
+      nodeId: null,
+    },
+  });
+  const branching = buildPathModel(snapshot([branch])).components[0];
+
+  assert.equal(buildLinearPath(branching), null);
+});
+
+test("linear path uses vertical layout for long addresses at any width", () => {
+  const longAddress = segment({
+    forwardId: 206,
+    target: {
+      index: 0,
+      count: 1,
+      host: "2001:db8:1234:5678:9abc:def0:1234:5678",
+      raw: "[2001:db8:1234:5678:9abc:def0:1234:5678]:32443",
+      ip: "2001:db8:1234:5678:9abc:def0:1234:5678",
+      port: 32443,
+      kind: "ip",
+      nodeId: null,
+    },
+  });
+  const layout = buildLinearPath(
+    buildPathModel(snapshot([longAddress])).components[0],
+  );
+
+  assert.ok(layout);
+  assert.equal(layout.wideEligible, false);
+  assert.equal(canRenderLinearPathWide(layout, 1440), false);
+  assert.equal(canRenderLinearPathWide(layout, 375), false);
 });
 
 test("multiple manual links share one downstream group and remain traceable", () => {

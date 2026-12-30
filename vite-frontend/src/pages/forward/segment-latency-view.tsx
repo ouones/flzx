@@ -1,13 +1,24 @@
-import type { SegmentLatencyItem } from "@/pages/forward/segment-latency";
+import type { Forward } from "@/pages/forward/types";
+import type {
+  ForwardLatencyRow,
+  SegmentLatencyItem,
+} from "@/pages/forward/segment-latency";
 import type { SegmentDisplay } from "@/pages/forward/path-view";
 
 import { useMemo } from "react";
-import { RefreshCw } from "lucide-react";
+import { ChevronDown, RefreshCw } from "lucide-react";
 
 import { CountryFlag } from "@/components/country";
 import { useI18n } from "@/i18n";
 import { useNetworkLatency } from "@/pages/forward/network-latency-context";
-import { buildSegmentLatencyItems } from "@/pages/forward/segment-latency";
+import { InlineAddress } from "@/pages/forward/address-flags";
+import { formatInAddress, formatRemoteAddress } from "@/pages/forward/address";
+import {
+  buildForwardLatencyRows,
+  buildSegmentLatencyItems,
+  segmentLatencyTargetAddress,
+} from "@/pages/forward/segment-latency";
+import { copyWithToast } from "@/utils/clipboard";
 
 function SegmentGeoFlag({ code, source }: { code?: string; source?: string }) {
   const { t: tr } = useI18n();
@@ -55,11 +66,20 @@ export function SegmentLatencyControl({
   const { segment, display, result } = item;
   const refreshing = latency?.refreshingIds.has(segment.id) ?? false;
   const error = latency?.refreshErrors[segment.id];
-  const refreshLabel = tr("刷新延迟 {entry} → {target}", {
+  const labelVars = {
     entry: item.entryLabel,
     target: item.targetLabel,
+  };
+  const refreshLabel = tr("刷新延迟 {entry} → {target}", labelVars);
+  const currentStatus = result?.message
+    ? `${display.label}，${result.message}`
+    : display.label;
+  const buttonLabel = tr("{action}，当前状态 {status}", {
+    action: refreshing
+      ? tr("正在刷新延迟 {entry} → {target}", labelVars)
+      : refreshLabel,
+    status: currentStatus,
   });
-  const statusTitle = result?.message || display.label;
 
   return (
     <span
@@ -68,43 +88,50 @@ export function SegmentLatencyControl({
       data-segment-id={segment.id}
       data-testid="segment-latency"
     >
-      <span
-        className={`shrink-0 rounded-md px-1.5 py-0.5 text-[0.7rem] tabular-nums ${latencyBadgeClass(display)}`}
-        data-status={display.status}
-        data-testid="segment-latency-status"
-        title={statusTitle}
-      >
-        {display.label}
-      </span>
       {latency && (
         <button
           aria-busy={refreshing}
-          className={`inline-flex shrink-0 items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[0.7rem] text-default-600 transition-colors hover:bg-default-100 hover:text-foreground disabled:cursor-wait disabled:opacity-60 ${
+          aria-label={buttonLabel}
+          className={`inline-flex min-h-8 min-w-8 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-md px-1.5 py-1 text-[0.7rem] tabular-nums transition-colors hover:brightness-95 active:brightness-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 disabled:cursor-wait disabled:opacity-60 ${latencyBadgeClass(display)} ${
             compact ? "px-1" : ""
           }`}
           data-forward-id={segment.forwardId}
           data-segment-id={segment.id}
           data-testid="segment-latency-refresh"
           disabled={refreshing}
-          title={error || refreshLabel}
           type="button"
           onClick={(event) => {
             event.stopPropagation();
             void latency.refreshSegment(segment.forwardId, segment.id);
           }}
+          onPointerDown={(event) => event.stopPropagation()}
         >
-          <RefreshCw
-            aria-hidden="true"
-            className={`h-3 w-3 ${refreshing ? "animate-spin" : ""}`}
-          />
-          <span>{tr("刷新")}</span>
+          <span
+            className="shrink-0"
+            data-status={display.status}
+            data-testid="segment-latency-status"
+          >
+            {display.label}
+          </span>
+          {refreshing && (
+            <RefreshCw aria-hidden="true" className="h-3 w-3 animate-spin" />
+          )}
         </button>
+      )}
+      {!latency && (
+        <span
+          className={`shrink-0 rounded-md px-1.5 py-0.5 text-[0.7rem] tabular-nums ${latencyBadgeClass(display)}`}
+          data-status={display.status}
+          data-testid="segment-latency-status"
+        >
+          {display.label}
+        </span>
       )}
       {error && (
         <span
-          className="max-w-[10rem] truncate text-[0.7rem] text-danger"
+          aria-live="polite"
+          className="max-w-[10rem] break-words text-[0.7rem] text-danger"
           role="status"
-          title={error}
         >
           {error}
         </span>
@@ -154,9 +181,11 @@ export function ForwardLatencyDetails({ forwardId }: { forwardId: number }) {
                 <span className="font-medium text-foreground">
                   {item.segment.entry.nodeName}
                 </span>
-                <span className="break-all font-mono text-[0.7rem] text-muted-data">
-                  {item.entryAddress}
-                </span>
+                <CopyableForwardLatencyAddress
+                  mode="in"
+                  port={null}
+                  value={item.entryAddress}
+                />
               </div>
               <div className="flex min-w-0 flex-wrap items-center gap-1 text-muted-data">
                 <span aria-hidden="true">→</span>
@@ -164,9 +193,11 @@ export function ForwardLatencyDetails({ forwardId }: { forwardId: number }) {
                   code={item.segment.target.countryCode}
                   source={item.segment.target.countrySource}
                 />
-                <span className="break-all font-mono text-[0.7rem]">
-                  {item.targetLabel}
-                </span>
+                <CopyableForwardLatencyAddress
+                  mode="remote"
+                  port={null}
+                  value={segmentLatencyTargetAddress(item)}
+                />
               </div>
             </div>
             <SegmentLatencyControl compact item={item} />
@@ -177,62 +208,288 @@ export function ForwardLatencyDetails({ forwardId }: { forwardId: number }) {
   );
 }
 
-/** Compact latency rows shared by grouped, compact and table rule lists. */
-export function ForwardLatencySummary({
-  forwardId,
-  variant = "compact",
-}: {
-  forwardId: number;
-  variant?: "compact" | "table";
-}) {
-  const latency = useNetworkLatency();
-  const snapshot = latency?.snapshot ?? null;
-  const items = useMemo(
-    () => (snapshot ? buildSegmentLatencyItems(snapshot, forwardId) : []),
-    [forwardId, snapshot],
-  );
-
-  if (!snapshot || items.length === 0) return null;
-  const table = variant === "table";
+function ResolvedLatencyDetails({ row }: { row: ForwardLatencyRow }) {
+  const { t: tr } = useI18n();
+  const addressCount = new Set(row.items.map((item) => item.targetAddress))
+    .size;
+  const attentionCount = row.items.filter(
+    (item) => item.display.status !== "ok",
+  ).length;
 
   return (
-    <div
-      className={
-        table
-          ? "min-w-[13rem] space-y-1 text-xs"
-          : "mt-1 flex flex-wrap justify-center gap-1"
-      }
-      data-forward-id={forwardId}
-      data-testid="forward-latency-summary"
+    <div role="presentation" onClick={(event) => event.stopPropagation()}>
+      <details className="min-w-0">
+        <summary className="flex cursor-pointer list-none items-center gap-1 rounded-md px-1 py-0.5 text-[0.7rem] text-default-600 hover:bg-default-100">
+          <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0" />
+          {addressCount > 1
+            ? tr("解析地址 {count} 个", { count: addressCount })
+            : tr("分段结果 {count} 条", { count: row.items.length })}
+          {attentionCount > 0 && (
+            <span className="ml-1 text-warning">
+              {tr("{count} 项需关注", { count: attentionCount })}
+            </span>
+          )}
+        </summary>
+        <div className="mt-1 space-y-1 rounded-md border border-divider bg-content1 p-1.5">
+          {row.items.map((item) => (
+            <div
+              key={item.segment.id}
+              className="flex min-w-0 flex-wrap items-center justify-between gap-1"
+            >
+              <SegmentGeoFlag
+                code={item.segment.target.countryCode}
+                source={item.segment.target.countrySource}
+              />
+              <CopyableForwardLatencyAddress
+                mode="remote"
+                port={null}
+                value={segmentLatencyTargetAddress(item)}
+              />
+              <SegmentLatencyControl compact item={item} />
+            </div>
+          ))}
+        </div>
+      </details>
+    </div>
+  );
+}
+
+function CopyableForwardLatencyAddress({
+  value,
+  port,
+  mode,
+  locations,
+}: {
+  value: string;
+  port: number | null;
+  mode: "in" | "remote";
+  locations?: Forward["addressGeo"];
+}) {
+  const { t: tr } = useI18n();
+  const copyText =
+    mode === "in"
+      ? formatInAddress(value, port ?? 0)
+      : formatRemoteAddress(value);
+
+  if (!copyText) {
+    return (
+      <InlineAddress
+        locations={locations}
+        mode={mode}
+        port={port}
+        value={value}
+      />
+    );
+  }
+
+  const label = tr("复制地址 {address}", { address: copyText });
+
+  return (
+    <button
+      aria-label={label}
+      className="inline-flex min-w-0 max-w-full cursor-copy rounded-sm text-left font-[inherit] text-inherit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+      title={label}
+      type="button"
+      onClick={(event) => {
+        event.stopPropagation();
+        void copyWithToast(copyText, tr("已复制地址"));
+      }}
+      onPointerDown={(event) => event.stopPropagation()}
     >
-      {items.map((item) => (
+      <InlineAddress
+        locations={locations}
+        mode={mode}
+        port={port}
+        value={value}
+      />
+    </button>
+  );
+}
+
+function ForwardLatencyEndpointContent({
+  forward,
+  row,
+  inlineLatency = false,
+}: {
+  forward: Forward;
+  row: ForwardLatencyRow;
+  inlineLatency?: boolean;
+}) {
+  const { t: tr } = useI18n();
+
+  return (
+    <>
+      {row.kind === "detail" && (
+        <span className="shrink-0 rounded bg-warning/10 px-1 font-sans text-[0.7rem] text-warning">
+          {tr("分段明细")}
+        </span>
+      )}
+      <CopyableForwardLatencyAddress
+        locations={forward.addressGeo}
+        mode="in"
+        port={null}
+        value={row.entryAddress}
+      />
+      {inlineLatency && row.items.length === 1 && (
+        <SegmentLatencyControl compact item={row.items[0]} />
+      )}
+      <span aria-hidden="true">→</span>
+      <CopyableForwardLatencyAddress
+        locations={forward.addressGeo}
+        mode="remote"
+        port={null}
+        value={row.targetAddress}
+      />
+    </>
+  );
+}
+
+function ForwardLatencyEndpointRows({
+  forward,
+  rows,
+}: {
+  forward: Forward;
+  rows: ForwardLatencyRow[];
+}) {
+  if (rows.length === 0) {
+    return (
+      <div className="min-w-0 font-mono text-muted-data [overflow-wrap:anywhere]">
+        <CopyableForwardLatencyAddress
+          locations={forward.addressGeo}
+          mode="in"
+          port={forward.inPort}
+          value={forward.inIp}
+        />{" "}
+        →{" "}
+        <CopyableForwardLatencyAddress
+          locations={forward.addressGeo}
+          mode="remote"
+          port={null}
+          value={forward.remoteAddr}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-w-0 space-y-1 font-mono text-muted-data [overflow-wrap:anywhere]">
+      {rows.map((row) => (
         <div
-          key={item.segment.id}
-          className={
-            table
-              ? "flex flex-wrap items-center gap-1 rounded-md bg-default-50 px-1.5 py-1"
-              : "inline-flex min-w-0 max-w-full flex-wrap items-center gap-1 rounded-md bg-default-50 px-1.5 py-0.5 text-[0.7rem] text-muted-data"
-          }
-          data-forward-id={forwardId}
-          data-segment-id={item.segment.id}
-          data-testid="forward-latency-segment"
+          key={row.key}
+          className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5"
+          data-testid="forward-latency-endpoint"
         >
-          <SegmentGeoFlag
-            code={item.segment.entry.countryCode}
-            source={item.segment.entry.countrySource}
-          />
-          <span className="min-w-0 break-all font-mono">{item.entryLabel}</span>
-          <span aria-hidden="true">→</span>
-          <SegmentGeoFlag
-            code={item.segment.target.countryCode}
-            source={item.segment.target.countrySource}
-          />
-          <span className="min-w-0 break-all font-mono">
-            {item.targetLabel}
-          </span>
-          <SegmentLatencyControl compact item={item} />
+          <ForwardLatencyEndpointContent forward={forward} row={row} />
         </div>
       ))}
     </div>
+  );
+}
+
+function ForwardLatencyResults({
+  forwardId,
+  rows,
+}: {
+  forwardId: number;
+  rows: ForwardLatencyRow[];
+}) {
+  const { t: tr } = useI18n();
+
+  return (
+    <div
+      className="min-w-[13rem] space-y-1 text-xs"
+      data-forward-id={forwardId}
+      data-testid="forward-latency-summary"
+    >
+      {rows.map((row) => (
+        <div
+          key={row.key}
+          className={
+            row.items.length > 0
+              ? "flex min-h-6 min-w-0 flex-wrap items-center gap-1 rounded-md bg-default-50 px-1.5 py-1"
+              : "min-h-6"
+          }
+          data-forward-id={forwardId}
+          data-segment-id={
+            row.items.length === 1 ? row.items[0].segment.id : undefined
+          }
+          data-testid="forward-latency-segment"
+        >
+          {row.items.length > 1 && <ResolvedLatencyDetails row={row} />}
+          {row.items.length === 1 && (
+            <>
+              {row.kind === "detail" && (
+                <span className="shrink-0 rounded bg-warning/10 px-1 text-[0.7rem] text-warning">
+                  {tr("分段明细")}
+                </span>
+              )}
+              <SegmentLatencyControl compact item={row.items[0]} />
+            </>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Compact endpoint and segment latency rows for grouped rule lists. */
+export function ForwardLatencySummary({ forward }: { forward: Forward }) {
+  const latency = useNetworkLatency();
+  const rows = useMemo(
+    () => buildForwardLatencyRows(forward, latency?.snapshot ?? null),
+    [forward, latency?.snapshot],
+  );
+
+  if (rows.length === 0) {
+    return <ForwardLatencyEndpointRows forward={forward} rows={rows} />;
+  }
+
+  return (
+    <div
+      className="mt-1 flex min-w-0 flex-col items-center gap-1"
+      data-forward-id={forward.id}
+      data-testid="forward-latency-summary"
+    >
+      {rows.map((row) => (
+        <div
+          key={row.key}
+          className="flex min-w-0 max-w-full flex-wrap items-center justify-center gap-1 rounded-md bg-default-50 px-1.5 py-0.5 text-[0.7rem] text-muted-data"
+          data-forward-id={forward.id}
+          data-segment-id={
+            row.items.length === 1 ? row.items[0].segment.id : undefined
+          }
+          data-testid="forward-latency-segment"
+        >
+          <ForwardLatencyEndpointContent
+            inlineLatency
+            forward={forward}
+            row={row}
+          />
+          {row.items.length > 1 && <ResolvedLatencyDetails row={row} />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Address and result cells render one latency group in the same table row. */
+export function ForwardLatencyTableCells({
+  forward,
+  row,
+}: {
+  forward: Forward;
+  row?: ForwardLatencyRow;
+}) {
+  const rows = row ? [row] : [];
+
+  return (
+    <>
+      <td className="max-w-[18rem] px-3 py-2.5 font-mono text-muted-data [overflow-wrap:anywhere]">
+        <ForwardLatencyEndpointRows forward={forward} rows={rows} />
+      </td>
+      <td className="px-3 py-2.5 align-top">
+        <ForwardLatencyResults forwardId={forward.id} rows={rows} />
+      </td>
+    </>
   );
 }

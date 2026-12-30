@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { Forward } from "@/pages/forward/types";
 import type { PortLinkMarkerInfo } from "@/pages/forward/port-link";
+import type { ForwardPathImpact } from "@/pages/forward/path-view";
 
 import { useEffect, useState } from "react";
 
@@ -53,6 +54,7 @@ export interface ForwardActionSheetProps {
   onMarkPortLink?: (forward: Forward) => void;
   portLinks?: PortLinkMarkerInfo[];
   onUnmarkPortLink?: (marker: PortLinkMarkerInfo) => void;
+  pathImpact?: ForwardPathImpact;
 }
 
 /** Detail drawer and per-rule action sheet for a single forward rule. */
@@ -71,6 +73,7 @@ export function ForwardActionSheet({
   onMarkPortLink,
   portLinks = [],
   onUnmarkPortLink,
+  pathImpact,
 }: ForwardActionSheetProps) {
   const [pendingTarget, setPendingTarget] = useState<string | null>(null);
 
@@ -85,6 +88,11 @@ export function ForwardActionSheet({
     targetIxStates && targetIxStates.length > 0
       ? targetIxStates
       : configuredTargets.map((target) => ({ target, ixEntry: false }));
+  const showPathImpact = Boolean(
+    pathImpact?.entries.length &&
+      (pathImpact.scope === "visible" ||
+        pathImpact.entries.some((item) => item.upstreamEntries.length > 0)),
+  );
   const toggleIxEntry = async (target: string, ixEntry: boolean) => {
     if (!forward || !onToggleIxEntry || pendingTarget) return;
     setPendingTarget(target);
@@ -259,6 +267,52 @@ export function ForwardActionSheet({
     >
       {forward && (
         <div className="space-y-2 text-sm">
+          {showPathImpact && pathImpact && (
+            <div
+              className="space-y-2 rounded-lg border border-warning/40 bg-warning/5 p-2 text-xs"
+              data-testid="forward-action-impact"
+            >
+              <div className="font-medium">
+                {pathImpact.scope === "visible" ? "可见影响范围" : "影响范围"}
+              </div>
+              {pathImpact.scope === "visible" && (
+                <p className="text-muted-data">
+                  仅列出当前账号可见的规则；未列出的上游可能不可见。
+                </p>
+              )}
+              {pathImpact.entries.map(({ entry, upstreamEntries }) => (
+                <div key={entry.entryId} className="space-y-1">
+                  <div className="font-medium">
+                    {entry.nodeName} · {entry.address}
+                  </div>
+                  {upstreamEntries.length > 0 ? (
+                    <>
+                      <div className="text-muted-data">
+                        {pathImpact.scope === "visible"
+                          ? "可见上游入口"
+                          : "上游入口"}
+                        ：{upstreamEntries.length}
+                      </div>
+                      <ul className="space-y-0.5 pl-2 text-muted-data">
+                        {upstreamEntries.map((item) => (
+                          <li key={item.entryId} className="truncate">
+                            {item.nodeName} · {item.address} ·{" "}
+                            {item.forwardName}
+                          </li>
+                        ))}
+                      </ul>
+                    </>
+                  ) : (
+                    <div className="text-muted-data">
+                      {pathImpact.scope === "visible"
+                        ? "当前账号可见范围内未发现上游入口"
+                        : "未发现上游入口"}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
           {rows.map(([k, v]) => (
             <div key={k} className="flex justify-between gap-3">
               <span className="shrink-0 text-muted-data">{k}</span>

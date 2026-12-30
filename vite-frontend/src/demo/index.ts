@@ -193,8 +193,52 @@ interface DemoPortLink {
   upstreamTarget: string;
 }
 
-let demoPortLinks: DemoPortLink[] = [];
-let demoNextPortLinkId = 9001;
+const demoExampleLatencyByForwardId: Record<number, number> = {
+  7: 35,
+  8: 48,
+  9: 83,
+  10: 42,
+  11: 57,
+  12: 76,
+};
+// Preview-only paths have synthetic entries, so they should not add mapped servers.
+const demoExampleForwardIds = new Set([7, 8, 9, 10, 11, 12]);
+const demoExampleEntryNames: Record<number, string> = {
+  7: "杭州入口",
+  8: "香港下游入口",
+  9: "日本入口",
+  10: "共享下游入口 A",
+  11: "共享下游入口 B",
+  12: "东京共享下游入口",
+};
+
+let demoPortLinks: DemoPortLink[] = [
+  {
+    id: 9001,
+    upstreamForwardId: 7,
+    upstreamTargetIndex: 0,
+    downstreamEntryId: "f8-n0-p32443",
+    downstreamForwardId: 8,
+    upstreamTarget: "198.51.100.20:10450",
+  },
+  {
+    id: 9002,
+    upstreamForwardId: 10,
+    upstreamTargetIndex: 0,
+    downstreamEntryId: "f12-n0-p36443",
+    downstreamForwardId: 12,
+    upstreamTarget: "203.0.113.11:36000",
+  },
+  {
+    id: 9003,
+    upstreamForwardId: 11,
+    upstreamTargetIndex: 0,
+    downstreamEntryId: "f12-n0-p36443",
+    downstreamForwardId: 12,
+    upstreamTarget: "203.0.113.12:36000",
+  },
+];
+let demoNextPortLinkId = 9004;
 
 interface DemoForwardTargetLabel {
   forwardId: number;
@@ -202,7 +246,9 @@ interface DemoForwardTargetLabel {
   port: number;
 }
 
-let demoForwardTargetLabels: DemoForwardTargetLabel[] = [];
+let demoForwardTargetLabels: DemoForwardTargetLabel[] = [
+  { forwardId: 7, host: "198.51.100.20", port: 10450 },
+];
 
 function normalizeDemoTarget(
   raw: string,
@@ -249,6 +295,18 @@ function formatDemoTargetHostPort(host: string, port: number): string {
   return host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`;
 }
 
+function demoLatencyMs(segmentId: string, forwardId: number): number {
+  const exampleLatency = demoExampleLatencyByForwardId[forwardId];
+
+  if (exampleLatency !== undefined) return exampleLatency;
+
+  let hash = 0;
+
+  for (const ch of segmentId) hash = (hash * 31 + ch.charCodeAt(0)) % 10000;
+
+  return 18 + (hash % 65);
+}
+
 function buildDemoNetworkSnapshot(book: Record<string, Entry[]>) {
   const forwards = (book["forward/list"]?.[0]?.res.data ?? []) as Array<{
     id: number;
@@ -269,6 +327,7 @@ function buildDemoNetworkSnapshot(book: Record<string, Entry[]>) {
   const tunnels = (book["tunnel/list"]?.[0]?.res.data ?? []) as Array<{
     id: number;
     name?: string;
+    status?: number;
     inNodeId?: Array<{ nodeId: number }>;
   }>;
   const nodes = (book["node/list"]?.[0]?.res.data ?? []) as Array<{
@@ -290,6 +349,7 @@ function buildDemoNetworkSnapshot(book: Record<string, Entry[]>) {
     entryNodesByTunnel.set(tunnel.id, ids);
   }
   const nodeById = new Map(nodes.map((node) => [node.id, node]));
+  const tunnelById = new Map(tunnels.map((tunnel) => [tunnel.id, tunnel]));
   const entryNodeIds = new Set<number>();
 
   for (const forward of visibleForwards) {
@@ -301,7 +361,10 @@ function buildDemoNetworkSnapshot(book: Record<string, Entry[]>) {
   // nodes that are not an entry of any visible rule.
   const visibleNodeIds = new Set(nodes.map((node) => node.id));
   const segments = visibleForwards.map((forward) => {
-    const entryNodeIDs = entryNodesByTunnel.get(forward.tunnelId) || [];
+    const tunnel = tunnelById.get(forward.tunnelId);
+    const entryNodeIDs = demoExampleForwardIds.has(forward.id)
+      ? [0]
+      : entryNodesByTunnel.get(forward.tunnelId) || [];
     const nodeId = entryNodeIDs[0] ?? 0;
     const node = nodeById.get(nodeId);
     const port = forward.inPort ?? 0;
@@ -344,7 +407,10 @@ function buildDemoNetworkSnapshot(book: Record<string, Entry[]>) {
           id: `f${forward.id}-n${entryNodeId}-p${entryPort}`,
           forwardId: forward.id,
           nodeId: entryNodeId,
-          nodeName: entryNode?.name || `node_${entryNodeId}`,
+          nodeName:
+            demoExampleEntryNames[forward.id] ||
+            entryNode?.name ||
+            `node_${entryNodeId}`,
           ip,
           addresses: ip ? [ip] : [],
           port: entryPort,
@@ -368,12 +434,16 @@ function buildDemoNetworkSnapshot(book: Record<string, Entry[]>) {
       tunnelName: forward.tunnelName || "",
       strategy: forward.strategy || "round",
       status: forward.status ?? 1,
-      paused: (forward.status ?? 1) !== 1,
+      paused:
+        (forward.status ?? 1) !== 1 || Boolean(tunnel && tunnel.status !== 1),
       entry: {
         id: entryId,
         forwardId: forward.id,
         nodeId,
-        nodeName: entryNode?.name || `node_${nodeId}`,
+        nodeName:
+          demoExampleEntryNames[forward.id] ||
+          entryNode?.name ||
+          `node_${nodeId}`,
         ip: entryIp,
         addresses: entryIp ? [entryIp] : [],
         port,
@@ -388,9 +458,9 @@ function buildDemoNetworkSnapshot(book: Record<string, Entry[]>) {
       target: {
         index: 0,
         count: 1,
-        host,
+        host: demoExampleForwardIds.has(forward.id) ? "" : host,
         raw: rawTarget,
-        ip: host,
+        ip: demoExampleForwardIds.has(forward.id) ? "" : host,
         port: targetPort,
         kind: "ip",
         nodeId:
@@ -482,10 +552,35 @@ function buildDemoNetworkSnapshot(book: Record<string, Entry[]>) {
       countryCode: node.countryCode,
       countrySource: node.countrySource,
     }));
-  const results: Record<string, { status: string; latencyMs: null }> = {};
+  const results: Record<string, { status: string; latencyMs: number | null }> =
+    {};
 
   for (const segment of linkedSegments) {
-    results[segment.id] = { status: "untested", latencyMs: null };
+    const entryNode = nodeById.get(segment.entry.nodeId);
+    const targetNode =
+      segment.target.nodeId == null
+        ? undefined
+        : nodeById.get(segment.target.nodeId);
+    const offline =
+      (segment.entry.nodeId !== 0 && entryNode?.status !== 1) ||
+      (segment.target.nodeId != null && targetNode?.status !== 1);
+    const hasProbeTarget =
+      segment.target.port > 0 &&
+      (Boolean(segment.target.ip) ||
+        demoExampleForwardIds.has(segment.forwardId));
+
+    results[segment.id] = segment.paused
+      ? { status: "paused", latencyMs: null }
+      : offline
+        ? { status: "offline", latencyMs: null }
+        : !segment.tcpSupported
+          ? { status: "unsupported", latencyMs: null }
+          : !hasProbeTarget
+            ? { status: "untested", latencyMs: null }
+            : {
+                status: "ok",
+                latencyMs: demoLatencyMs(segment.id, segment.forwardId),
+              };
   }
   const externalByKey = new Map<
     string,
@@ -500,6 +595,8 @@ function buildDemoNetworkSnapshot(book: Record<string, Entry[]>) {
   >();
 
   for (const segment of linkedSegments) {
+    if (demoExampleForwardIds.has(segment.forwardId)) continue;
+
     const target = segment.target as {
       nodeId?: number | null;
       host?: string;
@@ -717,6 +814,7 @@ async function answer(config: InternalAxiosRequestConfig) {
     ) as
       | {
           id: string;
+          forwardId: number;
           paused: boolean;
           tcpSupported: boolean;
           entry: { nodeId: number };
@@ -737,18 +835,18 @@ async function answer(config: InternalAxiosRequestConfig) {
           ) as { status?: number } | undefined)
         : undefined;
     const offline =
-      entryNode?.status !== 1 ||
+      (segment.entry.nodeId !== 0 && entryNode?.status !== 1) ||
       (segment.target.nodeId != null && targetNode?.status !== 1);
-    let hash = 0;
-
-    for (const ch of segment.id) hash = (hash * 31 + ch.charCodeAt(0)) % 10000;
     const result = segment.paused
       ? { status: "paused", latencyMs: null }
       : !segment.tcpSupported
         ? { status: "unsupported", latencyMs: null }
         : offline
           ? { status: "offline", latencyMs: null }
-          : { status: "ok", latencyMs: 18 + (hash % 65) };
+          : {
+              status: "ok",
+              latencyMs: demoLatencyMs(segment.id, segment.forwardId),
+            };
 
     return {
       code: 0,

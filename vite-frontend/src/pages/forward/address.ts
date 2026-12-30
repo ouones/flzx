@@ -95,6 +95,13 @@ export const targetIdentityKey = (raw: string): string => {
     : normalizedHost;
 };
 
+/** Normalize one configured entry address while keeping its actual port in the identity. */
+export const entryIdentityKey = (raw: string, defaultPort: number): string => {
+  const formatted = formatInAddress(raw, defaultPort);
+
+  return formatted ? targetIdentityKey(formatted) : "";
+};
+
 /** Split configured targets exactly like the backend snapshot builder. */
 export const splitForwardTargets = (value: string): string[] => {
   return value
