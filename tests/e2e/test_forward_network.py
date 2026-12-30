@@ -242,28 +242,29 @@ def test_desktop_full_path_shared_rule_impact_and_actions(page: Page, frontend_u
     view = page.get_by_test_id("network-path-view")
     expect(view).to_contain_text("完整路径")
     expect(view).to_contain_text("3 条规则")
-    expect(view.get_by_test_id("network-path-stage")).to_have_text(["入口", "落地"])
-    cards = page.get_by_test_id("network-rule-card")
-    expect(cards).to_have_count(3)
+    merged = view.get_by_test_id("network-merged-path")
+    expect(merged).to_be_visible()
+    expect(merged.get_by_test_id("network-merge-source")).to_have_count(2)
+    expect(merged.get_by_test_id("network-path-node")).to_have_count(4)
     expect(view).to_contain_text("42 ms")
     expect(view).to_contain_text("48 ms")
     expect(view).to_contain_text("82 ms")
-    expect(cards.filter(has_text="JP -> US shared")).to_have_count(1)
-    # Desktop lays out levels left to right.
-    hk_box = cards.filter(has_text="HK A -> JP").bounding_box()
-    shared_box = cards.filter(has_text="JP -> US shared").bounding_box()
+    expect(merged.get_by_role("button", name="打开规则 JP -> US shared")).to_have_count(1)
+    # Desktop lays out the shared downstream to the right of the two sources.
+    hk_box = merged.get_by_test_id("network-path-node").filter(has_text="HK-01").bounding_box()
+    shared_box = merged.get_by_test_id("network-path-node").filter(has_text="JP-01").bounding_box()
     assert hk_box and shared_box and shared_box["x"] > hk_box["x"] + 40
 
-    shared_card = cards.filter(has_text="JP -> US shared")
-    shared_card.get_by_role("button", name="追踪入口 JP-01 198.51.100.8:22001").click()
-    impact = shared_card.get_by_test_id("network-impact-panel")
+    shared_node = merged.get_by_test_id("network-path-node").filter(has_text="JP-01")
+    shared_node.get_by_role("button", name="追踪路径 JP-01 198.51.100.8:22001").click()
+    impact = merged.get_by_test_id("network-impact-panel")
     expect(impact).to_be_visible()
     expect(impact).to_contain_text("2 条上游入口")
     expect(impact).to_contain_text("HK-01")
     expect(impact).to_contain_text("HK-02")
 
     # Open the original rule detail/action sheet from the tree.
-    shared_card.get_by_role("button", name="打开规则 JP -> US shared").click()
+    merged.get_by_role("button", name="打开规则 JP -> US shared").click()
     expect(page.get_by_text("诊断", exact=True)).to_be_visible()
     expect(page.get_by_text("编辑", exact=True)).to_be_visible()
     page.keyboard.press("Escape")
@@ -273,12 +274,13 @@ def test_mobile_full_path_stacks_vertical_and_stays_readable(page: Page, fronten
     page.set_viewport_size({"width": 390, "height": 844})
     open_forward(page, frontend_url, merged_snapshot())
     view = page.get_by_test_id("network-path-view")
-    expect(view.get_by_test_id("network-path-stage")).to_have_text(["入口", "落地"])
+    merged = view.get_by_test_id("network-merged-path")
+    expect(merged).to_be_visible()
+    expect(merged.get_by_test_id("network-merge-source")).to_have_count(2)
     expect(view).to_contain_text("42 ms")
     expect(view).to_contain_text("82 ms")
-    cards = page.get_by_test_id("network-rule-card")
-    hk_box = cards.filter(has_text="HK A -> JP").bounding_box()
-    shared_box = cards.filter(has_text="JP -> US shared").bounding_box()
+    hk_box = merged.get_by_test_id("network-path-node").filter(has_text="HK-01").bounding_box()
+    shared_box = merged.get_by_test_id("network-path-node").filter(has_text="JP-01").bounding_box()
     assert hk_box and shared_box and shared_box["y"] > hk_box["y"] + 40
     overflow = page.evaluate(
         "() => document.documentElement.scrollWidth - document.documentElement.clientWidth"

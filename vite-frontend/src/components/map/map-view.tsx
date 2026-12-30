@@ -11,7 +11,7 @@ import {
 } from "./map-marker-layout.ts";
 import MapMarkersLayer from "./map-markers-layer.tsx";
 import MapRouteBadges from "./map-route-badges.tsx";
-import MapRoutesLayer from "./map-routes-layer.tsx";
+import MapRoutesLayer, { RouteTooltip } from "./map-routes-layer.tsx";
 import MapSidePanel from "./map-side-panel.tsx";
 import { mapKeyboardAction } from "./map-keyboard.ts";
 import { buildMapRoutes } from "./map-route-geometry.ts";
@@ -55,6 +55,7 @@ export default function MapView({
     useMapViewport();
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
   const [resetToken, setResetToken] = useState(0);
+  const [hoveredRouteKey, setHoveredRouteKey] = useState<string | null>(null);
   const markerLayout = useMemo(() => computeMapMarkerLayout(model), [model]);
   const relatedMarkerKeys = useMemo(
     () => relatedMapMarkerKeys(model, selection),
@@ -75,6 +76,16 @@ export default function MapView({
         : buildMapRoutes(model, { lines: visibleLines }),
     [model, visibleLines],
   );
+
+  useEffect(() => {
+    setHoveredRouteKey(null);
+  }, [selection, showAllRoutes]);
+  const hoveredRoute = hoveredRouteKey
+    ? routeGeometry.find((route) => route.key === hoveredRouteKey)
+    : undefined;
+  const hoveredLine = hoveredRoute
+    ? model.lines.find((line) => line.key === hoveredRoute.key)
+    : undefined;
   const fullReset = useCallback(() => {
     reset();
     setResetToken((value) => value + 1);
@@ -217,10 +228,12 @@ export default function MapView({
           >
             <MapBaseLayer />
             <MapRoutesLayer
+              hoveredKey={hoveredRouteKey}
               model={model}
               routes={routeGeometry}
               selection={selection}
               showAllRoutes={showAllRoutes}
+              onHoverKeyChange={setHoveredRouteKey}
               onSelectionChange={onSelectionChange}
             />
           </svg>
@@ -244,6 +257,21 @@ export default function MapView({
             zoom={view.zoom}
             onSelectionChange={select}
           />
+          {hoveredRoute && hoveredLine && (
+            <svg
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-40 h-full w-full overflow-visible"
+              data-map-layer="route-tooltip"
+              preserveAspectRatio="none"
+              viewBox="0 0 1000 480"
+            >
+              <RouteTooltip
+                line={hoveredLine}
+                route={hoveredRoute}
+                selection={selection}
+              />
+            </svg>
+          )}
         </div>
         <div className="pointer-events-none absolute bottom-2 left-3 z-10 text-[0.65rem] text-muted-data">
           {t("点击地区圆点或线路筛选")}
