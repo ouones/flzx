@@ -9,7 +9,7 @@
 | `/api/v1/public/config/get` | `{"name":"app_name"}`，只能读取公开键 |
 | `/api/v1/config/update` | 字符串到字符串的映射，只发送本次要修改的键 |
 | `/api/v1/config/update-single` | `{"name":"app_name","value":"FLZX"}` |
-| `/api/v1/flow/statistics` | `{}` 返回全局 24 小时真实流量；`{"scope":"node","id":1}`/`"tunnel"`/`"forward"` 返回该对象 24 小时历史趋势 |
+| `/api/v1/flow/statistics` | 空请求体或 `{}` 返回全局 24 小时真实流量；`{"scope":"node","id":1}`/`"tunnel"`/`"forward"` 返回该对象 24 小时历史趋势。非空请求体必须为有效 JSON，否则返回请求参数错误 |
 
 更新示例：
 

@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"errors"
+	"io"
 	"log"
 	"net/http"
 	"time"
@@ -18,7 +20,6 @@ type statisticsFlowPoint struct {
 	Flow      int64  `json:"flow"`
 	InFlow    int64  `json:"inFlow"`
 	OutFlow   int64  `json:"outFlow"`
-	TotalFlow int64  `json:"totalFlow"`
 	Time      string `json:"time"`
 	Timestamp int64  `json:"timestamp"`
 }
@@ -88,7 +89,10 @@ func (h *Handler) flowStatistics(w http.ResponseWriter, r *http.Request) {
 	}
 	var req trafficStatisticsRequest
 	if r.Body != nil {
-		_ = decodeJSON(r.Body, &req)
+		if err := decodeJSON(r.Body, &req); err != nil && !errors.Is(err, io.EOF) {
+			response.WriteJSON(w, response.ErrDefault("请求参数错误"))
+			return
+		}
 	}
 	scope := req.Scope
 	if scope == "" {

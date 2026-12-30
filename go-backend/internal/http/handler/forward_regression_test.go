@@ -110,6 +110,10 @@ func TestDisabledTunnelBlocksCreateUpdateRedeployAndPauses(t *testing.T) {
 	if res.Code != 0 {
 		t.Fatalf("disable tunnel: %+v", res)
 	}
+	f, err := a.h.getForwardRecord(31)
+	if err != nil || f.Status != 0 || f.PauseReason != model.ForwardPauseReasonDisabled {
+		t.Fatalf("disabled tunnel did not pause existing forward: %+v %v", f, err)
+	}
 	if res := postJSON(t, router, token, "/api/v1/forward/create", map[string]any{"name": "new", "tunnelId": 10, "remoteAddr": "192.0.2.9:80", "inPort": 30002}); res.Code == 0 {
 		t.Fatal("create succeeded on disabled tunnel")
 	}
@@ -122,6 +126,23 @@ func TestDisabledTunnelBlocksCreateUpdateRedeployAndPauses(t *testing.T) {
 	endpoints, _, err := a.h.realmNodeEndpoints(1, realmRenderOptions{})
 	if err != nil || len(endpoints) != 0 {
 		t.Fatalf("disabled tunnel rendered: %+v %v", endpoints, err)
+	}
+	if res := postJSON(t, router, token, "/api/v1/tunnel/update", map[string]any{
+		"id": 10, "name": "line", "status": 1,
+		"inNodeId": []map[string]any{{"nodeId": 1, "strategy": "round"}},
+	}); res.Code != 0 {
+		t.Fatalf("enable tunnel: %+v", res)
+	}
+	f, err = a.h.getForwardRecord(31)
+	if err != nil || f.Status != 0 || f.PauseReason != model.ForwardPauseReasonDisabled {
+		t.Fatalf("enabling tunnel resumed forward without admin action: %+v %v", f, err)
+	}
+	if res := postJSON(t, router, token, "/api/v1/forward/resume", map[string]any{"id": 31}); res.Code != 0 {
+		t.Fatalf("manual resume after enabling tunnel: %+v", res)
+	}
+	f, err = a.h.getForwardRecord(31)
+	if err != nil || f.Status != 1 || f.PauseReason != model.ForwardPauseReasonNone {
+		t.Fatalf("manual resume did not restore forward: %+v %v", f, err)
 	}
 }
 

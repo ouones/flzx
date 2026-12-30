@@ -68,7 +68,6 @@ export interface StatisticsFlowApiItem {
   flow: number;
   inFlow?: number;
   outFlow?: number;
-  totalFlow?: number;
   time: string;
   timestamp?: number;
   [key: string]: unknown;
