@@ -92,10 +92,6 @@ func (f *networkDomainFixture) linkEntry(snapshot network.Snapshot, forwardID in
 func newNetworkDomainFixture(t *testing.T) *networkDomainFixture {
 	t.Helper()
 	t.Setenv("FLZX_GEO_DB_PATH", filepath.Join(t.TempDir(), "missing.mmdb"))
-	prevDisable := DisableSafeRemoteAddrCheckForTesting
-	DisableSafeRemoteAddrCheckForTesting = false
-	t.Cleanup(func() { DisableSafeRemoteAddrCheckForTesting = prevDisable })
-
 	router, h, r, secret := setupUsersTestRouter(t)
 	h.wsServer = nil
 	now := time.Now().UnixMilli()

@@ -1,8 +1,6 @@
 package handler
 
 import (
-	"net/netip"
-	"strconv"
 	"strings"
 
 	"go-backend/internal/network"
@@ -26,33 +24,4 @@ func forwardTargets(remoteAddr string) ([]string, error) {
 		return nil, err
 	}
 	return strings.Split(normalized, ","), nil
-}
-
-func parseForwardTarget(raw string) (string, int, string, error) {
-	parsed, err := network.ParseTargetAddress(raw)
-	if err != nil {
-		return "", 0, "", err
-	}
-	return parsed.Host, parsed.Port, parsed.Normalized, nil
-}
-
-// normalizeForwardTargetHost keeps IPv4/IPv6 hosts canonical and falls back to
-// a trimmed literal for legacy invalid rows.
-func normalizeForwardTargetHost(host string) string {
-	host = strings.Trim(strings.TrimSpace(host), "[]")
-	if addr, err := netip.ParseAddr(host); err == nil {
-		return addr.Unmap().String()
-	}
-	return strings.ToLower(host)
-}
-
-func formatForwardHostPort(host string, port int) string {
-	host = normalizeForwardTargetHost(host)
-	if host == "" {
-		return ""
-	}
-	if strings.Contains(host, ":") {
-		return "[" + host + "]:" + strconv.Itoa(port)
-	}
-	return host + ":" + strconv.Itoa(port)
 }

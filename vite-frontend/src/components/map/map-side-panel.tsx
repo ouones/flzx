@@ -92,7 +92,6 @@ function MapSidePanel({
 }: MapSidePanelProps) {
   const { t } = useI18n();
   const navigate = useNavigate();
-  const canOpenServerPage = true;
   const [regionGroupOpen, setRegionGroupOpen] = useState(true);
   const regionViews = useMemo(() => globeRegionViews(model), [model]);
   const selectedRegionCode =
@@ -280,21 +279,19 @@ function MapSidePanel({
           )}
         </span>
       </button>
-      {canOpenServerPage && (
-        <button
-          aria-label={t("打开服务器 {name}", { name: server.name })}
-          className="shrink-0 rounded-md px-1.5 py-1 text-[0.62rem] text-primary transition-colors hover:bg-default-100"
-          data-globe-open-server={server.id}
-          data-testid="globe-open-server"
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation();
-            openServerPage(server.id);
-          }}
-        >
-          {t("打开服务器")}
-        </button>
-      )}
+      <button
+        aria-label={t("打开服务器 {name}", { name: server.name })}
+        className="shrink-0 rounded-md px-1.5 py-1 text-[0.62rem] text-primary transition-colors hover:bg-default-100"
+        data-globe-open-server={server.id}
+        data-testid="globe-open-server"
+        type="button"
+        onClick={(event) => {
+          event.stopPropagation();
+          openServerPage(server.id);
+        }}
+      >
+        {t("打开服务器")}
+      </button>
     </div>
   );
 
@@ -680,20 +677,18 @@ function MapSidePanel({
                 {t("返回地区")} {selectedRegionOfServer?.name}
               </button>
             )}
-            {canOpenServerPage && (
-              <button
-                aria-label={t("打开服务器 {name}", {
-                  name: selectedServer.name,
-                })}
-                className="rounded-md border border-primary/40 px-2 py-1 text-[0.7rem] text-primary transition-colors hover:bg-primary/5"
-                data-globe-open-server={selectedServer.id}
-                data-testid="globe-server-open"
-                type="button"
-                onClick={() => openServerPage(selectedServer.id)}
-              >
-                {t("打开服务器")}
-              </button>
-            )}
+            <button
+              aria-label={t("打开服务器 {name}", {
+                name: selectedServer.name,
+              })}
+              className="rounded-md border border-primary/40 px-2 py-1 text-[0.7rem] text-primary transition-colors hover:bg-primary/5"
+              data-globe-open-server={selectedServer.id}
+              data-testid="globe-server-open"
+              type="button"
+              onClick={() => openServerPage(selectedServer.id)}
+            >
+              {t("打开服务器")}
+            </button>
           </div>
         </div>
       )}
@@ -910,23 +905,21 @@ function MapSidePanel({
                             {t("原因")}：{memberReasonText(member)}
                           </span>
                           <span className="flex shrink-0 items-center gap-1">
-                            {canOpenServerPage && (
-                              <button
-                                aria-label={t("打开服务器 {name}", {
-                                  name: serverName(member.sourceServerId),
-                                })}
-                                className="rounded px-1.5 py-0.5 text-[0.62rem] text-primary hover:bg-default-100"
-                                data-globe-open-server={member.sourceServerId}
-                                data-testid="globe-open-server"
-                                type="button"
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  openServerPage(member.sourceServerId);
-                                }}
-                              >
-                                {t("打开服务器")}
-                              </button>
-                            )}
+                            <button
+                              aria-label={t("打开服务器 {name}", {
+                                name: serverName(member.sourceServerId),
+                              })}
+                              className="rounded px-1.5 py-0.5 text-[0.62rem] text-primary hover:bg-default-100"
+                              data-globe-open-server={member.sourceServerId}
+                              data-testid="globe-open-server"
+                              type="button"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                openServerPage(member.sourceServerId);
+                              }}
+                            >
+                              {t("打开服务器")}
+                            </button>
                             <button
                               aria-label={t("打开规则 {name}", {
                                 name: member.forwardName,

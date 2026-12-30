@@ -16,7 +16,6 @@ import {
 import {
   externalHostCount,
   externalHostGroups,
-  externalHostSummaries,
   regionDetailNodes,
 } from "./map-detail.ts";
 import { formatMapRouteBadge } from "./map-status.ts";
@@ -306,7 +305,7 @@ test("external node refs with multiple ports count once and disappear after the 
   );
 });
 
-test("external host summaries dedupe by external IP while keeping each port", () => {
+test("external host groups dedupe by external IP while keeping each port", () => {
   const model = buildGlobeModel({
     servers,
     segments: [
@@ -326,15 +325,6 @@ test("external host summaries dedupe by external IP while keeping each port", ()
       }),
     ],
   });
-  const summaries = externalHostSummaries(model.externalNodes);
-
-  assert.equal(summaries.length, 1);
-  assert.equal(summaries[0].host, "198.51.100.10");
-  assert.deepEqual(summaries[0].ips, ["198.51.100.10"]);
-  assert.deepEqual(summaries[0].endpoints, [
-    { ip: "198.51.100.10", ports: [20001, 20003] },
-  ]);
-
   const groups = externalHostGroups(model.externalNodes);
 
   assert.equal(groups.length, 1);

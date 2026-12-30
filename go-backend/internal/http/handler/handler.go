@@ -926,16 +926,10 @@ func decodeJSONWithLimit(body io.ReadCloser, out interface{}, maxBytes int64) er
 }
 
 func decodeJSONWithOptions(body io.ReadCloser, out interface{}, maxBytes int64, useNumber bool) error {
-	return decodeJSONBody(body, out, maxBytes, useNumber, true)
+	return decodeJSONBody(body, out, maxBytes, useNumber)
 }
 
-// decodeJSONLenient ignores removed legacy billing/quota fields that older
-// clients may still send to user and tunnel-grant mutations.
-func decodeJSONLenient(body io.ReadCloser, out interface{}) error {
-	return decodeJSONBody(body, out, defaultMaxJSONBodyBytes, false, false)
-}
-
-func decodeJSONBody(body io.ReadCloser, out interface{}, maxBytes int64, useNumber, strict bool) error {
+func decodeJSONBody(body io.ReadCloser, out interface{}, maxBytes int64, useNumber bool) error {
 	if body == nil {
 		return io.EOF
 	}
@@ -951,9 +945,7 @@ func decodeJSONBody(body io.ReadCloser, out interface{}, maxBytes int64, useNumb
 		return errRequestBodyTooLarge
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
-	if strict {
-		decoder.DisallowUnknownFields()
-	}
+	decoder.DisallowUnknownFields()
 	if useNumber {
 		decoder.UseNumber()
 	}

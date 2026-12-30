@@ -24,7 +24,7 @@
 | 演示构建 | `VITE_DEMO=true VITE_BASE=/flzx/demo/ pnpm exec vite build --outDir dist-demo` | 通过（约 1.2s），验证后删除 `dist-demo` |
 | 演示浏览器检查 | `node scripts/demo/check.mjs dist-demo` | **未运行**（禁止本地浏览器；需远程浏览器或人工验收；脚本已做 `node --check` 语法检查与选择器对照） |
 | 文档构建 | `(cd doc && npm run build)` | 通过（VitePress 约 4.8s） |
-| 隔离 Realm 转发验收 | `REALM=... tests/acceptance/run_panel_billing.sh` | **未运行**（环境缺少经校验的 Realm 2.9.6 二进制；无 netns 实测；脚本仍引用旧多用户/计费场景，见“未验证与已知风险”） |
+| 隔离 Realm 转发验收 | 当前无个人版验收脚本 | **未验证**（旧版 Realm/计费脚本已归档；个人版真实转发与计量尚无可运行的隔离验收入口） |
 | Playwright E2E | `tests/e2e/*.py` | **未运行**（禁止本地浏览器；旧 PR #32 历史用例仍含已移除的多用户/菱形/避让断言，不作为本版通过记录） |
 | 手机真机 | iPhone 等真机 | **未验证**（本环境无真机） |
 
@@ -46,7 +46,7 @@
 
 - **手机真机未验证**：没有 iPhone 等真机，无“同一版本仅 SG / 加入 MY / 增删 SG 外部节点”三组数据的真机默认、选中、双指放大、拖动、复位对照；无法确认光点、线路端点、点按位置与真实底图一致。布局单测和合成手势不能替代真机结论，地图验收本版不宣告通过。
 - **远程浏览器未运行**：未做明暗主题、键盘、窄屏、三点选与浮卡、宽/窄屏截图目视；`scripts/demo/check.mjs` 未运行。
-- **隔离 Realm 未运行**：环境缺少经 SHA-256 校验的 Realm 2.9.6 二进制（见 `tests/acceptance/README.md`），且 `tests/acceptance/panel_billing.py` 仍包含已移除的多用户 `user/create`、套餐、倍率、配额和 `rawInFlow` 断言，需在具备 realm/netns 的环境按当前单管理员/纯 IP/真实流量场景更新后复跑；本报告不把历史 `tests/acceptance/results/*.json` 计为本版实测。
+- **隔离 Realm 未运行**：环境缺少经 SHA-256 校验的 Realm 2.9.6 二进制（见 `tests/acceptance/README.md`）。旧版多用户/计费脚本已移到 `tests/acceptance/history/`，不兼容个人版接口；当前没有覆盖单管理员、纯 IP、真实流量的隔离验收脚本。本报告不把历史 `tests/acceptance/results/*.json` 计为本版实测。
 - **旧 E2E 用例陈旧**：`tests/e2e` 中 `test_user_permissions.py`、`test_map_markers_26.py`、`test_pacific_map*.py` 等仍按 PR #32 时代的四页地图、双标记/避让、普通用户与角色断言编写；保留为历史对照，不代表当前行为通过，未在本地运行（浏览器政策限制）。
 - **截图未刷新**：`doc/screenshots/pacific-map-*.png` 仍是 1.1.1 历史截图（菱形/波纹/避让），与当前个人版单点、概览独占界面不一致，需远程浏览器或人工验收后更新；演示站未重新录制浏览器检查结果。
 - **旧数据不迁移**：结构 14 只对新空库建表，旧库保留并拒绝启动（已由 Go 测试验证）；未在 Docker Compose 多容器实际环境验证空卷初始化和重启复用。
@@ -56,7 +56,7 @@
 
 1. 启动本候选版本（新空数据目录）与演示站，远程浏览器打开概览，核对单点静态圆点、蓝色服务器/橙色外部节点配色与尺寸、明暗主题、统一地区列表/选择器、混合线路状态与明细、搜索交集、清空与复位保留搜索；核对服务器/隧道/转发三页无地图及其独立管理。
 2. 用手机真机（iPhone）准备同一版本三组数据：仅新加坡；加入马来西亚；在新加坡增删同地区外部节点。分别在默认、选中、双指放大、拖动、复位后对照新加坡是否仍在马来半岛南端，核对光点、线路端点、点按位置与底图，并复查香港、澳门、台湾、日本、韩国的就近选择与列表选择。记录实际地理偏差，未通过不得宣告地图验收通过。
-3. 在具备 Realm 2.9.6 和 netns 权限的环境更新 `tests/acceptance/panel_billing.py` 场景后验证真实转发、双栈/多目标/多入口、真实上传下载与重置；用远程浏览器运行演示检查并重新拍摄个人版截图。
+3. 先补齐个人版 Realm 隔离验收脚本，再在具备经 SHA-256 校验的 Realm 2.9.6 和 netns 权限的环境验证双栈、多目标、多入口、真实上传下载、节点/隧道/规则统计、历史趋势与手动重置；旧版脚本和历史结果不能替代这些证据。
 
 ---
 
@@ -192,7 +192,7 @@
 
 ---
 
-## 1.1.1 综合验收（#12 / #18）
+## 1.1.1 综合验收（历史基线；个人版不兼容）
 
 执行日期：2026-12-28。验收基线为本地集成分支 `feat/forward-network-1.1.1` 提交 `adabad165fe73ddaacf42b53add70f3fa1f4363e`，交付分支为 `test/persistent-upgrade-compat`；旧版对照使用仓库中的实际 `1.1.0` 标签 `240ff80e074740e6ca827da739b12acd7a20a578`。所有升级、重启、计费和浏览器验证都在临时数据库、临时工作目录及隔离命名空间中执行，没有修改生产数据或服务。
 
@@ -226,9 +226,9 @@
 - 其它 Spec 行为由现有 E2E 回归覆盖并在本轮完整重跑：多对一和共享下游追踪（`test_forward_network.py`）、权限隔离（`test_user_permissions.py`、`test_network_external_details.py`）、密集地区旗帜与背面隐藏/旋转/复位（`test_globe_flags.py`、`test_network_globe.py`）、分组/表格/排序/搜索/筛选/暂停/自动串联/延迟状态（`test_forward_network.py`、`test_network_globe.py`、`test_network_review_regression.py`）。
 - 本轮修复：演示站管理员地球曾把 3 台仅作为规则目标、未作为隧道入口的受管服务器误算成外部节点（显示 5 个外部节点）；现按管理员可见全部受管服务器、普通用户只含入口节点的范围构图，演示检查锁定 `6 台服务器 · 5 个地区 · 2 个外部节点` 并覆盖标记/解除流程（`vite-frontend/scripts/demo/check.mjs`）。
 
-### 从实际 1.1.0 标签的持久升级、重启与权限
+### 历史：从实际 1.1.0 标签的持久升级、重启与权限（不适用于个人版）
 
-复跑命令：`tests/acceptance/run_upgrade_1.1.0.sh tests/acceptance/results/upgrade-from-1.1.0.json`。脚本用 `git archive 1.1.0` 构建旧主控，经旧主控真实 API 创建两台节点（自动 HK 与手动 SG 归属地）、两条隧道、普通用户及两条规则，并写入持久会话、流量计费字段、统计行和延迟设置，再停止旧主控并由当前主控在同一 SQLite 文件上启动和重复重启。默认使用仓库自带四地区样例 MMDB，保证结果可重复。
+旧脚本已归档，仅记录 1.1.1 当时支持持久升级的结果。个人版按 #40 拒绝不兼容旧库，不能用以下结果或脚本证明当前升级行为。历史复跑命令：`tests/acceptance/history/run_upgrade_1.1.0_legacy.sh tests/acceptance/results/upgrade-from-1.1.0.json`。脚本用 `git archive 1.1.0` 构建旧主控，经旧主控真实 API 创建两台节点、两条隧道、普通用户及两条规则，并写入持久会话、计费与延迟设置，再停止旧主控并用旧版面板在同一 SQLite 文件上重复启动。
 
 证据文件 `tests/acceptance/results/upgrade-from-1.1.0.json` 中 23 项检查全部为 `true`，关键事实：
 
@@ -392,9 +392,9 @@
 完整命令与依赖说明见 `tests/acceptance/README.md`，主要入口为：
 
 ```bash
-# 真实 Realm/面板结算（当前 Agent）
+# 历史：真实 Realm/面板结算（旧多用户/计费场景，不是个人版验收）
 REALM=/path/to/realm GEO_DB=/path/to/country.mmdb \
-  tests/acceptance/run_panel_billing.sh tests/acceptance/results/panel-billing.json
+  tests/acceptance/history/run_panel_billing_legacy.sh tests/acceptance/results/panel-billing-legacy.json
 
 # 数据库 8 项升级恢复测试与后端全量/vet
 (cd go-backend && go test ./internal/store/repo -run 'Test(FreshSchemaRefusesUnversionedNodeWithoutChangingIt|OpenPreservesUnsupportedForwardDatabase|OpenCreatesOnlyCoreSQLiteTables|OpenRestartsCurrentSchemaAndRejectsDifferentVersion|UpgradeV12NodeProtocolBlock|UpgradeV11WithBusinessRowsAndRevokedSessions|UpgradeV12NodeCountryOverride|BackupRestorePreservesForwardNetworkData)' -v -count=1)

@@ -48,8 +48,6 @@ func newPortLinkValidateError(kind portLinkConflictKind, msg string) error {
 	return &portLinkValidateError{kind: kind, msg: msg}
 }
 
-const portLinkHiddenConflictMessage = "无法标记这两个端口"
-
 type targetKey struct {
 	forwardID int64
 	index     int
@@ -172,61 +170,6 @@ func validatePortLinkRelation(index *portLinkSnapshotIndex, upstreamID int64, ta
 	return nil
 }
 
-func (index *portLinkSnapshotIndex) hasAutoLink(upstreamID int64, targetIndex int) bool {
-	for _, seg := range index.segmentsByForwardTarget[targetKey{forwardID: upstreamID, index: targetIndex}] {
-		if seg.LinkState != network.LinkLinked {
-			continue
-		}
-		for _, link := range index.snapshot.Links {
-			if link.Source == "auto" && link.UpstreamSegmentID == seg.ID {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (index *portLinkSnapshotIndex) hasCycle(upstreamID int64, targetIndex int, entryID string) bool {
-	sources := make(map[string]struct{})
-	for _, seg := range index.segmentsByForwardTarget[targetKey{forwardID: upstreamID, index: targetIndex}] {
-		sources[seg.Entry.ID] = struct{}{}
-	}
-	visited := map[string]bool{entryID: true}
-	queue := []string{entryID}
-	for len(queue) > 0 {
-		current := queue[0]
-		queue = queue[1:]
-		if _, isSource := sources[current]; isSource {
-			return true
-		}
-		for _, next := range index.adjacency[current] {
-			if !visited[next] {
-				visited[next] = true
-				queue = append(queue, next)
-			}
-		}
-	}
-	return false
-}
-
-func portLinkConflictMessage(index *portLinkSnapshotIndex, upstreamID int64, targetIndex int, entryID string, err error) string {
-	var conflict *portLinkValidateError
-	if !errors.As(err, &conflict) {
-		return err.Error()
-	}
-	switch conflict.kind {
-	case portLinkConflictAutoLink:
-		if !index.hasAutoLink(upstreamID, targetIndex) {
-			return portLinkHiddenConflictMessage
-		}
-	case portLinkConflictCycle:
-		if !index.hasCycle(upstreamID, targetIndex, entryID) {
-			return portLinkHiddenConflictMessage
-		}
-	}
-	return err.Error()
-}
-
 func (h *Handler) writePortLinkError(w http.ResponseWriter, status int, msg string) {
 	if status == 0 {
 		response.WriteJSON(w, response.ErrDefault(msg))
@@ -305,7 +248,7 @@ func samePortLinkTargetIdentity(expected string, spec network.TargetSpec) bool {
 	if len(specs) != 1 || specs[0].Port <= 0 || strings.TrimSpace(specs[0].Host) == "" {
 		return false
 	}
-	return normalizeForwardTargetHost(specs[0].Host) == normalizeForwardTargetHost(spec.Host) && specs[0].Port == spec.Port
+	return network.NormalizeTargetHost(specs[0].Host) == network.NormalizeTargetHost(spec.Host) && specs[0].Port == spec.Port
 }
 
 func samePortLinkEntryAddress(expected string, entry network.Entry) bool {
@@ -317,7 +260,7 @@ func samePortLinkEntryAddress(expected string, entry network.Entry) bool {
 	if host == "" && len(entry.Addresses) > 0 {
 		host = entry.Addresses[0]
 	}
-	return normalizeForwardTargetHost(specs[0].Host) == normalizeForwardTargetHost(host) && specs[0].Port == entry.Port
+	return network.NormalizeTargetHost(specs[0].Host) == network.NormalizeTargetHost(host) && specs[0].Port == entry.Port
 }
 
 func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) {
@@ -410,7 +353,7 @@ func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) 
 					return newPortLinkRequestError("当前目标端口不存在")
 				}
 				spec := specs[targetIndex]
-				host := normalizeForwardTargetHost(spec.Host)
+				host := network.NormalizeTargetHost(spec.Host)
 				if host == "" {
 					if hasExpectedIdentity {
 						return newPortLinkRequestError("当前目标端口已变化，请重新选择目标")
@@ -466,7 +409,7 @@ func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) 
 					}
 				}
 				if err := validatePortLinkRelation(index, upstream.ID, targetIndex, downstream.ID, reqEntryID); err != nil {
-					return newPortLinkRequestError(portLinkConflictMessage(index, upstream.ID, targetIndex, reqEntryID, err))
+					return newPortLinkRequestError(err.Error())
 				}
 				link := &model.ForwardPortLink{
 					UpstreamForwardID:   upstream.ID,
@@ -504,7 +447,7 @@ func (h *Handler) networkPortLinkCreate(w http.ResponseWriter, r *http.Request) 
 			"upstreamTargetIndex": result.link.UpstreamTargetIndex,
 			"downstreamEntryId":   reqEntryID,
 			"downstreamForwardId": result.link.DownstreamForwardID,
-			"upstreamTarget":      formatForwardHostPort(result.upstreamHost, result.upstreamPort),
+			"upstreamTarget":      network.FormatHostPort(result.upstreamHost, result.upstreamPort),
 		}))
 		return
 	}

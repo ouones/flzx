@@ -135,18 +135,6 @@ func (r *Repository) MarkForwardPausePending(forwardID int64, pauseReason string
 	return res.Error
 }
 
-func (r *Repository) ListActiveForwards() ([]model.ForwardRecord, error) {
-	if err := r.ensureReady(); err != nil {
-		return nil, err
-	}
-	var forwards []model.Forward
-	err := r.db.Where("status = 1 OR pause_pending = 1").Order("id ASC").Find(&forwards).Error
-	if err != nil {
-		return nil, err
-	}
-	return forwardRecordsFromModels(forwards), nil
-}
-
 func (r *Repository) GetForwardRecord(forwardID int64) (*model.ForwardRecord, error) {
 	if err := r.ensureReady(); err != nil {
 		return nil, err

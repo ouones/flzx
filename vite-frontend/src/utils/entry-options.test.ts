@@ -54,8 +54,8 @@ test("entry IP choices come only from managed entry-server IPv4/IPv6", () => {
 
   const map = buildTunnelEntryIPOptions(
     [
-      { id: 1, inNodeId: [{ nodeId: 1 }], inIp: "nat.example.com" },
-      { id: 2, inNodeId: [{ nodeId: 2 }], inIp: "203.0.113.50,example.com" },
+      { id: 1, inNodeId: [{ nodeId: 1 }] },
+      { id: 2, inNodeId: [{ nodeId: 2 }] },
     ],
     nodes,
   );

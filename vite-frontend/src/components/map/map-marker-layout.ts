@@ -19,19 +19,12 @@ export interface MapMarker {
 
 export interface MapMarkerLayout {
   markers: MapMarker[];
-  /** Rendered marker centers keyed by markerKey(regionCode). */
+  /** Rendered marker centers keyed by region code. */
   points: Record<string, MapPoint>;
 }
 
 /** One marker per region, anchored at its projected coordinate. */
-export function markerKey(regionCode: string): string {
-  return regionCode;
-}
-
-export function mapMarkerSelection(
-  _type: MapMarkerType,
-  regionCode: string,
-): GlobeSelection {
+export function mapMarkerSelection(regionCode: string): GlobeSelection {
   return { kind: "region", regionCode };
 }
 
@@ -107,7 +100,7 @@ export function pickNearestMarker(
     }
   }
 
-  return nearest ? mapMarkerSelection(nearest.type, nearest.regionCode) : null;
+  return nearest ? mapMarkerSelection(nearest.regionCode) : null;
 }
 
 /**
@@ -128,7 +121,7 @@ export function computeMapMarkerLayout(model: GlobeModel): MapMarkerLayout {
     if (!anchor) return;
     seen.add(regionCode);
     markers.push({
-      key: markerKey(regionCode),
+      key: regionCode,
       type,
       regionCode,
       anchor,
@@ -145,11 +138,4 @@ export function computeMapMarkerLayout(model: GlobeModel): MapMarkerLayout {
   }
 
   return { markers, points };
-}
-
-export function markerPoint(
-  layout: MapMarkerLayout,
-  regionCode: string,
-): MapPoint | undefined {
-  return layout.points[regionCode];
 }
