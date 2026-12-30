@@ -70,5 +70,6 @@ export const addCurrentListenIPOption = (
   const currentIP = normalizeListenIP(currentInIP || "");
 
   if (!currentIP || options.includes(currentIP)) return options;
+
   return [...options, currentIP];
 };

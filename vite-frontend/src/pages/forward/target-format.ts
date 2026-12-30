@@ -300,6 +300,7 @@ export function normalizeListenIPLiteral(
       ) {
         return { ok: false, error: "监听 IP 不能包含端口" };
       }
+
       return { ok: false, error: "不是有效的 IPv4 或 IPv6 地址" };
     }
     if (canonical === "::") {
